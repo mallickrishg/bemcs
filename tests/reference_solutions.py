@@ -291,6 +291,28 @@ def layered_maxwell_displacement(x, D, H, a_t, n_quad=300, m_max=200):
     return u
 
 
+def plate_displacement(x, D, H, n_quad=300, m_max=20000):
+    """Fully relaxed end member of `layered_maxwell_displacement` (and of any viscoelastic half-space
+    that relaxes to a fluid): an elastic plate of thickness H, free top and free bottom, with the
+    tapered fault (surface to depth D, slip cos^2(pi d / 2D)) cut off at the plate base.
+    Image sum per unit slip 0..d (d < H): B(d) + sum_m [B(2mH + d) - B(2mH - d)], k = 1, with the
+    1/m^2 tail added; if D > H the slip s(H) = cos^2(pi H / 2D) left at the base cuts the plate
+    through, which offsets its two halves rigidly by +-s(H)/2 (the limit of the Poisson-weighted deep
+    terms). Compare `layered_maxwell_displacement` at large a_t: the difference falls like 1/a_t."""
+    x = np.asarray(x, float)
+    m = np.arange(1, m_max + 1)[:, None]
+    top = min(D, H)
+    g, w = np.polynomial.legendre.leggauss(n_quad)
+    d, wd = 0.5 * top * (g + 1), 0.5 * top * w * 0.5 * np.pi / D * np.sin(0.5 * top * (g + 1) * np.pi / D)
+    u = np.zeros_like(x)
+    for di, wi in zip(d, wd):
+        series = np.arctan(di / x) / np.pi + (np.arctan((2 * m * H + di) / x) - np.arctan((2 * m * H - di) / x)).sum(axis=0) / np.pi
+        u += wi * (series + di * x / (2 * np.pi * H**2 * m_max))
+    if D > H:
+        u += 0.5 * np.cos(0.5 * np.pi * H / D) ** 2 * np.sign(x)
+    return u
+
+
 def layered_laplace_displacement(x, D, H, mu_tilde, t, mu1=1.0, n_quad=200, m_max=400):
     """`layered_image_series` for a viscoelastic half-space by the correspondence principle: the
     series with k(s) = (mu1 - mu_tilde(s)) / (mu1 + mu_tilde(s)) divided by s (slip applied at t = 0),

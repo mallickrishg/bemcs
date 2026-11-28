@@ -17,7 +17,7 @@ import pytest
 
 import bemcs
 from meshes import INCLUSION_MU_M, LAYERED_H, inclusion_mesh, layered_mesh
-from reference_solutions import layered_laplace_displacement, layered_maxwell_displacement
+from reference_solutions import layered_laplace_displacement, layered_maxwell_displacement, plate_displacement
 
 MU_I = 3.0
 TAU_INF = 0.7
@@ -297,6 +297,68 @@ def test_layered_maxwell_converges_with_the_element_size():
     err = [_layered_u(1.63, h, 300.0)[1] for h in (0.1, 0.05, 0.025)]
     assert err[1] < 0.6 * err[0] and err[2] < err[1]
     assert err[2] < 4e-4
+
+
+# ----------------------------------------------------------------------------
+# fully relaxed end member: an elastic plate
+# ----------------------------------------------------------------------------
+
+
+def _relaxed_u(D, L, h=0.1):
+    """Surface displacement and interface traction of the Maxwell layered model at t = 1e7 (relaxed)."""
+    ve = _quiet(bemcs.ViscoelasticOperator, _layered(D, h, 1.0, L=L), geometry="antiplane")
+    y_obs = np.full_like(X_OBS, -1e-9)
+    y0 = ve.initial_state()
+    u = ve.elastic_displacement(X_OBS, y_obs) + ve.displacement_change(y0, [1e7], X_OBS, y_obs)[0]
+    return u, np.abs(ve.relax(y0, [1e7])[0][ve.interface]).max()
+
+
+def _soft_halfspace_u(D, L, mu2, h=0.1):
+    """The same mesh solved elastically with a half-space of modulus mu2 (fault elements below the
+    interface in it): the relaxed viscoelastic state in the limit mu2 -> 0."""
+    m0 = layered_mesh(D, h, L=L)
+    typ = m0.bc_type[:, 0]
+    below = m0.els.y_centers < -LAYERED_H + 1e-9
+    soft_fault = (typ == "s") & below
+    mu_minus = np.where(typ == "h", mu2, np.where(soft_fault, mu2, 1.0))
+    mu_plus = np.where(typ == "h", 1.0, np.where(soft_fault, mu2, 1.0))
+    mesh = bemcs.Mesh(m0.els, labels=m0.labels, bc_type=typ, bc_value=m0.bc_value[:, 0], connectivity=m0.connectivity,
+                      mu_minus=mu_minus, mu_plus=mu_plus, basis=m0.basis)
+    x = _quiet(bemcs.solve, mesh, geometry="antiplane")
+    return _quiet(bemcs.evaluate_fields, mesh, x, X_OBS, np.full_like(X_OBS, -1e-9), geometry="antiplane")["uz"]
+
+
+def test_plate_reference_is_the_long_time_limit_of_the_maxwell_closed_form():
+    """The relaxed end member (an elastic plate, free top and bottom) against Savage and Prescott as
+    a t -> infinity: the difference falls like 1 / (a t) (measured 4.8e-3 -> 1.2e-3 for D = 0.6 and
+    1.2e-2 -> 3.0e-3 for D = 1.63, a t = 50 -> 200). For D > H the slip left at the plate base cuts it
+    through and offsets the two halves rigidly by +-s(H)/2."""
+    for D in (0.6, 1.63):
+        ref = plate_displacement(X_OBS, D, LAYERED_H)
+        d = [np.abs(layered_maxwell_displacement(X_OBS, D, LAYERED_H, at, m_max=600) - ref).max() for at in (50, 200)]
+        assert d[1] < 0.35 * d[0] and d[1] < 5e-3, D
+    through = plate_displacement(np.array([-1.0, 1.0]), 1.63, LAYERED_H)
+    assert abs(through[0] + through[1]) < 1e-9 and through[1] > 0  # antisymmetric about the fault
+
+
+@pytest.mark.parametrize("D", [0.6, 1.63])
+def test_relaxed_state_has_a_free_base_and_equals_the_soft_halfspace_solution(D):
+    """At t -> infinity the interface traction vanishes (the lid sits on a stress-free base) and the
+    surface displacement equals an elastic solve of the same mesh with a half-space modulus mu2 -> 0:
+    the difference is proportional to mu2 (measured 3.1e-3, 3.3e-4 for mu2 = 1e-3, 1e-4 at D = 0.6,
+    4.6e-3, 4.8e-4 at D = 1.63; L = 300)."""
+    u, t_interface = _relaxed_u(D, 300.0)
+    assert t_interface < 1e-8
+    d = [np.abs(u - _soft_halfspace_u(D, 300.0, mu2)).max() for mu2 in (1e-3, 1e-4)]
+    assert d[1] < 1e-3 and d[1] < 0.2 * d[0]
+
+
+def test_relaxed_state_approaches_the_elastic_plate_as_the_mesh_grows():
+    """D = 1.63: the plate (with the through-cut offset) is the relaxed solution of the infinite model; the
+    truncated mesh approaches it like 1 / L (measured 1.3e-2, 3.1e-3, 6.9e-4 for L = 100, 300, 1000)."""
+    ref = plate_displacement(X_OBS, 1.63, LAYERED_H)
+    err = [np.abs(_relaxed_u(1.63, L)[0] - ref).max() for L in (100, 300, 1000)]
+    assert err[1] < 0.4 * err[0] and err[2] < 0.4 * err[1] and err[2] < 1e-3
 
 
 def test_side_independence_of_the_state_space_model():
