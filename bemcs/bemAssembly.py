@@ -2673,7 +2673,7 @@ class Mesh:
         `mu_K_plus` and `eta_K_minus`, `eta_K_plus` (Kelvin element of a Burgers body). Each is a
         scalar or an (n_els,) array on the -n / +n side, defaulting to infinity, which
         switches the element off: an infinite eta is elastic, an infinite eta_K or mu_K
-        means no Kelvin element. Maxwell: eta only. Zener: eta_K and mu_K only. Burgers: all.
+        means no Kelvin element. Maxwell: eta only. Burgers: eta, eta_K and mu_K.
         Slip elements need the parameters of the material on each side too (a fault in a
         viscous region has the same eta on both sides).
     """

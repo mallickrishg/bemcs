@@ -55,7 +55,6 @@ $$
 Special cases, all through one code path:
 
 - **Maxwell:** no Kelvin element ($1/\eta_K = 0$, so $s_K$ never enters).
-- **Zener (standard linear solid):** $1/\eta_M = 0$.
 - **Elastic:** both off.
 
 Rates used throughout (all have units of 1/time):
@@ -176,7 +175,6 @@ with $\dot{\mathbf b} = \mathbf b_v\mathbf v + \dot{\mathbf b}_r$ (slip rates, a
 $\mathbf A$ and the forcing $\mathbf G\mathbf v + \mathbf g_r$.
 
 - **Maxwell limit:** $\mathbf y = \mathbf t$ and $\mathbf A = \boldsymbol\Gamma D_\alpha - D_\alpha$, the Maxwell matrix.
-- **Zener:** one eigenvalue is zero, because the relaxed state is a finite stress rather than zero.
 - **Initial state:** $\mathbf t(0)$ is the elastic response to the initial loading, and
   $\mathbf t_K(0)=0$. This is the problem of the original note, $\dot{\mathbf t} = \mathbf A\mathbf t$.
 
@@ -190,7 +188,7 @@ $$
 
 and these are exactly the zeros of $\mu_m + \tilde\mu_i(s)$ from the correspondence principle
 For Maxwell it is the single root $\lambda = -\beta\alpha$. Burgers has two relaxation
-times, and Zener ($\alpha_M=0$) has a zero root.
+times.
 
 ### 2.4 Faults embedded in a uniform region
 
@@ -499,7 +497,7 @@ dy     = A @ y + G @ v + g_r(time)           # two small dense matrix-vector pro
   For stiff cases use an implicit method (Radau, BDF) or an exponential integrator with the modal form.
 - **Closed form.** With $\mathbf A = \mathbf T\Lambda\mathbf T^{-1}$ and prescribed piecewise-linear
   $\mathbf v(t)$, the solution is a sum of exponentials, for coseismic steps, constant creep and
-  afterslip (Duhamel). The zero mode of Zener integrates to $t$, and the other modes to $(e^{\lambda t}-1)/\lambda$.
+  afterslip (Duhamel). Each mode integrates to $(e^{\lambda t}-1)/\lambda$, and a zero mode (a state with no relaxation, such as a fault point in an elastic region) to $t$.
 - **Reduction.** The response is a Prony series. Truncating to the slowest $m$ modes, or balanced
   truncation, shrinks the system if it is large.
 
@@ -527,7 +525,7 @@ $\mathbf R$ is a sparse selection with the weights above.
 
 **Mesh input.** Per side, optional columns `eta_M_minus`, `eta_M_plus`, `mu_K_minus`, `mu_K_plus`,
 `eta_K_minus`, `eta_K_plus` (default: elastic, `inf`), next to `mu_minus` and `mu_plus`. Maxwell leaves the
-Kelvin columns off, and Zener sets `eta_M` to `inf`. Checks (warnings, never rewrites):
+Kelvin columns off. Checks (warnings, never rewrites):
 
 - inconsistent parameters on the two sides of a shared node;
 - a hat centre on an $\eta$-crossing;
@@ -616,9 +614,7 @@ be reproduced first.
 - **B2:** `layered_image_series` with $\mu_1\ne\mu_2$ and a Burgers half-space, for $D<H$ and $D>H$.
 - **B3:** a Maxwell layer over a Burgers half-space with different rates (several relaxation times, a
   non-trivial $\mathbf A$).
-- **B4, Zener limit:** $1/\eta_M=0$. One eigenvalue is zero, and the relaxed state equals the elastic
-  solution with the relaxed modulus $\mu\mu_K/(\mu+\mu_K)$.
-- **B5, Maxwell limit:** $\mu_K\to\infty$ or $1/\eta_K=0$ recovers section 7.1.
+- **B4, Maxwell limit:** no Kelvin element recovers section 7.1.
 
 ### 7.3 Plane strain
 
@@ -647,7 +643,7 @@ be reproduced first.
 
 - **Elastic limits:** at $t=0^+$ the result equals `bemcs.solve`, and with all dashpots off nothing evolves.
 - **Relaxed limits:** antiplane Maxwell $t\to\infty$ matches the elastic solve with the viscous modulus
-  $\to0$ (a compliant region acts like a free surface); Zener matches B4.
+  $\to0$ (a compliant region acts like a free surface).
 - **Side independence:** `'h'` and `'t'` rows sampled on either side give the same $\mathbf t(t)$, including
   $\dot t_n$ on faults ($\frac{\mu}{\mu_0}[\dot S_n]=-[\pi]$ holds identically).
 - **Integrators agree:** eigen path, `expm`, and `solve_ivp` (BDF) give the same $\mathbf y(t)$.

@@ -1,4 +1,4 @@
-"""Linear Maxwell, Zener and Burgers viscoelasticity as a boundary-only state-space model.
+"""Linear Maxwell and Burgers viscoelasticity as a boundary-only state-space model.
 
 Rate form (see viscoelastic_theory.md). The states are the current true tractions at the
 interface and fault collocation points and, for a Kelvin element, the Kelvin-filtered

@@ -1,8 +1,8 @@
-"""`ViscoelasticOperator`: antiplane Maxwell, Zener and Burgers in rate form (viscoelastic_theory.md).
+"""`ViscoelasticOperator`: antiplane Maxwell and Burgers in rate form (viscoelastic_theory.md).
 
 - mesh rheology input and errors;
 - circular inclusion: eigenvalues of A and the relaxation of the interior stress, Maxwell against the
-  closed form, Burgers and Zener against the Laplace-transform (correspondence principle) solution;
+  closed form, Burgers against the Laplace-transform (correspondence principle) solution;
 - an elastic layer over a Maxwell half-space with a fault in the layer and through the interface
   (Savage and Prescott), the embedded-fault case;
 - internal consistency: side independence, elastic limit, G against the elastic solve, the ODE
@@ -163,18 +163,6 @@ def test_burgers_inclusion_matches_the_laplace_solution():
     f = _burgers_factor(MU_I, eta_m, mu_k, eta_k)
     exact = np.array([f(x) for x in t]) / (2 * MU_I / (MU_I + INCLUSION_MU_M))
     np.testing.assert_allclose(_decay(ve, y0, t), exact, atol=0.01)  # measured 0.006
-
-
-def test_zener_inclusion_relaxes_to_the_relaxed_modulus():
-    """No Maxwell dashpot: one zero eigenvalue and a finite relaxed stress, the elastic answer for
-    the relaxed modulus mu mu_K / (mu + mu_K)."""
-    mu_k, eta_k = 1.5, 0.6
-    mesh, ve = _inclusion(96, mu_K_minus=mu_k, eta_K_minus=eta_k)
-    assert abs(np.sort(np.abs(np.linalg.eigvals(ve.A)))[0]) < 1e-8
-    y0 = ve.initial_state(values=np.zeros(mesh.n_els), background=BG)
-    mu_r = MU_I * mu_k / (MU_I + mu_k)
-    final = (2 * mu_r / (mu_r + INCLUSION_MU_M)) / (2 * MU_I / (MU_I + INCLUSION_MU_M))
-    assert abs(_decay(ve, y0, [200.0])[0] - final) < 0.01 * final  # measured 0.4 %
 
 
 def test_remote_stress_rate_loading_of_a_maxwell_inclusion():

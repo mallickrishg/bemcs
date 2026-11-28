@@ -1390,7 +1390,7 @@ This is probably a real log singularity at kinks that C1 continuity in the globa
 
 ## 9. Viscoelasticity (branch `viscoelasticity`; theory in `viscoelastic_theory.md`)
 
-Rate-form, boundary-only Maxwell / Zener / Burgers: `dy/dt = A y + G v + g_r` with the tractions at the interface and
+Rate-form, boundary-only Maxwell / Burgers: `dy/dt = A y + G v + g_r` with the tractions at the interface and
 fault collocation points (and Kelvin-filtered tractions per viscous side) as states. The elastic matrix `M` is reused.
 
 ### 9.1 Stage 1: antiplane (done)
@@ -1401,7 +1401,7 @@ fault collocation points (and Kelvin-filtered tractions per viscous side) as sta
   (`solve_ivp`), `velocity`, `displacement_change`, `elastic_displacement`. Slip hats or the quadratic general form.
 - Supported rows: `s`, `u`, `h`, and `t` with zero traction. A non-zero traction on a viscous side raises.
 - Tests (`tests/test_viscoelastic.py`): Maxwell inclusion eigenvalue (first order in the element size, 0.0156 then 0.0080
-  for n = 48, 96) and decay; Burgers inclusion against the Laplace inversion (1 % at n = 96); Zener relaxed modulus;
+  for n = 48, 96) and decay; Burgers inclusion against the Laplace inversion (1 % at n = 96);
   elastic lid over a Maxwell half-space, fault in the lid and through the interface, 1e-4 to 9e-4 against Savage and
   Prescott; remote stress-ramp loading (`background_rate`); side independence; `G` against the elastic solve;
   `evolve` against the closed form.
