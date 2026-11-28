@@ -17,7 +17,7 @@ import pytest
 
 import bemcs
 from meshes import INCLUSION_MU_M, LAYERED_H, inclusion_mesh, layered_mesh
-from reference_solutions import layered_maxwell_displacement
+from reference_solutions import layered_laplace_displacement, layered_maxwell_displacement
 
 MU_I = 3.0
 TAU_INF = 0.7
@@ -181,6 +181,21 @@ def test_remote_stress_rate_loading_of_a_maxwell_inclusion():
     np.testing.assert_allclose(proj, (1 - np.exp(-lam * t)) / lam, rtol=0.03)  # measured 1.5 %
 
 
+def test_burgers_inclusion_closed_form_equals_the_laplace_inversion():
+    """The interior stress of a Burgers inclusion is a constant plus two exponentials (the residues at
+    the roots of mu_m + mu~(s)); it equals the numerical inversion, so the Laplace route is a valid reference."""
+    eta_m, mu_k, eta_k = 2.0, 1.5, 0.6
+    num = np.array([0.0, MU_I * eta_m * mu_k, MU_I * eta_m * eta_k])  # mu eta_M s (mu_K + eta_K s)
+    n_poly = np.array([MU_I * mu_k, eta_m * mu_k + MU_I * eta_k + MU_I * eta_m, eta_m * eta_k])
+    den = INCLUSION_MU_M * n_poly + num
+    roots, dden = np.roots(den[::-1]), np.polynomial.polynomial.polyder(den)
+    pv = np.polynomial.polynomial.polyval
+    f = _burgers_factor(MU_I, eta_m, mu_k, eta_k)
+    for t in (0.1, 1.0, 4.0):
+        closed = sum(2 * pv(r, num) / (pv(r, dden) * r) * np.exp(r * t) for r in roots).real
+        assert abs(closed - f(t)) < 1e-9
+
+
 def test_elastic_mesh_does_not_evolve():
     mesh, ve = _inclusion(24)  # rheology given but every viscosity infinite
     assert ve.n_K == 0 and np.abs(ve.A).max() == 0.0
@@ -209,6 +224,49 @@ def test_layered_maxwell_with_the_fault_in_the_layer_and_through_the_interface(D
     for k, tk in enumerate(t):
         ref = layered_maxwell_displacement(X_OBS, D, LAYERED_H, 0.5 * tk)
         assert np.abs(u[k] - ref).max() < 2e-3, tk  # measured 1e-4 (t = 0) to 9e-4 (t = 10)
+
+
+def test_layered_maxwell_closed_form_equals_the_laplace_inversion():
+    """The Savage and Prescott closed form against the numerical inversion of Rybicki's series."""
+    xs = np.array([-0.5, 0.2, 1.0])
+    for D in (0.6, 1.63):
+        lap = layered_laplace_displacement(xs, D, LAYERED_H, lambda s: s / (s + 1.0), 3.0)
+        np.testing.assert_allclose(lap, layered_maxwell_displacement(xs, D, LAYERED_H, 1.5), atol=1e-9)
+
+
+def _layered_burgers(D, h, eta_m, mu_k, eta_k):
+    """`_layered` with a Burgers half-space (the interface and the fault elements below it)."""
+    m0 = layered_mesh(D, h)
+    typ = m0.bc_type[:, 0]
+    below = m0.els.y_centers < -LAYERED_H + 1e-9
+    minus = (typ == "h") | ((typ == "s") & below)
+    plus = (typ == "s") & below
+    rh = {}
+    for key, val in (("eta", eta_m), ("mu_K", mu_k), ("eta_K", eta_k)):
+        rh[key + "_minus"] = np.where(minus, val, np.inf)
+        rh[key + "_plus"] = np.where(plus, val, np.inf)
+    return bemcs.Mesh(m0.els, labels=m0.labels, bc_type=typ, bc_value=m0.bc_value[:, 0], connectivity=m0.connectivity,
+                      mu_minus=1.0, mu_plus=1.0, basis=m0.basis, rheology=rh)
+
+
+@pytest.mark.parametrize("D", [0.6, 1.63])
+def test_layered_burgers_matches_the_laplace_solution(D):
+    """Elastic layer over a Burgers half-space, fault in the layer (D < H) and through the interface
+    (D > H), against the numerical inversion of Rybicki's series with the Burgers modulus."""
+    eta_m, mu_k, eta_k = 1.0, 0.5, 0.3
+    ve = _quiet(bemcs.ViscoelasticOperator, _layered_burgers(D, 0.1, eta_m, mu_k, eta_k), geometry="antiplane")
+    assert np.linalg.eigvals(ve.A).real.max() < 1e-9
+    xs = np.array([-0.5, 0.2, 1.0])
+    yo = np.full_like(xs, -1e-9)
+    t = np.array([1.0, 10.0])
+    u = ve.elastic_displacement(xs, yo)[None] + ve.displacement_change(ve.initial_state(), t, xs, yo)
+
+    def mu_tilde(s):
+        return 1 / (1 + 1 / (eta_m * s) + 1 / (mu_k + eta_k * s))
+
+    for k, tk in enumerate(t):
+        ref = layered_laplace_displacement(xs, D, LAYERED_H, mu_tilde, tk)
+        assert np.abs(u[k] - ref).max() < 1e-3, tk  # measured 2e-4 (t = 1) to 5e-4 (t = 10)
 
 
 def test_side_independence_of_the_state_space_model():

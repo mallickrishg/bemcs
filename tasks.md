@@ -1403,7 +1403,8 @@ fault collocation points (and Kelvin-filtered tractions per viscous side) as sta
 - Tests (`tests/test_viscoelastic.py`): Maxwell inclusion eigenvalue (first order in the element size, 0.0156 then 0.0080
   for n = 48, 96) and decay; Burgers inclusion against the Laplace inversion (1 % at n = 96);
   elastic lid over a Maxwell half-space, fault in the lid and through the interface, 1e-4 to 9e-4 against Savage and
-  Prescott; remote stress-ramp loading (`background_rate`); side independence; `G` against the elastic solve;
+  Prescott and, for a Burgers half-space, against the Laplace inversion of Rybicki's series (2e-4 to 5e-4); the
+  Maxwell closed form and the Burgers inclusion closed form against the inversion; remote stress-ramp loading (`background_rate`); side independence; `G` against the elastic solve;
   `evolve` against the closed form.
 - Findings: a closed interface loop has one unphysical net-force mode that relaxes at `alpha` and cannot be excited.
   Fault points in an elastic region have zero eigenvalues (no relaxation of their own).

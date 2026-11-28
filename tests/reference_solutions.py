@@ -291,6 +291,40 @@ def layered_maxwell_displacement(x, D, H, a_t, n_quad=300, m_max=200):
     return u
 
 
+def layered_laplace_displacement(x, D, H, mu_tilde, t, mu1=1.0, n_quad=200, m_max=400):
+    """`layered_image_series` for a viscoelastic half-space by the correspondence principle: the
+    series with k(s) = (mu1 - mu_tilde(s)) / (mu1 + mu_tilde(s)) divided by s (slip applied at t = 0),
+    inverted numerically at time t (Talbot, mpmath). mu_tilde(s) is the Laplace-domain shear
+    modulus of the half-space, e.g. s / (s + alpha) (Maxwell, mu = 1) or the Burgers modulus.
+    Any rheology, no closed form needed: the reference for the Burgers cases."""
+    import mpmath as mp
+
+    x = np.asarray(x, float)
+    g, w = np.polynomial.legendre.leggauss(n_quad)
+    edges = [0.0, D] if D < H else [0.0, H, D]
+    d_all = np.concatenate([0.5 * (lo + hi) + 0.5 * (hi - lo) * g for lo, hi in zip(edges[:-1], edges[1:])])
+    w_all = np.concatenate([0.5 * (hi - lo) * w for lo, hi in zip(edges[:-1], edges[1:])])
+    wd = w_all * 0.5 * np.pi / D * np.sin(np.pi * d_all / D)
+    m = np.arange(m_max)[:, None]
+    shallow = d_all < H
+
+    def one(xi):
+        def B(dd):
+            return np.arctan(dd / xi) / np.pi
+
+        def u_hat(s):
+            s = complex(s)
+            k = (mu1 - mu_tilde(s)) / (mu1 + mu_tilde(s))
+            km = k**m
+            g_shallow = B(d_all) + (km[1:] * (B(2 * m[1:] * H + d_all) - B(2 * m[1:] * H - d_all))).sum(axis=0)
+            g_deep = (1 - k) * (km * B(d_all + 2 * m * H)).sum(axis=0)
+            return mp.mpc((wd * np.where(shallow, g_shallow, g_deep)).sum() / s)
+
+        return float(mp.re(mp.invertlaplace(u_hat, t, method="talbot")))
+
+    return np.array([one(xi) for xi in x])
+
+
 def halfspace_fault_displacement(x, y, D, n_quad=300):
     """Homogeneous half-space displacement of the tapered fault at x = 0 (jump +s across
     x = 0, the fault elements' -n side being x < 0): fault plus free-surface image."""
