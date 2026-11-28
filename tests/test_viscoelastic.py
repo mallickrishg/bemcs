@@ -50,10 +50,10 @@ def _decay(ve, y0, t):
     return (Y @ y0[: ve.n_p]) / (y0[: ve.n_p] @ y0[: ve.n_p])
 
 
-def _layered(D, h, eta, hats=False):
+def _layered(D, h, eta, hats=False, L=300.0):
     """Elastic layer (H) over a Maxwell half-space, one shear modulus: the fault elements below the
     interface and the half-space side of the interface are viscous."""
-    m0 = layered_mesh(D, h)
+    m0 = layered_mesh(D, h, L=L)
     typ = m0.bc_type[:, 0]
     below = m0.els.y_centers < -LAYERED_H + 1e-9
     eta_minus = np.where(typ == "h", eta, np.where((typ == "s") & below, eta, np.inf))
@@ -267,6 +267,36 @@ def test_layered_burgers_matches_the_laplace_solution(D):
     for k, tk in enumerate(t):
         ref = layered_laplace_displacement(xs, D, LAYERED_H, mu_tilde, tk)
         assert np.abs(u[k] - ref).max() < 1e-3, tk  # measured 2e-4 (t = 1) to 5e-4 (t = 10)
+
+
+def _layered_u(D, h, L, t=10.0, eta=1.0):
+    """Surface displacement at time t and its error against Savage and Prescott."""
+    ve = _quiet(bemcs.ViscoelasticOperator, _layered(D, h, eta, L=L), geometry="antiplane")
+    y_obs = np.full_like(X_OBS, -1e-9)
+    u = ve.elastic_displacement(X_OBS, y_obs) + ve.displacement_change(ve.initial_state(), [t], X_OBS, y_obs)[0]
+    return u, np.abs(u - layered_maxwell_displacement(X_OBS, D, LAYERED_H, 0.5 * t)).max()
+
+
+@pytest.mark.parametrize("D", [0.6, 1.63])
+def test_layered_maxwell_needs_the_mesh_to_reach_far_from_the_fault(D):
+    """The closed form is for an infinite layer and half-space; the mesh truncates the free surface and
+    interface at |x| = L. After relaxation (t = 10) the field has spread far from the fault, so a short
+    mesh is wrong: the surface displacement keeps changing as L grows, by roughly 1/L, and has converged
+    by L = 300 (change against L = 1000: measured 3.4e-3, 6.8e-4, 1.4e-4 for L = 30, 100, 300 at D = 0.6,
+    and 5.7e-3, 3.6e-4, 3.7e-5 at D = 1.63)."""
+    u = {L: _layered_u(D, 0.1, L)[0] for L in (30, 100, 300, 1000)}
+    change = {L: np.abs(u[L] - u[1000]).max() for L in (30, 100, 300)}
+    assert change[30] > 2e-3  # a short mesh is visibly wrong, so this test is sensitive to truncation
+    assert change[30] > 3 * change[100] > 9 * change[300]
+    assert change[300] < 3e-4  # L = 300 is converged to the level of the discretisation error
+
+
+def test_layered_maxwell_converges_with_the_element_size():
+    """D = 1.63 (fault through the interface), t = 10, L = 300: the error against Savage and Prescott
+    falls with h (measured 9.4e-4, 4.3e-4, 2.7e-4 for h = 0.1, 0.05, 0.025); at t = 0 it is already 6e-6."""
+    err = [_layered_u(1.63, h, 300.0)[1] for h in (0.1, 0.05, 0.025)]
+    assert err[1] < 0.6 * err[0] and err[2] < err[1]
+    assert err[2] < 4e-4
 
 
 def test_side_independence_of_the_state_space_model():

@@ -1406,6 +1406,10 @@ fault collocation points (and Kelvin-filtered tractions per viscous side) as sta
   Prescott and, for a Burgers half-space, against the Laplace inversion of Rybicki's series (2e-4 to 5e-4); the
   Maxwell closed form and the Burgers inclusion closed form against the inversion; remote stress-ramp loading (`background_rate`); side independence; `G` against the elastic solve;
   `evolve` against the closed form.
+- Layered cases need the mesh to reach far from the fault: after relaxation (t = 10) the surface displacement changes by
+  3e-3 / 7e-4 / 1.6e-4 for L = 30 / 100 / 300 against L = 3000 (about 1/L), so `layered_mesh` uses L = 300. What remains at
+  L = 300 is discretisation: the D = 1.63 error at t = 10 falls 9.4e-4, 4.3e-4, 2.7e-4 for h = 0.1, 0.05, 0.025
+  (tests `needs_the_mesh_to_reach_far_from_the_fault`, `converges_with_the_element_size`).
 - Findings: a closed interface loop has one unphysical net-force mode that relaxes at `alpha` and cannot be excited.
   Fault points in an elastic region have zero eigenvalues (no relaxation of their own).
 
