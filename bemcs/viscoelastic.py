@@ -267,6 +267,28 @@ class ViscoelasticOperator:
                        np.expm1(wt) / np.where(w == 0, 1.0, w)[None])
         return np.real((phi * c[None]) @ T.T)
 
+    def asymptote(self, y0):
+        """The t -> infinity limit from the eigenvalues (no time value): returns (y_inf, Iy) with y_inf the
+        final state (the zero modes of y0) and Iy = integral_0^inf (y - y_inf) dt = sum over decaying modes
+        of -c_k / lambda_k T_k. Raises if a zero mode carries relaxation (the integral would grow without
+        bound, e.g. a viscous region with no free boundary to relax against)."""
+        w, T, Ti = self.modes()
+        c = Ti @ np.asarray(y0, complex)
+        scale = max(np.abs(w).max(), 1e-300)
+        dec = w.real < -1e-12 * scale
+        if (w.real > 1e-10 * scale).any():
+            raise FloatingPointError("A has a growing mode: the model is unstable")
+        if (~dec).any() and np.abs(self._Lam @ T[:, ~dec]).max() > 1e-10 * max(np.abs(self._Lam).max(), 1e-300):
+            raise FloatingPointError("a zero mode of A carries viscous relaxation: no finite relaxed state")
+        y_inf = np.real(T[:, ~dec] @ c[~dec])
+        Iy = np.real(T[:, dec] @ (-c[dec] / w[dec]))
+        return y_inf, Iy
+
+    def relaxed_displacement_change(self, y0, x_obs, y_obs, use_numba=None):
+        """uz(infinity) - uz(0) at the observation points (the fully relaxed end member), from `asymptote`."""
+        _, Iy = self.asymptote(y0)
+        return self._fields(self._MinvR @ (self._Lam @ Iy), x_obs, y_obs, use_numba)["uz"]
+
     def evolve(self, y0, t_eval, v=None, g_r=None, method="BDF", **kw):
         """Integrate dy/dt = A y + G v(t) + g_r with `scipy.integrate.solve_ivp`. v is None, a vector, or a
         function of time; returns the array of states (len(t_eval), n_y)."""

@@ -16,8 +16,10 @@ import numpy as np
 import pytest
 
 import bemcs
-from meshes import INCLUSION_MU_M, LAYERED_H, inclusion_mesh, layered_mesh
-from reference_solutions import layered_laplace_displacement, layered_maxwell_displacement, plate_displacement
+from meshes import (CONTACT_D, CONTACT_MU1, CONTACT_MU2, CONTACT_SURFACE, INCLUSION_MU_M, LAYERED_H,
+                    contact_mesh, inclusion_mesh, layered_mesh)
+from reference_solutions import (halfspace_fault_displacement, layered_laplace_displacement,
+                                 layered_maxwell_displacement, plate_displacement)
 
 MU_I = 3.0
 TAU_INF = 0.7
@@ -145,7 +147,11 @@ def _burgers_factor(mu_i, eta_m, mu_k, eta_k):
         inv = 1 / mu_i + (1 / (eta_m * s) if np.isfinite(eta_m) else 0) + 1 / (mu_k + eta_k * s)
         return 1 / inv
 
-    return lambda t: float(mp.invertlaplace(lambda s: 2 * mut(s) / (mut(s) + INCLUSION_MU_M) / s, t, method="talbot"))
+    def f(t):
+        with mp.workdps(15):  # other test modules raise the global mpmath precision
+            return float(mp.invertlaplace(lambda s: 2 * mut(s) / (mut(s) + INCLUSION_MU_M) / s, t, method="talbot"))
+
+    return f
 
 
 def test_burgers_inclusion_matches_the_laplace_solution():
@@ -163,6 +169,23 @@ def test_burgers_inclusion_matches_the_laplace_solution():
     f = _burgers_factor(MU_I, eta_m, mu_k, eta_k)
     exact = np.array([f(x) for x in t]) / (2 * MU_I / (MU_I + INCLUSION_MU_M))
     np.testing.assert_allclose(_decay(ve, y0, t), exact, atol=0.01)  # measured 0.006
+
+
+def test_burgers_inclusion_both_rates_converge_first_order():
+    """Both roots of the quadratic (fast -3.88, slow -0.241) are eigenvalues of A in the limit; the
+    errors halve with the element size (measured 5.1e-2, 2.5e-2, 1.3e-2 and 5.2e-3, 2.6e-3, 1.3e-3)."""
+    eta_m, mu_k, eta_k = 2.0, 1.5, 0.6
+    beta = INCLUSION_MU_M / (MU_I + INCLUSION_MU_M)
+    a_m, a_k, tau_k = MU_I / eta_m, MU_I / eta_k, eta_k / mu_k
+    roots = np.roots([1, beta * (a_m + a_k) + 1 / tau_k, beta * a_m / tau_k]).real
+    err = []
+    for n in (48, 96, 192):
+        _, ve = _inclusion(n, eta_minus=eta_m, mu_K_minus=mu_k, eta_K_minus=eta_k)
+        w = np.linalg.eigvals(ve.A).real
+        err.append([np.abs(w - r).min() for r in roots])
+    err = np.array(err)
+    assert (err[1] < 0.6 * err[0]).all() and (err[2] < 0.6 * err[1]).all()
+    assert (err[2] < 0.01 * np.abs(roots)).all()  # measured 0.33 % and 0.54 % at n = 192
 
 
 def test_remote_stress_rate_loading_of_a_maxwell_inclusion():
@@ -305,12 +328,11 @@ def test_layered_maxwell_converges_with_the_element_size():
 
 
 def _relaxed_u(D, L, h=0.1):
-    """Surface displacement and interface traction of the Maxwell layered model at t = 1e7 (relaxed)."""
+    """Surface displacement of the Maxwell layered model at t -> infinity (`asymptote`)."""
     ve = _quiet(bemcs.ViscoelasticOperator, _layered(D, h, 1.0, L=L), geometry="antiplane")
     y_obs = np.full_like(X_OBS, -1e-9)
     y0 = ve.initial_state()
-    u = ve.elastic_displacement(X_OBS, y_obs) + ve.displacement_change(y0, [1e7], X_OBS, y_obs)[0]
-    return u, np.abs(ve.relax(y0, [1e7])[0][ve.interface]).max()
+    return ve.elastic_displacement(X_OBS, y_obs) + ve.relaxed_displacement_change(y0, X_OBS, y_obs), None
 
 
 def _soft_halfspace_u(D, L, mu2, h=0.1):
@@ -341,16 +363,26 @@ def test_plate_reference_is_the_long_time_limit_of_the_maxwell_closed_form():
     assert abs(through[0] + through[1]) < 1e-9 and through[1] > 0  # antisymmetric about the fault
 
 
+@pytest.mark.parametrize("rheology", ["maxwell", "burgers"])
 @pytest.mark.parametrize("D", [0.6, 1.63])
-def test_relaxed_state_has_a_free_base_and_equals_the_soft_halfspace_solution(D):
-    """At t -> infinity the interface traction vanishes (the lid sits on a stress-free base) and the
-    surface displacement equals an elastic solve of the same mesh with a half-space modulus mu2 -> 0:
-    the difference is proportional to mu2 (measured 3.1e-3, 3.3e-4 for mu2 = 1e-3, 1e-4 at D = 0.6,
-    4.6e-3, 4.8e-4 at D = 1.63; L = 300)."""
-    u, t_interface = _relaxed_u(D, 300.0)
-    assert t_interface < 1e-8
-    d = [np.abs(u - _soft_halfspace_u(D, 300.0, mu2)).max() for mu2 in (1e-3, 1e-4)]
-    assert d[1] < 1e-3 and d[1] < 0.2 * d[0]
+def test_relaxed_limit_is_the_plate_boundary_condition_elastic_solve(D, rheology):
+    """The t -> infinity limit of the ODE, from its eigenvalues (sum over decaying modes of -c_k / lambda_k,
+    no time value), is exactly the one-step elastic solve of the same mesh with a traction-free plate
+    base: the interface with a vanishing half-space modulus mu2 (kappa -> 1, zero traction on the lid).
+    The difference is proportional to mu2 down to round-off (measured 3.3 mu2 and 4.8 mu2: 3e-10 at
+    mu2 = 1e-10), so the end member is an identity of the BEM-ODE, not a discretisation limit. The
+    interface traction is then zero, and the limit agrees with the mode sum at t = 1e7."""
+    mesh = _layered(D, 0.1, 1.0) if rheology == "maxwell" else _layered_burgers(D, 0.1, 1.0, 0.5, 0.3)
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
+    y_obs = np.full_like(X_OBS, -1e-9)
+    y0 = ve.initial_state()
+    y_inf, _ = ve.asymptote(y0)
+    assert np.abs(y_inf[ve.interface]).max() < 1e-12  # a free base
+    u_inf = ve.elastic_displacement(X_OBS, y_obs) + ve.relaxed_displacement_change(y0, X_OBS, y_obs)
+    u_late = ve.elastic_displacement(X_OBS, y_obs) + ve.displacement_change(y0, [1e7], X_OBS, y_obs)[0]
+    assert np.abs(u_inf - u_late).max() < 1e-12
+    for mu2, tol in ((1e-6, 1e-5), (1e-10, 1e-8)):
+        assert np.abs(u_inf - _soft_halfspace_u(D, 300.0, mu2)).max() < tol
 
 
 def test_relaxed_state_approaches_the_elastic_plate_as_the_mesh_grows():
@@ -359,6 +391,75 @@ def test_relaxed_state_approaches_the_elastic_plate_as_the_mesh_grows():
     ref = plate_displacement(X_OBS, 1.63, LAYERED_H)
     err = [np.abs(_relaxed_u(1.63, L)[0] - ref).max() for L in (100, 300, 1000)]
     assert err[1] < 0.4 * err[0] and err[2] < 0.4 * err[1] and err[2] < 1e-3
+
+
+def test_uniform_maxwell_medium_has_no_viscous_source():
+    """Lid and half-space both Maxwell (same eta): the interface carries no jump in fluidity, so the
+    relaxation terms cancel and the faults (in a uniform region) are passive. The surface displacement
+    stays at its coseismic value (antiplane dislocation fields do not depend on mu) and every traction
+    decays as exp(-alpha t)."""
+    m0 = layered_mesh(1.63, 0.1)
+    typ = m0.bc_type[:, 0]
+    mesh = bemcs.Mesh(m0.els, labels=m0.labels, bc_type=typ, bc_value=m0.bc_value[:, 0], connectivity=m0.connectivity,
+                      mu_minus=1.0, mu_plus=1.0, basis=m0.basis, rheology={"eta_minus": 1.0, "eta_plus": 1.0})
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
+    y0 = ve.initial_state()
+    assert np.abs(ve.displacement_change(y0, [1.0, 10.0], X_OBS, np.full_like(X_OBS, -1e-9))).max() < 1e-12
+    np.testing.assert_allclose(ve.relax(y0, [2.0])[0], np.exp(-2.0) * y0, atol=1e-12)
+
+
+def _contact_ve(dist, h, eta2):
+    """`contact_mesh` with block 2 (x > dist, the +n side of the contact) Maxwell."""
+    m0 = contact_mesh(dist, h)
+    typ = m0.bc_type[:, 0]
+    surface_2 = (typ == "t") & (m0.els.x_centers > dist + 1e-9)
+    fault_on_contact = (typ == "s") & (dist == 0)
+    eta_plus = np.where((typ == "h") | surface_2 | fault_on_contact, eta2, np.inf)
+    eta_minus = np.where(surface_2, eta2, np.inf)
+    mesh = bemcs.Mesh(m0.els, bc_type=typ, bc_value=m0.bc_value[:, 0], mu_minus=m0.mu_minus, mu_plus=m0.mu_plus,
+                      basis=m0.basis, rheology={"eta_minus": eta_minus, "eta_plus": eta_plus})
+    return _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
+
+
+@pytest.mark.parametrize("dist, tol", [(0.5, 1.2e-2), (0.0, 5e-2)])
+def test_fault_near_and_on_a_maxwell_contact(dist, tol):
+    """A modulus contrast (mu1 = 1, mu2 = 4) and a Maxwell block across a vertical contact, the fault at
+    x = 0 (dist = 0: on the contact). Correspondence principle: u = S(x) + k(t) S(2 dist - x) for
+    x < dist, (1 + k(t)) S(x) beyond, k(t) = 1 - (1 - k0) exp(-mu1 alpha2 t / (mu1 + mu2)). The elastic
+    problem (t = 0) has a first-order error at the corner where the contact meets the free surface
+    (test_heterogeneous, tasks.md P3); the BEM-ODE keeps that order at later times and halves it with h
+    (measured at h = 0.05, t = 0 / 50: 6.1e-3 / 1.0e-2 for dist = 0.5, 2.3e-2 / 3.8e-2 for dist = 0)."""
+    eta2 = 2.0
+    k0 = (CONTACT_MU1 - CONTACT_MU2) / (CONTACT_MU1 + CONTACT_MU2)
+    a2 = CONTACT_MU2 / eta2
+    x, y = CONTACT_SURFACE, np.full_like(CONTACT_SURFACE, -1e-9)
+    S = lambda xx: halfspace_fault_displacement(xx, y, CONTACT_D)  # noqa: E731
+    t = np.array([0.0, 1.0, 5.0, 50.0])
+    err = []
+    for h in (0.1, 0.05):
+        ve = _contact_ve(dist, h, eta2)
+        u = ve.elastic_displacement(x, y)[None] + ve.displacement_change(ve.initial_state(), t, x, y)
+        e = []
+        for i, tk in enumerate(t):
+            k = 1 - (1 - k0) * np.exp(-CONTACT_MU1 * a2 * tk / (CONTACT_MU1 + CONTACT_MU2))
+            ref = np.where(x < dist, S(x) + k * S(2 * dist - x), (1 + k) * S(x))
+            e.append(np.abs(u[i] - ref).max())
+        err.append(e)
+    err = np.array(err)
+    assert (err[1] < tol).all()
+    ratio = err[0] / err[1]
+    assert (ratio[[0, 2, 3]] > 1.6).all()  # first order (t = 1 is a near-crossing of the error, ratio not meaningful)
+    assert err[1].max() < 2 * err[1, 0]  # the time-dependent error stays of the elastic error's order
+
+
+def test_burgers_reduces_to_maxwell_without_a_kelvin_element():
+    """eta_K -> infinity: the Kelvin element never strains, and the result is the Maxwell result."""
+    yo = np.full_like(X_OBS, -1e-9)
+    mx = _quiet(bemcs.ViscoelasticOperator, _layered(1.63, 0.1, 1.0), geometry="antiplane")
+    bu = _quiet(bemcs.ViscoelasticOperator, _layered_burgers(1.63, 0.1, 1.0, 1.0, 1e10), geometry="antiplane")
+    u_m = mx.displacement_change(mx.initial_state(), [3.0], X_OBS, yo)
+    u_b = bu.displacement_change(bu.initial_state(), [3.0], X_OBS, yo)
+    assert np.abs(u_m - u_b).max() < 1e-9  # measured 8e-12
 
 
 def test_side_independence_of_the_state_space_model():

@@ -316,7 +316,8 @@ def plate_displacement(x, D, H, n_quad=300, m_max=20000):
 def layered_laplace_displacement(x, D, H, mu_tilde, t, mu1=1.0, n_quad=200, m_max=400):
     """`layered_image_series` for a viscoelastic half-space by the correspondence principle: the
     series with k(s) = (mu1 - mu_tilde(s)) / (mu1 + mu_tilde(s)) divided by s (slip applied at t = 0),
-    inverted numerically at time t (Talbot, mpmath). mu_tilde(s) is the Laplace-domain shear
+    inverted numerically at time t (Talbot, mpmath, at 15 digits whatever the global mpmath precision:
+    the transform is evaluated in float64). mu_tilde(s) is the Laplace-domain shear
     modulus of the half-space, e.g. s / (s + alpha) (Maxwell, mu = 1) or the Burgers modulus.
     Any rheology, no closed form needed: the reference for the Burgers cases."""
     import mpmath as mp
@@ -342,7 +343,8 @@ def layered_laplace_displacement(x, D, H, mu_tilde, t, mu1=1.0, n_quad=200, m_ma
             g_deep = (1 - k) * (km * B(d_all + 2 * m * H)).sum(axis=0)
             return mp.mpc((wd * np.where(shallow, g_shallow, g_deep)).sum() / s)
 
-        return float(mp.re(mp.invertlaplace(u_hat, t, method="talbot")))
+        with mp.workdps(15):  # the transform is evaluated in float64: invert at matching precision
+            return float(mp.re(mp.invertlaplace(u_hat, t, method="talbot")))
 
     return np.array([one(xi) for xi in x])
 

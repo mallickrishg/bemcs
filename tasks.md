@@ -1410,13 +1410,19 @@ fault collocation points (and Kelvin-filtered tractions per viscous side) as sta
   3e-3 / 7e-4 / 1.6e-4 for L = 30 / 100 / 300 against L = 3000 (about 1/L), so `layered_mesh` uses L = 300. What remains at
   L = 300 is discretisation: the D = 1.63 error at t = 10 falls 9.4e-4, 4.3e-4, 2.7e-4 for h = 0.1, 0.05, 0.025
   (tests `needs_the_mesh_to_reach_far_from_the_fault`, `converges_with_the_element_size`).
-- Fully relaxed end member (t -> infinity: free base, an elastic plate): the interface traction vanishes (1e-9); the
-  surface displacement equals an elastic solve of the same mesh with a half-space modulus mu2 -> 0 (difference
-  proportional to mu2: 3e-3, 3e-4 for mu2 = 1e-3, 1e-4), and approaches the plate image series `plate_displacement` as
+- Fully relaxed end member (t -> infinity: free base, an elastic plate): `asymptote` gives the limit from the
+  eigenvalues (no time value). It equals the one-step elastic solve of the same mesh with a traction-free base
+  (half-space modulus mu2 -> 0) with a difference of 3.3 mu2 / 4.8 mu2 down to round-off (3e-10 at mu2 = 1e-10), for
+  Maxwell and Burgers: an identity of the BEM-ODE, not a discretisation limit. It approaches the plate image series `plate_displacement` as
   1/L when the fault cuts through (D = 1.63; 1.3e-2, 3.1e-3, 6.9e-4 for L = 100, 300, 1000). When the fault stops
   short of the base (D = 0.6) the far-field plateau of the plate closes slowly in L, so only the soft half-space check
   is used. The slip left at the plate base offsets the two halves rigidly by +-s(H)/2 (the limit of the Poisson-weighted
   deep terms of the closed form); the closed form tends to the plate like 1 / (a t).
+- Also checked: uniform Maxwell medium (no source, exact); vertical Maxwell contact with a modulus contrast, fault
+  near and on it (the elastic corner error, first order, kept in time); both Burgers rates converge first order;
+  Burgers -> Maxwell as eta_K -> inf.
+- Test hygiene: `test_near_field.py` sets the global mpmath precision to 50 digits, which broke the Talbot
+  inversions (float64 transforms) when the whole suite ran; the inversions now run in `mp.workdps(15)`.
 - Findings: a closed interface loop has one unphysical net-force mode that relaxes at `alpha` and cannot be excited.
   Fault points in an elastic region have zero eigenvalues (no relaxation of their own).
 

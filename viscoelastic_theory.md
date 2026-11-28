@@ -523,23 +523,25 @@ every hat sample point that touches viscous material, with the pressure and Kelv
 number of states is therefore proportional to the number of affected rows, and the relaxation map
 $\mathbf R$ is a sparse selection with the weights above.
 
-**Mesh input.** Per side, optional columns `eta_M_minus`, `eta_M_plus`, `mu_K_minus`, `mu_K_plus`,
+~~**Mesh input.** Per side, optional columns `eta_minus`, `eta_plus` (Maxwell), `mu_K_minus`, `mu_K_plus`,
 `eta_K_minus`, `eta_K_plus` (default: elastic, `inf`), next to `mu_minus` and `mu_plus`. Maxwell leaves the
-Kelvin columns off. Checks (warnings, never rewrites):
+Kelvin columns off.~~ Done: `Mesh(rheology=...)` and the CSV columns. Checks still to add (warnings, never
+rewrites):
 
 - inconsistent parameters on the two sides of a shared node;
 - a hat centre on an $\eta$-crossing;
 - in plane strain, a viscous region not closed by the mesh (the DtN map needs it);
 - an interface element with $\mu_-=\mu_+$ but a rheology jump (labelled `'h'` even without a modulus jump).
 
-**Code layout (proposal).**
+**Code layout.**
 
 ```
-bemcs/viscoelastic.py
-    relaxation_system(mesh, *, geometry, mu, nu=None)   -> RelaxationSystem(M_lu, R, C, S, Lambda, K, state_info)
-    ViscoelasticOperator.A, .G, .g_r, .modes(), .reduce(), .rhs(), .initial_state()
-    ViscoelasticOperator.fields(x_obs, y_obs, t)        -> velocities / displacements / stresses
-bemAssembly: pressure-layer kernels (H, dH/dn, stresses) for linear elements   (plane strain, stage 3)
+bemcs/viscoelastic.py   ViscoelasticOperator (antiplane, done)
+    .A, .G, .initial_state(), .background_rate(), .rhs(), .xdot(), .modes(), .relax(), .integral(),
+    .asymptote(), .evolve(), .velocity(), .displacement_change(), .relaxed_displacement_change(),
+    .elastic_displacement()
+    to add: .reduce() (modal truncation), stresses at observation points, plane strain
+bemAssembly: assemble(..., _row_type="t") gives C (done); pressure-layer kernels (H, dH/dn) for plane strain
 bemcs.get_greens_functions(..., times=...)              -> time-dependent Green's functions as mode sums
 ```
 
@@ -548,14 +550,15 @@ nonlinear rheology later.
 
 **Stages.**
 
-1. Antiplane: interface rows, faults in viscous regions, Maxwell and Burgers (section 2). Tests 7.1,
-   7.2 and 7.5.
+1. ~~Antiplane: interface rows, faults in viscous regions, Maxwell and Burgers (section 2). Tests 7.1,
+   7.2 and 7.5.~~ Done (`tests/test_viscoelastic.py`), except a non-zero prescribed traction on a viscous
+   boundary (raises).
 2. Plane strain, viscous regions with no embedded faults: the pressure states, relaxation, and the
    pressure layer for interfaces (sections 3.1 to 3.5). Test 7.3 (inclusion, layered cases).
 3. Plane strain with faults inside viscous regions: fault-face pressure layer, $[p]$ and $t_n$
    behaviour, DtN where needed (section 3.6). Tests 7.3 (fault in a full space and a half-space).
-4. Time-dependent Green's functions, the `ViscoelasticOperator` interface, an RSF coupling
-   example (setup, solve, plots only), and the linear-viscous fault.
+4. Time-dependent Green's functions, ~~the `ViscoelasticOperator` interface~~ (done for antiplane), an RSF
+   coupling example (setup, solve, plots only), and the linear-viscous fault.
 
 ---
 
@@ -572,8 +575,8 @@ nonlinear rheology later.
    on faults; the pressure-layer integrals need a piecewise-linear interpolation of $[\mathcal{P}]$.
    Decide whether to reuse trapezoids, or tents.
 4. **Conditioning of the eigen-decomposition.** $\mathbf A$ is not symmetric. If $\mathbf T$ is
-   ill-conditioned, fall back to `expm`, a Schur form, or the ODE solver. Check that the eigenvalues
-   are real and non-positive (antiplane), and what happens in plane strain.
+   ill-conditioned, fall back to `expm`, a Schur form, or the ODE solver. ~~Check that the eigenvalues
+   are real and non-positive (antiplane)~~ (they are, in every antiplane test); plane strain open.
 5. **Kelvin states per side** double the Kelvin storage at interfaces. Sides with equal Kelvin parameters
    can share one state.
 6. Nonlinear (power-law) rheology breaks the boundary-only reduction (the effective $\eta$ varies in
@@ -588,17 +591,21 @@ They follow the elastic suite: tapered slip $\cos^2(\pi d/2D)$ and mesh-refineme
 
 ### 7.1 Antiplane, Maxwell, closed form
 
-- **A1:** homogeneous Maxwell half-space, locked fault. Surface $u(t) = u(0^+)$, and stress
-  $\propto e^{-\alpha t}$ everywhere.
-- **A2:** elastic layer $H$ over a Maxwell half-space ($\mu_1=\mu_2$), fault $D<H$. Savage and Prescott:
-  $u = B(d) + \sum_m P(m,\alpha t/2)[B(2mH+d)-B(2mH-d)]$.
-- **A3:** the same, fault **through** the interface into the Maxwell half-space. $u =
-  \sum_{m\ge0}\frac{(\alpha t/2)^m}{m!}e^{-\alpha t/2}B(d+2mH)$. This tests an embedded fault directly.
-- **A4:** Maxwell circular inclusion in an elastic matrix under remote $\sigma_{yz}$. Interior stress
+- ~~**A1:** homogeneous Maxwell half-space, locked fault. Surface $u(t) = u(0^+)$, and stress
+  $\propto e^{-\alpha t}$ everywhere.~~ Done, to round-off (`test_uniform_maxwell_medium_has_no_viscous_source`).
+- ~~**A2:** elastic layer $H$ over a Maxwell half-space ($\mu_1=\mu_2$), fault $D<H$. Savage and Prescott:
+  $u = B(d) + \sum_m P(m,\alpha t/2)[B(2mH+d)-B(2mH-d)]$.~~ Done, with convergence in $h$ and in the
+  mesh extent $L$.
+- ~~**A3:** the same, fault **through** the interface into the Maxwell half-space. $u =
+  \sum_{m\ge0}\frac{(\alpha t/2)^m}{m!}e^{-\alpha t/2}B(d+2mH)$. This tests an embedded fault directly.~~ Done.
+- ~~**A4:** Maxwell circular inclusion in an elastic matrix under remote $\sigma_{yz}$. Interior stress
   $\frac{2\mu_i}{\mu_i+\mu_m}\tau_\infty e^{-\alpha_i\mu_m t/(\mu_i+\mu_m)}$, and the single eigenvalue of
-  $\mathbf A$ is $-\alpha_i\mu_m/(\mu_i+\mu_m)$.
-- **A5:** a fault next to a vertical contact with a Maxwell block, including a fault on the interface
-  (`dist = 0`): `contact_displacement` with $k(t) = 1-(1-k_0)e^{-\mu_1\alpha_2 t/(\mu_1+\mu_2)}$.
+  $\mathbf A$ is $-\alpha_i\mu_m/(\mu_i+\mu_m)$.~~ Done (every angular mode has this rate; first order in
+  the element size for the polygonal circle), also under a remote stress ramp.
+- ~~**A5:** a fault next to a vertical contact with a Maxwell block, including a fault on the interface
+  (`dist = 0`): `contact_displacement` with $k(t) = 1-(1-k_0)e^{-\mu_1\alpha_2 t/(\mu_1+\mu_2)}$.~~ Done; the
+  error is that of the elastic problem (first order, from the corner where the contact meets the free
+  surface) and keeps its order in time.
 - Notation: $B(d) = \arctan(d/x)/\pi$, $P(m,z)$ the regularized incomplete gamma function.
   Displacements are $u(t) = u(0) + \int_0^t \dot u  dt'$ from the closed-form mode integrals.
 
@@ -608,13 +615,14 @@ Replace each viscous modulus by $\tilde\mu(s)$ of section 1 in an elastic closed
 step, and invert numerically (Talbot or de Hoog, `mpmath.invertlaplace`). The Maxwell cases A2 to A5 must
 be reproduced first.
 
-- **B1, Burgers inclusion:** the two eigenvalues of $\mathbf A$ equal the roots of the quadratic of
+- ~~**B1, Burgers inclusion:** the two eigenvalues of $\mathbf A$ equal the roots of the quadratic of
   section 2.3 (zeros of $\mu_m+\tilde\mu_i(s)$), and the interior stress is the corresponding
-  two-exponential sum.
+  two-exponential sum.~~ Done: both roots converge first order; the closed form equals the inversion.
 - **B2:** `layered_image_series` with $\mu_1\ne\mu_2$ and a Burgers half-space, for $D<H$ and $D>H$.
+  ~~With $\mu_1=\mu_2$~~ done (`layered_laplace_displacement`); $\mu_1\ne\mu_2$ open.
 - **B3:** a Maxwell layer over a Burgers half-space with different rates (several relaxation times, a
   non-trivial $\mathbf A$).
-- **B4, Maxwell limit:** no Kelvin element recovers section 7.1.
+- ~~**B4, Maxwell limit:** no Kelvin element recovers section 7.1.~~ Done ($\eta_K\to\infty$, 8e-12).
 
 ### 7.3 Plane strain
 
@@ -641,17 +649,25 @@ be reproduced first.
 
 ### 7.4 Internal consistency (both geometries)
 
-- **Elastic limits:** at $t=0^+$ the result equals `bemcs.solve`, and with all dashpots off nothing evolves.
-- **Relaxed limits:** antiplane Maxwell $t\to\infty$ matches the elastic solve with the viscous modulus
-  $\to0$ (a compliant region acts like a free surface).
+- ~~**Elastic limits:** at $t=0^+$ the result equals `bemcs.solve`, and with all dashpots off nothing evolves.~~
+  Done (antiplane).
+- ~~**Relaxed limits:** antiplane Maxwell $t\to\infty$ matches the elastic solve with the viscous modulus
+  $\to0$ (a compliant region acts like a free surface).~~ Done, as an identity: the $t\to\infty$ limit from the
+  eigenvalues ($\int_0^\infty\mathbf y dt = -\sum_{\lambda_k<0} c_k\mathbf T_k/\lambda_k$, `asymptote`) equals the
+  one-step elastic solve of the same mesh with a traction-free plate base (half-space modulus $\mu_2\to0$)
+  with a difference proportional to $\mu_2$ down to round-off, for Maxwell and Burgers. Against the
+  semi-analytic plate (`plate_displacement`, including the rigid offset $\pm s(H)/2$ when the fault cuts the
+  plate) the truncated mesh converges like $1/L$.
 - **Side independence:** `'h'` and `'t'` rows sampled on either side give the same $\mathbf t(t)$, including
-  $\dot t_n$ on faults ($\frac{\mu}{\mu_0}[\dot S_n]=-[\pi]$ holds identically).
-- **Integrators agree:** eigen path, `expm`, and `solve_ivp` (BDF) give the same $\mathbf y(t)$.
-  Eigenvalues are real and non-positive in antiplane.
+  $\dot t_n$ on faults ($\frac{\mu}{\mu_0}[\dot S_n]=-[\pi]$ holds identically). ~~Antiplane~~ done; plane strain open.
+- **Integrators agree:** ~~eigen path and `solve_ivp` (BDF) give the same $\mathbf y(t)$. Eigenvalues are real
+  and non-positive in antiplane.~~ Done; `expm` not compared.
 - **Rate form against the integrated form:** for a coseismic step, time integrals of the rate-form
   tractions reproduce the time-integrated ($W$, $P$) formulation.
 - **Superposition:** constant-rate creep by Duhamel equals the time integral of coseismic step responses.
-- **Convergence:** antiplane second order, matching the elastic suite.
+- ~~**Convergence:** antiplane, matching the elastic suite.~~ Done: first order (inclusion eigenvalues; the
+  layered error at $t=10$ falls $9.4, 4.3, 2.7\times10^{-4}$ for $h = 0.1, 0.05, 0.025$), and in the mesh
+  extent $L$ (the relaxed field spreads far from the fault: $L=300$ is needed).
 - **Plane-strain unit tests:**
   - the pressure-layer displacement against direct quadrature with the existing constant-force
     triangles, for a prescribed harmonic $\mathcal{P}$ in a closed region;
@@ -662,9 +678,9 @@ be reproduced first.
 
 ### 7.5 Coupling tests
 
-- **State-space against Duhamel:** a prescribed slip-rate history $\mathbf v(t)$ integrated with RK45 on
+- ~~**State-space against Duhamel:** a prescribed slip-rate history $\mathbf v(t)$ integrated on
   $\dot{\mathbf y} = \mathbf A\mathbf y+\mathbf G\mathbf v+\mathbf g_r$ equals the closed-form
-  eigen/Duhamel solution.
+  eigen/Duhamel solution.~~ Done for a constant rate (BDF); $\mathbf G$ equals the elastic traction response.
 - **Interseismic loading:** a locked fault above a creeping extension in an elastic layer over a Maxwell
   half-space (Savage and Prescott, interseismic): kinematic loading by `'s'` elements with prescribed
   rate, against the analytic surface velocity.
