@@ -501,16 +501,26 @@ dy     = A @ y + G @ v + g_r(time)           # two small dense matrix-vector pro
 - **Reduction.** The response is a Prony series. Truncating to the slowest $m$ modes, or balanced
   truncation, shrinks the system if it is large.
 
-### 4.4 Proposed interface
+### 4.4 Interface (antiplane, implemented)
+
+`bemcs` provides the operator; how it is integrated or coupled is the user's choice.
 
 ```python
-ve = bemcs.ViscoelasticOperator(mesh, geometry=..., mu=..., nu=...)
-ve.A, ve.G, ve.g_r, ve.state_slice["fault"]    # dense, for the user's own right-hand side
-ve.rhs(y, v, time)                             # convenience dy/dt
-ve.modes()                                     # eigen path for closed-form histories
-ve.reduce(n_modes)                             # optional modal truncation
-ve.initial_state(...)                          # elastic response to the initial loading
+ve = bemcs.ViscoelasticOperator(mesh, geometry="antiplane")
+ss = ve.state_space(x_obs, y_obs, remote_mu=mu_far)   # dy/dt = A y + B u;  velocity = C y + D u
+y0 = ve.initial_state(values, background)             # elastic state at t = 0+
 ```
+
+- **Inputs u:** the rates of every prescribed row (`ve.inputs`, `ve.input_vector`): fault and loading
+  slip rates, displacement rates, traction rates on any boundary (viscous or not); zero is the homogeneous
+  condition there. Then, with `remote_mu`, the remote stress-rate components $(\dot\sigma_{xz}, \dot\sigma_{yz})$.
+- **States y:** the true tractions at the fault, interface and viscous-traction points (`ss.fault`,
+  `ss.interface`, `ss.traction`, positions in `ss.state_info`), then the Kelvin-filtered tractions. A fault
+  law reads its traction from `y[ss.fault]`.
+- **Outputs:** the displacement rate at the observation points, with the kernels evaluated once.
+- **Closed form**, for constant rates: `relax`, `integral`, `displacement_change(..., v=)`, and the
+  relaxed end member `asymptote` / `relaxed_displacement_change`. Time stepping: `rhs`, `evolve`
+  (`solve_ivp`), or any integrator on `ss`.
 
 ---
 
@@ -540,6 +550,7 @@ bemcs/viscoelastic.py   ViscoelasticOperator (antiplane, done)
     .A, .G, .initial_state(), .background_rate(), .rhs(), .xdot(), .modes(), .relax(), .integral(),
     .asymptote(), .evolve(), .velocity(), .displacement_change(), .relaxed_displacement_change(),
     .elastic_displacement()
+    .state_space(x_obs, y_obs, remote_mu=)  -> StateSpace(A, B, C, D, labels): the operator for any integrator
     to add: .reduce() (modal truncation), stresses at observation points, plane strain
 bemAssembly: assemble(..., _row_type="t") gives C (done); pressure-layer kernels (H, dH/dn) for plane strain
 bemcs.get_greens_functions(..., times=...)              -> time-dependent Green's functions as mode sums
@@ -551,8 +562,8 @@ nonlinear rheology later.
 **Stages.**
 
 1. ~~Antiplane: interface rows, faults in viscous regions, Maxwell and Burgers (section 2). Tests 7.1,
-   7.2 and 7.5.~~ Done (`tests/test_viscoelastic.py`), except a non-zero prescribed traction on a viscous
-   boundary (raises).
+   7.2 and 7.5.~~ Done (`tests/test_viscoelastic.py`), including prescribed tractions on viscous boundaries and the
+   state-space operator (`state_space`).
 2. Plane strain, viscous regions with no embedded faults: the pressure states, relaxation, and the
    pressure layer for interfaces (sections 3.1 to 3.5). Test 7.3 (inclusion, layered cases).
 3. Plane strain with faults inside viscous regions: fault-face pressure layer, $[p]$ and $t_n$
@@ -678,6 +689,9 @@ be reproduced first.
 
 ### 7.5 Coupling tests
 
+- ~~**Creep under a held traction and a traction ramp** (hole in a Maxwell or Burgers medium): $u_{el}\mu J(t)$
+  and $u\mu\int J$, exact to round-off (a stress boundary-value problem).~~ Done.
+- ~~**State-space operator:** `state_space` reproduces `rhs`, `background_rate` and `velocity`.~~ Done.
 - ~~**State-space against Duhamel:** a prescribed slip-rate history $\mathbf v(t)$ integrated on
   $\dot{\mathbf y} = \mathbf A\mathbf y+\mathbf G\mathbf v+\mathbf g_r$ equals the closed-form
   eigen/Duhamel solution.~~ Done for a constant rate (BDF); $\mathbf G$ equals the elastic traction response.

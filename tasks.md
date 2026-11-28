@@ -1399,7 +1399,11 @@ fault collocation points (and Kelvin-filtered tractions per viscous side) as sta
 - `bemcs.ViscoelasticOperator` (`bemcs/viscoelastic.py`): `A`, `G`, `initial_state` (elastic response to slip and an
   optional background), `rhs`, `modes`, `relax` (closed form, with constant rates `v` / `g_r`), `integral`, `evolve`
   (`solve_ivp`), `velocity`, `displacement_change`, `elastic_displacement`. Slip hats or the quadratic general form.
-- Supported rows: `s`, `u`, `h`, and `t` with zero traction. A non-zero traction on a viscous side raises.
+- Supported rows: `s`, `u`, `h`, `t`/`t_local` (any traction; on a viscous side the traction point is a state).
+- `state_space(x_obs, y_obs, remote_mu=)`: the LTI operator `dy/dt = A y + B u`, velocity `C y + D u`, inputs = rates
+  of every prescribed row plus the remote stress-rate components; the user integrates or couples it as they choose.
+- Traction-only meshes have a rigid null mode: the fallback pseudo-inverse truncates at rcond 1e-12 (the default
+  1e-15 kept the 1e-13 singular value and gave residuals of 1e-3).
 - Tests (`tests/test_viscoelastic.py`): Maxwell inclusion eigenvalue (first order in the element size, 0.0156 then 0.0080
   for n = 48, 96) and decay; Burgers inclusion against the Laplace inversion (1 % at n = 96);
   elastic lid over a Maxwell half-space, fault in the lid and through the interface, 1e-4 to 9e-4 against Savage and
@@ -1431,5 +1435,5 @@ fault collocation points (and Kelvin-filtered tractions per viscous side) as sta
    pressure layer for interfaces (new `H` kernels). Test: Maxwell and Burgers inclusion (needs the inclusion reference
    with `nu_i != nu_m`).
 2. Stage 3: faults inside the viscous region (pressure jump, fault-normal traction), DtN where `[dp/dn] != 0`.
-3. Stage 4: time-dependent Green's functions, `get_greens_functions(times=...)`, an RSF coupling example, a
-   non-zero traction on viscous boundaries, and the docs page.
+3. Stage 4: time-dependent Green's functions, `get_greens_functions(times=...)`, an RSF coupling example, stresses
+   at observation points, modal reduction, and the docs page.
