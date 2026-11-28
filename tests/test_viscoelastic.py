@@ -96,14 +96,77 @@ def test_rheology_input_and_errors(tmp_path):
     assert np.isinf(mesh.rheology["mu_K_plus"]).all()
 
 
-def test_non_zero_prescribed_traction_is_rejected():
-    m = _layered(0.6, 0.1, 1.0)
-    bc = m.bc_value.copy()
-    bc[m.bc_type[:, 0] == "t"] = 0.1
-    m2 = bemcs.Mesh(m.els, labels=m.labels, bc_type=m.bc_type, bc_value=bc, connectivity=m.connectivity,
-                    mu_minus=1.0, mu_plus=1.0, basis=m.basis, rheology=m.rheology)
-    with pytest.raises(NotImplementedError, match="traction"):
-        _quiet(bemcs.ViscoelasticOperator, m2, geometry="antiplane")
+# ----------------------------------------------------------------------------
+# prescribed traction on a viscous boundary: creep (a stress boundary-value problem)
+# ----------------------------------------------------------------------------
+
+HOLE_RHEOLOGY = {"maxwell": {"eta": 2.0}, "burgers": {"eta": 2.0, "mu_K": 1.5, "eta_K": 0.6}}
+
+
+def _hole(n, rheology):
+    """A circular hole (radius 1) in an infinite viscoelastic medium (mu = 1), traction 0.4 n_y on it."""
+    from meshes import _els
+
+    th = np.linspace(0, 2 * np.pi, n + 1)[:-1]
+    x1, y1 = np.cos(th), np.sin(th)
+    els = _els(x1, y1, np.roll(x1, -1), np.roll(y1, -1))
+    rh = {k + side: v for k, v in HOLE_RHEOLOGY[rheology].items() for side in ("_minus", "_plus")}
+    return bemcs.Mesh(els, bc_type=["t"] * n, bc_value=0.4 * els.y_normals, mu_minus=1.0, mu_plus=1.0,
+                      basis={"slip": "hat"}, rheology=rh)
+
+
+def _creep(rheology, t):
+    """mu J(t) (creep function) and its time integral, mu = 1."""
+    p = HOLE_RHEOLOGY[rheology]
+    J = 1 + t / p["eta"]
+    intJ = t + t**2 / (2 * p["eta"])
+    if "mu_K" in p:
+        tau = p["eta_K"] / p["mu_K"]
+        J = J + (1 - np.exp(-t / tau)) / p["mu_K"]
+        intJ = intJ + (t - tau * (1 - np.exp(-t / tau))) / p["mu_K"]
+    return J, intJ
+
+
+@pytest.mark.parametrize("rheology", ["maxwell", "burgers"])
+def test_prescribed_traction_on_a_viscous_boundary_creeps(rheology):
+    """A traction held on the boundary of a hole in a Maxwell or Burgers medium: the stresses stay those of
+    the elastic solution and the displacement creeps as u_el mu J(t); a traction ramp gives u_unit mu int J.
+    Exact for any discretisation (a stress boundary-value problem), so checked to round-off. The traction-only
+    problem has a rigid null mode (`solve`'s least squares; here a truncated pseudo-inverse)."""
+    mesh = _hole(64, rheology)
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
+    assert len(ve.traction) == 64
+    y0 = ve.initial_state()
+    given = 0.4 * mesh.els.y_normals[ve.state_info["element"][ve.traction]]
+    np.testing.assert_allclose(y0[ve.traction], given, atol=1e-12)
+    xo, yo = 2.0 * np.cos([0.3, 1.2, 2.5]), 2.0 * np.sin([0.3, 1.2, 2.5])
+    t = np.array([0.5, 2.0, 5.0])
+    J, intJ = _creep(rheology, t)
+    u0 = ve.elastic_displacement(xo, yo)
+    np.testing.assert_allclose((u0 + ve.displacement_change(y0, t, xo, yo)) / u0, np.repeat(J[:, None], 3, 1), rtol=1e-9)
+    np.testing.assert_allclose(ve.relax(y0, t)[:, ve.traction], np.tile(y0[ve.traction], (3, 1)), atol=1e-10)
+    ramp = ve.displacement_change(np.zeros(ve.n_y), t, xo, yo, v=ve.input_vector(mesh.bc_value))
+    np.testing.assert_allclose(ramp / u0, np.repeat(intJ[:, None], 3, 1), rtol=1e-9)
+
+
+def test_state_space_reproduces_the_operator():
+    """`state_space`: B and D carry the prescribed-row rates and the remote stress rate; its rhs and output equal
+    the direct `rhs` (with `background_rate`) and `velocity` (plus the remote field and its BEM response)."""
+    mesh = _hole(64, "burgers")
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
+    xo, yo = 2.0 * np.cos([0.3, 1.2, 2.5]), 2.0 * np.sin([0.3, 1.2, 2.5])
+    ss = ve.state_space(xo, yo, remote_mu=1.0)
+    assert ss.B.shape == (ve.n_y, len(ve.inputs["row"]) + 2) and ss.C.shape == (3, ve.n_y)
+    assert ss.input_labels[-2:] == [("remote", "sxz", -1), ("remote", "syz", -1)]
+    y = ve.relax(ve.initial_state(), [1.0])[0]
+    v = ve.input_vector(mesh.bc_value)
+    rate = (0.3, -0.2)
+    bg = bemcs.uniform_background(rate, geometry="antiplane", mu=ve.mu0, mu_medium=1.0)
+    u = np.r_[v, rate]
+    np.testing.assert_allclose(ss.rhs(y, u), ve.rhs(y, v, ve.background_rate(bg)), atol=1e-12)
+    direct = (ve.velocity(xo, yo, y, v) + bg(xo, yo)["uz"]
+              + ve._fields(ve._M_solve(ve._background_b(bg)[0]), xo, yo)["uz"])
+    np.testing.assert_allclose(ss.output(y, u), direct, atol=1e-12)
 
 
 # ----------------------------------------------------------------------------

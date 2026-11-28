@@ -22,13 +22,32 @@ from . import bemAssembly as _ba
 _PRESCRIBED = ("s", "u", "u_local", "t", "t_local")
 
 
+class StateSpace:
+    """dy/dt = A y + B u and outputs C y + D u (see `ViscoelasticOperator.state_space`)."""
+
+    def __init__(self, *, A, B, C, D, input_labels, state_info, fault, interface, traction):
+        self.A, self.B, self.C, self.D = A, B, C, D
+        self.input_labels, self.state_info = input_labels, state_info
+        self.fault, self.interface, self.traction = fault, interface, traction
+
+    def rhs(self, y, u):
+        return self.A @ y + self.B @ u
+
+    def output(self, y, u):
+        return self.C @ y + self.D @ u
+
+    def __repr__(self):
+        no = "none" if self.C is None else self.C.shape[0]
+        return f"StateSpace(states {self.A.shape[0]}, inputs {self.B.shape[1]}, outputs {no})"
+
+
 def _factor(M):
     """A function b -> M^-1 b: LU, or the minimum-norm solution for a singular M."""
     lu, piv = sla.lu_factor(M, check_finite=False)
     rcond, _ = sla.lapack.dgecon(lu, np.abs(M).sum(axis=0).max(), norm="1")
     if rcond > 1e-12:
         return lambda b: sla.lu_solve((lu, piv), b, check_finite=False)
-    pinv = np.linalg.pinv(M)
+    pinv = np.linalg.pinv(M, rcond=1e-12)  # truncate the null modes (e.g. a rigid translation), as `solve`
     return lambda b: pinv @ b
 
 
@@ -49,8 +68,9 @@ class ViscoelasticOperator:
     ----------
     mesh : Mesh
         With `bc_type`, `mu_minus`/`mu_plus` and `rheology` (`Mesh(rheology=...)` or the
-        eta_* columns of the mesh file). Supported rows: "s", "u", "h", and "t" with zero
-        traction (a free surface). Slip hats or the general quadratic form, trapezoid force.
+        eta_* columns of the mesh file). Rows "s", "u", "t"/"t_local" and "h"; slip hats or the
+        general quadratic form; trapezoid force. Every prescribed row is an input (its rate); a zero
+        rate is the homogeneous condition there (fixed slip, fixed displacement, fixed traction).
     geometry : "antiplane"
     mu : reference shear modulus of the kernels (leave it out; the result does not depend on it).
     nu : Poisson's ratio (plane strain, not implemented yet).
@@ -60,9 +80,10 @@ class ViscoelasticOperator:
     Attributes
     ----------
     A : (n_y, n_y) system matrix; G : (n_y, n_in) response to the rates of the prescribed data.
-    y : the state layout, see `state_info`. States 0..n_p-1 are the tractions at the state
-        points (every "h" and every "s" collocation row), the rest are Kelvin tractions.
-    fault : indices of the fault ("s") states.
+    y : the state layout, see `state_info`. States 0..n_p-1 are the true tractions at the state
+        points (every "h" and "s" collocation row, and every "t" row on a viscous side), the rest are
+        Kelvin-filtered tractions.
+    fault, interface, traction : indices of those states.
     inputs : dict (row, element, component, type) of the prescribed rows, the columns of G.
     """
 
@@ -88,27 +109,26 @@ class ViscoelasticOperator:
         self._M_solve = _factor(M)
         self.rows = rows
 
-        # prescribed rows: the inputs. Traction rows must be traction free (no relaxation tracked).
+        # prescribed rows: the inputs (their rates). Zero rates: the homogeneous problem at those boundaries.
         inp = np.flatnonzero(np.isin(typ, _PRESCRIBED))
-        for i in inp[np.isin(typ[inp], ("t", "t_local"))]:
-            if mesh.bc_value is not None and mesh.bc_value[el[i], rows["component"][i]] != 0.0:
-                raise NotImplementedError("a non-zero prescribed traction on a viscoelastic boundary is not "
-                                          "supported yet (traction rows must be zero, e.g. a free surface)")
         self.inputs = {"row": inp, "element": el[inp], "component": rows["component"][inp], "type": typ[inp]}
         Bv = np.zeros((n, len(inp)))
         Bv[inp, np.arange(len(inp))] = 1.0
 
-        # state points: every interface ("h") and fault ("s") collocation row
-        pts = np.flatnonzero(np.isin(typ, ("s", "h")))
-        n_p = len(pts)
-        self._pts = pts
-        C = CT[pts]
         rh = mesh.rheology
-        sd = "minus" if side < 0 else "plus"
 
         def params(e, s):  # alpha_M, alpha_K, tau_K, Kelvin on, for element e on side s (-1/+1)
             k = "minus" if s < 0 else "plus"
             return _rates(getattr(mesh, "mu_" + k)[e], rh["eta_" + k][e], rh["mu_K_" + k][e], rh["eta_K_" + k][e])
+
+        # state points: every interface ("h") and fault ("s") collocation row, and every traction row whose
+        # sampled side is viscous (its prescribed traction relaxes the material behind it)
+        is_t = np.isin(typ, ("t", "t_local"))
+        viscous_t = np.array([is_t[i] and sum(params(el[i], side)[:2]) > 0 for i in range(len(typ))], bool)
+        pts = np.flatnonzero(np.isin(typ, ("s", "h")) | viscous_t)
+        n_p = len(pts)
+        self._pts = pts
+        C = CT[pts]
 
         # relaxation entries r = (point, side) on viscous sides; Kelvin states on sides with a Kelvin element
         r_pt, r_side, r_par = [], [], []
@@ -145,6 +165,8 @@ class ViscoelasticOperator:
         for p, i in enumerate(pts):
             if (p, side) in entry:
                 S[p, entry[(p, side)]] = 1.0
+            if is_t[i] and (p, side) in entry:  # true traction row: (mu/mu0) S.n = dt_given/dt + rho
+                R[i, entry[(p, side)]] = 1.0
             if typ[i] == "h":
                 e = el[i]
                 mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
@@ -162,8 +184,9 @@ class ViscoelasticOperator:
         self.n_p, self.n_K, self.n_y = n_p, n_K, n_y
         self.fault = np.flatnonzero(typ[pts] == "s")
         self.interface = np.flatnonzero(typ[pts] == "h")
+        self.traction = np.flatnonzero(is_t[pts])
         self.state_info = {
-            "kind": np.where(typ[pts] == "s", "fault", "interface"),
+            "kind": np.where(typ[pts] == "s", "fault", np.where(typ[pts] == "h", "interface", "traction")),
             "element": el[pts],
             "x": rows["x"][pts],
             "y": rows["y"][pts],
@@ -257,15 +280,20 @@ class ViscoelasticOperator:
             y = y + self.integral(self.rhs(np.zeros(self.n_y), v, g_r), t)
         return y
 
-    def integral(self, y0, t):
-        """Time integral of the relaxing state from 0 to t, (e^{wt} - 1)/w per mode (t for w = 0)."""
+    def integral(self, y0, t, forcing=None):
+        """Time integral from 0 to t of the state started at y0, (e^{wt} - 1)/w per mode (t for w = 0); with a
+        constant `forcing` f (= G v + g_r) its response is added, (e^{wt} - 1 - wt)/w^2 per mode (t^2/2)."""
         w, T, Ti = self.modes()
         t = np.atleast_1d(np.asarray(t, float))
-        c = Ti @ np.asarray(y0, complex)
+        zero = np.abs(w)[None] < 1e-14 * max(1.0, np.abs(w).max())
+        ws = np.where(w == 0, 1.0, w)[None]
         wt = np.outer(t, w)
-        phi = np.where(np.abs(w)[None] < 1e-14 * max(1.0, np.abs(w).max()), t[:, None],
-                       np.expm1(wt) / np.where(w == 0, 1.0, w)[None])
-        return np.real((phi * c[None]) @ T.T)
+        phi = np.where(zero, t[:, None], np.expm1(wt) / ws)
+        out = (phi * (Ti @ np.asarray(y0, complex))[None]) @ T.T
+        if forcing is not None:
+            psi = np.where(zero, 0.5 * t[:, None] ** 2, (np.expm1(wt) - wt) / ws**2)
+            out = out + (psi * (Ti @ np.asarray(forcing, complex))[None]) @ T.T
+        return np.real(out)
 
     def asymptote(self, y0):
         """The t -> infinity limit from the eigenvalues (no time value): returns (y_inf, Iy) with y_inf the
@@ -300,6 +328,51 @@ class ViscoelasticOperator:
                         t_eval=t_eval, method=method, rtol=kw.pop("rtol", 1e-9), atol=kw.pop("atol", 1e-12), **kw)
         return sol.y.T
 
+    # ------------------------------------------------------------------ the state-space model
+    def state_space(self, x_obs=None, y_obs=None, *, remote_mu=None, use_numba=None):
+        """The linear time-invariant model for any integrator or coupling the user chooses:
+
+            dy/dt = A y + B u,        velocity at the observation points = C y + D u.
+
+        Inputs u (in this order): the rates of every prescribed row (`inputs`: slip rates, displacement
+        rates, traction rates; zero = the homogeneous condition there), then, if `remote_mu` is given, the
+        remote (far-field) stress rate components (sxz, syz) in a medium of shear modulus `remote_mu`.
+        Outputs: the displacement rate uz at (x_obs, y_obs), if given (kernels evaluated once).
+        States y: the true tractions at the state points (`fault`, `interface`, `traction` indices,
+        positions in `state_info`), then the Kelvin-filtered tractions. Fault tractions are states, so a
+        fault law reads them from y.
+        """
+        n_in = len(self.inputs["row"])
+        B = [self.G]
+        xdot_in = [self._MinvB]
+        labels = [(str(t), int(e), int(c)) for t, e, c in
+                  zip(self.inputs["type"], self.inputs["element"], self.inputs["component"])]
+        bgs = []
+        if remote_mu is not None:
+            for name, comp in (("sxz", (1.0, 0.0)), ("syz", (0.0, 1.0))):
+                bg = _ba.uniform_background(comp, geometry=self.geometry, mu=self.mu0, mu_medium=remote_mu)
+                b, bt = self._background_b(bg)
+                xb = self._M_solve(b)
+                g = np.zeros(self.n_y)
+                g[: self.n_p] = self._C @ xb - bt
+                B.append(g[:, None])
+                xdot_in.append(xb[:, None])
+                labels.append(("remote", name, -1))
+                bgs.append(bg)
+        B = np.hstack(B)
+        Cm = Dm = None
+        if x_obs is not None:
+            xo, yo = _ba._obs(x_obs, y_obs)
+            U, _, _ = _ba.get_kernels(xo, yo, self.mesh, geometry=self.geometry, mu=self.mu0,
+                                      nu=self._kw["nu"], use_numba=use_numba)
+            Uk = _ba.kernel_matrix(U[:, :, 0:1])
+            Cm = Uk @ (self._MinvR @ self._Lam)
+            Dm = Uk @ np.hstack(xdot_in)
+            for k, bg in enumerate(bgs):
+                Dm[:, n_in + k] += np.asarray(bg(xo, yo)["uz"], float)
+        return StateSpace(A=self.A, B=B, C=Cm, D=Dm, input_labels=labels, state_info=self.state_info,
+                          fault=self.fault, interface=self.interface, traction=self.traction)
+
     # ------------------------------------------------------------------ outputs
     def _fields(self, xd, x_obs, y_obs, use_numba=None):
         return _ba.evaluate_fields(self.mesh, xd, x_obs, y_obs, geometry=self.geometry, mu=self.mu0,
@@ -309,12 +382,16 @@ class ViscoelasticOperator:
         """Displacement rate uz at observation points for state y and rates v."""
         return self._fields(self.xdot(y, v), x_obs, y_obs, use_numba)["uz"]
 
-    def displacement_change(self, y0, t, x_obs, y_obs, use_numba=None):
-        """uz(t) - uz(0) at the observation points, for no further rates (array (len(t), n_obs)):
-        the time integral of the velocity, closed form."""
-        Y = self.integral(y0, t)
-        out = [self._fields(self._MinvR @ (self._Lam @ y), x_obs, y_obs, use_numba)["uz"] for y in Y]
-        return np.array(out)
+    def displacement_change(self, y0, t, x_obs, y_obs, v=None, use_numba=None):
+        """uz(t) - uz(0) at the observation points (array (len(t), n_obs)), closed form, for constant input
+        rates v (default none): the time integral of the velocity."""
+        t = np.atleast_1d(np.asarray(t, float))
+        f = None if v is None else self.G @ v
+        Y = self.integral(y0, t, forcing=f)
+        xd = (self._MinvR @ (self._Lam @ Y.T)).T
+        if v is not None:
+            xd = xd + np.outer(t, self._MinvB @ v)
+        return np.array([self._fields(x, x_obs, y_obs, use_numba)["uz"] for x in xd])
 
     def elastic_displacement(self, x_obs, y_obs, values=None, background=None, use_numba=None):
         """uz of the elastic solution for the prescribed data (the state at t = 0+)."""
