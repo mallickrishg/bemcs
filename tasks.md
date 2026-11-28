@@ -1385,3 +1385,33 @@ forms is dropped); T2 task "Replace the 3-element hat builder".
 
 Also seen: on the kinked fault, stress keeps falling slowly toward the kink (0.68, 0.48, 0.22 for d = 1e-1 ... 1e-3).
 This is probably a real log singularity at kinks that C1 continuity in the global frame does not remove; unverified.
+
+---
+
+## 9. Viscoelasticity (branch `viscoelasticity`; theory in `viscoelastic_theory.md`)
+
+Rate-form, boundary-only Maxwell / Zener / Burgers: `dy/dt = A y + G v + g_r` with the tractions at the interface and
+fault collocation points (and Kelvin-filtered tractions per viscous side) as states. The elastic matrix `M` is reused.
+
+### 9.1 Stage 1: antiplane (done)
+- `Mesh(rheology=...)` / CSV columns `eta_minus`, `eta_plus`, `mu_K_*`, `eta_K_*` (default inf = off).
+  `assemble(..., _row_type="t")` (internal) gives the traction operator at every collocation point.
+- `bemcs.ViscoelasticOperator` (`bemcs/viscoelastic.py`): `A`, `G`, `initial_state` (elastic response to slip and an
+  optional background), `rhs`, `modes`, `relax` (closed form, with constant rates `v` / `g_r`), `integral`, `evolve`
+  (`solve_ivp`), `velocity`, `displacement_change`, `elastic_displacement`. Slip hats or the quadratic general form.
+- Supported rows: `s`, `u`, `h`, and `t` with zero traction. A non-zero traction on a viscous side raises.
+- Tests (`tests/test_viscoelastic.py`): Maxwell inclusion eigenvalue (first order in the element size, 0.0156 then 0.0080
+  for n = 48, 96) and decay; Burgers inclusion against the Laplace inversion (1 % at n = 96); Zener relaxed modulus;
+  elastic lid over a Maxwell half-space, fault in the lid and through the interface, 1e-4 to 9e-4 against Savage and
+  Prescott; remote stress-ramp loading (`background_rate`); side independence; `G` against the elastic solve;
+  `evolve` against the closed form.
+- Findings: a closed interface loop has one unphysical net-force mode that relaxes at `alpha` and cannot be excited.
+  Fault points in an elastic region have zero eigenvalues (no relaxation of their own).
+
+### 9.2 Next
+1. Stage 2 (plane strain, no fault inside the viscous region): pressure states, `dp/dt = (mu/mu0) p_hat - g_nu pi`,
+   pressure layer for interfaces (new `H` kernels). Test: Maxwell and Burgers inclusion (needs the inclusion reference
+   with `nu_i != nu_m`).
+2. Stage 3: faults inside the viscous region (pressure jump, fault-normal traction), DtN where `[dp/dn] != 0`.
+3. Stage 4: time-dependent Green's functions, `get_greens_functions(times=...)`, an RSF coupling example, a
+   non-zero traction on viscous boundaries, and the docs page.

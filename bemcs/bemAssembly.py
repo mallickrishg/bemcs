@@ -2584,6 +2584,26 @@ def _merge_connectivity_bcs(conn, conn_bc, n_els, bc_type, bc_value, labels):
     return bc_type, bc_value, labels
 
 
+RHEOLOGY_KEYS = ("eta_minus", "eta_plus", "mu_K_minus", "mu_K_plus", "eta_K_minus", "eta_K_plus")
+
+
+def _check_rheology(rheology, n_els):
+    """Validated per-element rheology arrays (all of RHEOLOGY_KEYS, default inf), or None."""
+    if rheology is None:
+        return None
+    rheology = dict(rheology)
+    unknown = set(rheology) - set(RHEOLOGY_KEYS)
+    if unknown:
+        raise ValueError(f"rheology keys must be among {RHEOLOGY_KEYS}, got {sorted(unknown)}")
+    out = {}
+    for k in RHEOLOGY_KEYS:
+        v = np.broadcast_to(np.asarray(rheology.get(k, np.inf), dtype=float), (n_els,)).copy()
+        if not (v > 0).all():
+            raise ValueError(f"rheology {k} must be positive (inf switches the element off)")
+        out[k] = v
+    return out
+
+
 class Mesh:
     """A boundary mesh: elements, their source type, and the basis used for each type.
 
@@ -2647,10 +2667,19 @@ class Mesh:
         both sides, and make it match the adjacent interface side. The reference
         mu of the kernels is arbitrary (1 is fine). Check with `plot_mesh`: every
         closed polygon of "t" and "h" elements should enclose one uniform modulus.
+    rheology : dict, optional
+        Linear viscoelastic parameters per element side, used by `ViscoelasticOperator`
+        (not by `solve`): keys `eta_minus`, `eta_plus` (Maxwell viscosity), `mu_K_minus`,
+        `mu_K_plus` and `eta_K_minus`, `eta_K_plus` (Kelvin element of a Burgers body). Each is a
+        scalar or an (n_els,) array on the -n / +n side, defaulting to infinity, which
+        switches the element off: an infinite eta is elastic, an infinite eta_K or mu_K
+        means no Kelvin element. Maxwell: eta only. Zener: eta_K and mu_K only. Burgers: all.
+        Slip elements need the parameters of the material on each side too (a fault in a
+        viscous region has the same eta on both sides).
     """
 
     def __init__(self, els, labels=None, basis=None, connectivity=None, bc_type=None,
-                 bc_value=None, mu_minus=None, mu_plus=None):
+                 bc_value=None, mu_minus=None, mu_plus=None, rheology=None):
         n_els = len(els.x_centers)
         if bc_type is not None:
             bc_type = np.asarray(bc_type).astype(str)
@@ -2795,6 +2824,7 @@ class Mesh:
             mus.append(m)
         self.bc_type, self.bc_value = bc_type, bc_value
         self.mu_minus, self.mu_plus = mus
+        self.rheology = _check_rheology(rheology, n_els)
         self._cache = {}  # per-type subsets and basis transforms (build a new Mesh after editing els)
 
     @classmethod
@@ -2816,6 +2846,9 @@ class Mesh:
         the connectivity files, which also gives its source type. An optional `label`
         column ("s" slip, "f" force) gives the source type explicitly, e.g. for a force
         element that is in no trapezoid (it then carries no force).
+
+        Optional columns eta_minus, eta_plus, mu_K_minus, mu_K_plus, eta_K_minus, eta_K_plus
+        give the viscoelastic `rheology` (missing ones are infinite, i.e. off).
 
         Coordinates are divided by length_scale (e.g. 1e3 for metres -> km).
         """
@@ -2846,9 +2879,11 @@ class Mesh:
             if "value2" in d.columns:
                 value = np.stack((value, d["value2"].to_numpy(float)), axis=1)
         labels = d["label"].astype(str).str.strip().to_numpy() if "label" in d.columns else None
+        rheology = {k: d[k].to_numpy(float) for k in RHEOLOGY_KEYS if k in d.columns} or None
         return cls(
             els, labels=labels, basis=basis, connectivity=connectivity, bc_type=bc_type,
             bc_value=value, mu_minus=d["mu_minus"].to_numpy(float), mu_plus=d["mu_plus"].to_numpy(float),
+            rheology=rheology,
         )
 
     @property
@@ -3794,11 +3829,15 @@ def _warn_close_collocation(mesh, rec, tol, stacklevel=3):
 
 
 def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
-             proximity_tol=0.1, background=None, kink_offset=0.5, _stacklevel=3):
+             proximity_tol=0.1, background=None, kink_offset=0.5, _stacklevel=3, _row_type=None):
     """Linear system A x = b for a mesh with boundary conditions (see `solve`).
 
     Returns (A, b, rows) with rows a dict of per-row arrays: element, component,
     type ("s", "u", "u_local", "t", "t_local", "h" or "continuity").
+
+    `_row_type` (internal, used by `ViscoelasticOperator`): treat every collocation row as
+    this type, e.g. "t" gives the true-traction operator at every collocation point (no
+    continuity rows); the points are sampled as for the mesh's own boundary conditions.
     """
     use_numba = _check_numba(use_numba)
     mu = _reference_mu(mu, background)
@@ -3897,7 +3936,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     for i, e in enumerate(colloc):
         nodal = rec["nodal"][i] >= 0
         for c in range(pe):
-            t = mesh.bc_type[e, c]
+            t = mesh.bc_type[e, c] if _row_type is None else _row_type
             if t == "s":
                 row = ops[i][c]
             elif t == "u":
@@ -3950,7 +3989,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             rows["type"].append(t)
             rows["x"].append(rec["x"][i])
             rows["y"].append(rec["y"][i])
-    if "slip" in mesh.kinds and mesh.basis["slip"] == "quadratic":
+    if "slip" in mesh.kinds and mesh.basis["slip"] == "quadratic" and _row_type is None:
         Ac, info = mesh.continuity_operator(geometry=geometry)
         A.extend(Ac)
         b.extend(np.zeros(len(Ac)))

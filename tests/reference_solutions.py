@@ -259,6 +259,38 @@ def layered_image_series(x, D, H, mu1, mu2, n_quad=300):
     return u
 
 
+def layered_maxwell_displacement(x, D, H, a_t, n_quad=300, m_max=200):
+    """Surface displacement of the tapered fault (vertical, from the surface to depth D, slip
+    applied at t = 0) in an elastic layer (thickness H) over a Maxwell half-space of the same
+    shear modulus, at a_t = alpha t / 2 = mu t / (2 eta) (Savage and Prescott 1978).
+    The correspondence principle on `layered_image_series` with k(s) = alpha / (2 s + alpha)
+    gives, per unit slip from 0 to d: for d < H, B(d) + sum_m P(m, a_t) [B(2mH + d) - B(2mH - d)]
+    with P the regularised lower incomplete gamma function, and for d > H the Poisson weights
+    sum_m (a_t)^m e^(-a_t) / m! B(d + 2mH); B = atan(d / x) / pi. The taper is a superposition
+    with weights -s'(d)."""
+    from scipy.special import gammainc, gammaln
+
+    x = np.asarray(x, float)
+    m = np.arange(m_max)
+    pois = (np.exp(m * np.log(a_t) - a_t - gammaln(m + 1)) if a_t > 0 else (m == 0).astype(float))
+
+    def B(d):
+        return np.arctan(d / x) / np.pi
+
+    def G(d):
+        if d < H:
+            return B(d) + sum(gammainc(k, a_t) * (B(2 * k * H + d) - B(2 * k * H - d)) for k in range(1, m_max))
+        return sum(pois[k] * B(d + 2 * k * H) for k in range(m_max))
+
+    u = np.zeros_like(x)
+    g, w = np.polynomial.legendre.leggauss(n_quad)
+    edges = [0.0, D] if D < H else [0.0, H, D]
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        for d, wd in zip(0.5 * (lo + hi) + 0.5 * (hi - lo) * g, 0.5 * (hi - lo) * w):
+            u += wd * 0.5 * np.pi / D * np.sin(np.pi * d / D) * G(d)
+    return u
+
+
 def halfspace_fault_displacement(x, y, D, n_quad=300):
     """Homogeneous half-space displacement of the tapered fault at x = 0 (jump +s across
     x = 0, the fault elements' -n side being x < 0): fault plus free-surface image."""

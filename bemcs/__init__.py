@@ -25,6 +25,7 @@ from .bemcs import (
 )
 
 from . import bemAssembly
+from .viscoelastic import ViscoelasticOperator
 from .bemAssembly import (
     Mesh,
     KernelInfo,
@@ -89,4 +90,5 @@ __all__ = [
     "GreensFunctions",
     "plot_fields",
     "plot_mesh",
+    "ViscoelasticOperator",
 ]

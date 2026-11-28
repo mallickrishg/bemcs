@@ -1,0 +1,265 @@
+"""`ViscoelasticOperator`: antiplane Maxwell, Zener and Burgers in rate form (viscoelastic_theory.md).
+
+- mesh rheology input and errors;
+- circular inclusion: eigenvalues of A and the relaxation of the interior stress, Maxwell against the
+  closed form, Burgers and Zener against the Laplace-transform (correspondence principle) solution;
+- an elastic layer over a Maxwell half-space with a fault in the layer and through the interface
+  (Savage and Prescott), the embedded-fault case;
+- internal consistency: side independence, elastic limit, G against the elastic solve, the ODE
+  integrator against the closed form, displacement against its velocity.
+"""
+
+import os
+import warnings
+
+import numpy as np
+import pytest
+
+import bemcs
+from meshes import INCLUSION_MU_M, LAYERED_H, inclusion_mesh, layered_mesh
+from reference_solutions import layered_maxwell_displacement
+
+MU_I = 3.0
+TAU_INF = 0.7
+BG = bemcs.uniform_background((0.0, TAU_INF), geometry="antiplane", mu_medium=INCLUSION_MU_M)
+
+
+def _quiet(f, *a, **k):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return f(*a, **k)
+
+
+def _inclusion(n, **rheology):
+    m0 = inclusion_mesh(n, MU_I)
+    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=INCLUSION_MU_M,
+                      basis={"force": "trapezoid"}, rheology=rheology)
+    return mesh, _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
+
+
+def _slowest(ve):
+    """The slowest relaxation rate (the closed loop also has one unphysical net-force mode, rate alpha)."""
+    w = np.sort(np.linalg.eigvals(ve.A).real)[::-1]
+    return w[0]
+
+
+def _decay(ve, y0, t):
+    """Projection of the relaxing state on its initial value (the interior stress is uniform, so the
+    interface traction keeps its shape: a single angular mode)."""
+    Y = ve.relax(y0, t)[:, : ve.n_p]
+    return (Y @ y0[: ve.n_p]) / (y0[: ve.n_p] @ y0[: ve.n_p])
+
+
+def _layered(D, h, eta, hats=False):
+    """Elastic layer (H) over a Maxwell half-space, one shear modulus: the fault elements below the
+    interface and the half-space side of the interface are viscous."""
+    m0 = layered_mesh(D, h)
+    typ = m0.bc_type[:, 0]
+    below = m0.els.y_centers < -LAYERED_H + 1e-9
+    eta_minus = np.where(typ == "h", eta, np.where((typ == "s") & below, eta, np.inf))
+    eta_plus = np.where((typ == "s") & below, eta, np.inf)
+    basis = {**m0.basis, "slip": "hat"} if hats else m0.basis
+    conn = {k: v for k, v in m0.connectivity.items() if v is not None and (k == "force" or not hats)}
+    return bemcs.Mesh(m0.els, labels=m0.labels, bc_type=typ, bc_value=m0.bc_value[:, 0], connectivity=conn,
+                      mu_minus=1.0, mu_plus=1.0, basis=basis,
+                      rheology={"eta_minus": eta_minus, "eta_plus": eta_plus})
+
+
+# ----------------------------------------------------------------------------
+# input and errors
+# ----------------------------------------------------------------------------
+
+
+def test_rheology_input_and_errors(tmp_path):
+    m0 = inclusion_mesh(12, MU_I)
+    kw = dict(bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=INCLUSION_MU_M, basis={"force": "trapezoid"})
+    mesh = bemcs.Mesh(m0.els, rheology={"eta_minus": 2.0}, **kw)
+    assert set(mesh.rheology) == set(bemcs.bemAssembly.RHEOLOGY_KEYS)
+    assert (mesh.rheology["eta_minus"] == 2.0).all() and np.isinf(mesh.rheology["eta_plus"]).all()
+    assert bemcs.Mesh(m0.els, **kw).rheology is None
+    with pytest.raises(ValueError, match="rheology keys"):
+        bemcs.Mesh(m0.els, rheology={"viscosity": 1.0}, **kw)
+    with pytest.raises(ValueError, match="positive"):
+        bemcs.Mesh(m0.els, rheology={"eta_minus": -1.0}, **kw)
+    with pytest.raises(ValueError, match="no rheology"):
+        bemcs.ViscoelasticOperator(bemcs.Mesh(m0.els, **kw), geometry="antiplane")
+    with pytest.raises(NotImplementedError, match="plane strain"):
+        bemcs.ViscoelasticOperator(mesh, geometry="planestrain", nu=0.25)
+    path = os.path.join(tmp_path, "mesh.csv")
+    with open(path, "w") as f:
+        f.write("x1,z1,x2,z2,label,BC_type,value,mu_minus,mu_plus,eta_minus\n")
+        f.write("-1,0,0,0,f,h,0,1,3,5\n0,0,1,0,f,h,0,1,3,7\n")
+    mesh = bemcs.Mesh.from_csv(path, basis={"force": "trapezoid"})
+    np.testing.assert_allclose(mesh.rheology["eta_minus"], [5.0, 7.0])
+    assert np.isinf(mesh.rheology["mu_K_plus"]).all()
+
+
+def test_non_zero_prescribed_traction_is_rejected():
+    m = _layered(0.6, 0.1, 1.0)
+    bc = m.bc_value.copy()
+    bc[m.bc_type[:, 0] == "t"] = 0.1
+    m2 = bemcs.Mesh(m.els, labels=m.labels, bc_type=m.bc_type, bc_value=bc, connectivity=m.connectivity,
+                    mu_minus=1.0, mu_plus=1.0, basis=m.basis, rheology=m.rheology)
+    with pytest.raises(NotImplementedError, match="traction"):
+        _quiet(bemcs.ViscoelasticOperator, m2, geometry="antiplane")
+
+
+# ----------------------------------------------------------------------------
+# circular inclusion: eigenvalues and relaxation
+# ----------------------------------------------------------------------------
+
+
+def test_maxwell_inclusion_eigenvalue_converges_to_closed_form():
+    """Every angular mode of a Maxwell inclusion relaxes at beta alpha, beta = mu_m / (mu_i + mu_m)
+    (the zero of mu_m + mu_i s/(s + alpha)); first order in the element size (curved interface)."""
+    eta = 2.0
+    exact = -(INCLUSION_MU_M / (MU_I + INCLUSION_MU_M)) * MU_I / eta
+    err = []
+    for n in (48, 96):
+        _, ve = _inclusion(n, eta_minus=eta)
+        err.append(abs(_slowest(ve) - exact))
+        assert np.abs(np.linalg.eigvals(ve.A).imag).max() < 1e-10
+        assert np.linalg.eigvals(ve.A).real.max() < 0
+    assert err[1] < 0.01 and err[0] / err[1] > 1.7  # measured 0.0156 and 0.0080
+
+
+def test_maxwell_inclusion_initial_state_and_decay():
+    """Remote stress step: interior stress 2 mu_i / (mu_i + mu_m) tau, then exp(-beta alpha t)."""
+    eta = 2.0
+    mesh, ve = _inclusion(96, eta_minus=eta)
+    y0 = ve.initial_state(values=np.zeros(mesh.n_els), background=BG)
+    n_y = ve.state_info["y"]  # unit circle: the traction is sigma . n with sigma = (0, sigma_in)
+    amp = np.linalg.lstsq(n_y[:, None], y0[: ve.n_p], rcond=None)[0][0]
+    exact = 2 * MU_I / (MU_I + INCLUSION_MU_M) * TAU_INF
+    assert abs(abs(amp) - exact) < 0.01 * exact  # measured 0.65 %
+    t = np.array([0.0, 0.5, 1.0, 2.0])
+    beta, alpha = INCLUSION_MU_M / (MU_I + INCLUSION_MU_M), MU_I / eta
+    np.testing.assert_allclose(_decay(ve, y0, t), np.exp(-beta * alpha * t), atol=0.01)  # measured 0.008
+
+
+def _burgers_factor(mu_i, eta_m, mu_k, eta_k):
+    """Laplace transform of the interior stress of a step remote stress, in units of tau."""
+    import mpmath as mp
+
+    def mut(s):
+        inv = 1 / mu_i + (1 / (eta_m * s) if np.isfinite(eta_m) else 0) + 1 / (mu_k + eta_k * s)
+        return 1 / inv
+
+    return lambda t: float(mp.invertlaplace(lambda s: 2 * mut(s) / (mut(s) + INCLUSION_MU_M) / s, t, method="talbot"))
+
+
+def test_burgers_inclusion_matches_the_laplace_solution():
+    """Two relaxation rates (the roots of the quadratic of the note) and the interior stress."""
+    eta_m, mu_k, eta_k = 2.0, 1.5, 0.6
+    mesh, ve = _inclusion(96, eta_minus=eta_m, mu_K_minus=mu_k, eta_K_minus=eta_k)
+    beta = INCLUSION_MU_M / (MU_I + INCLUSION_MU_M)
+    a_m, a_k, tau_k = MU_I / eta_m, MU_I / eta_k, eta_k / mu_k
+    roots = np.sort(np.roots([1, beta * (a_m + a_k) + 1 / tau_k, beta * a_m / tau_k]).real)[::-1]
+    assert abs(_slowest(ve) - roots[0]) < 0.02 * abs(roots[0])  # measured 1.3 % (first order, as for Maxwell)
+    assert ve.n_K == ve.n_p  # one Kelvin state per viscous side (the inclusion side only)
+    y0 = ve.initial_state(values=np.zeros(mesh.n_els), background=BG)
+    assert np.allclose(y0[ve.n_p:], 0.0)  # no viscous strain yet
+    t = np.array([0.1, 0.5, 1.0, 2.0, 4.0])
+    f = _burgers_factor(MU_I, eta_m, mu_k, eta_k)
+    exact = np.array([f(x) for x in t]) / (2 * MU_I / (MU_I + INCLUSION_MU_M))
+    np.testing.assert_allclose(_decay(ve, y0, t), exact, atol=0.01)  # measured 0.006
+
+
+def test_zener_inclusion_relaxes_to_the_relaxed_modulus():
+    """No Maxwell dashpot: one zero eigenvalue and a finite relaxed stress, the elastic answer for
+    the relaxed modulus mu mu_K / (mu + mu_K)."""
+    mu_k, eta_k = 1.5, 0.6
+    mesh, ve = _inclusion(96, mu_K_minus=mu_k, eta_K_minus=eta_k)
+    assert abs(np.sort(np.abs(np.linalg.eigvals(ve.A)))[0]) < 1e-8
+    y0 = ve.initial_state(values=np.zeros(mesh.n_els), background=BG)
+    mu_r = MU_I * mu_k / (MU_I + mu_k)
+    final = (2 * mu_r / (mu_r + INCLUSION_MU_M)) / (2 * MU_I / (MU_I + INCLUSION_MU_M))
+    assert abs(_decay(ve, y0, [200.0])[0] - final) < 0.01 * final  # measured 0.4 %
+
+
+def test_remote_stress_rate_loading_of_a_maxwell_inclusion():
+    """A remote stress ramp tau t: the interior stress follows y_el (1 - exp(-lambda t)) / lambda,
+    lambda = beta alpha, with y_el the elastic response to a unit-time stress (g_r is that response)."""
+    eta = 2.0
+    mesh, ve = _inclusion(96, eta_minus=eta)
+    zero = np.zeros(mesh.n_els)
+    y_el = ve.initial_state(values=zero, background=BG)
+    g = ve.background_rate(BG)
+    np.testing.assert_allclose(g[: ve.n_p], y_el[: ve.n_p], atol=1e-10)
+    lam = INCLUSION_MU_M / (MU_I + INCLUSION_MU_M) * MU_I / eta
+    t = np.array([0.5, 2.0, 6.0])
+    y = ve.relax(np.zeros(ve.n_y), t, g_r=g)
+    proj = (y[:, : ve.n_p] @ y_el[: ve.n_p]) / (y_el[: ve.n_p] @ y_el[: ve.n_p])
+    np.testing.assert_allclose(proj, (1 - np.exp(-lam * t)) / lam, rtol=0.03)  # measured 1.5 %
+
+
+def test_elastic_mesh_does_not_evolve():
+    mesh, ve = _inclusion(24)  # rheology given but every viscosity infinite
+    assert ve.n_K == 0 and np.abs(ve.A).max() == 0.0
+    y0 = ve.initial_state(values=np.zeros(mesh.n_els), background=BG)
+    np.testing.assert_allclose(ve.relax(y0, [0.0, 5.0])[1], y0)
+
+
+# ----------------------------------------------------------------------------
+# elastic layer over a Maxwell half-space (Savage and Prescott)
+# ----------------------------------------------------------------------------
+
+X_OBS = np.r_[-np.geomspace(5, 0.05, 6), np.geomspace(0.05, 5, 6)]
+
+
+@pytest.mark.parametrize("D", [0.6, 1.63])
+@pytest.mark.parametrize("hats", [False, True])
+def test_layered_maxwell_with_the_fault_in_the_layer_and_through_the_interface(D, hats):
+    """eta = mu = 1: a t / 2 = t / 2. D = 0.6 < H: a fault in the elastic lid. D = 1.63 > H: the fault
+    runs through the interface into the Maxwell half-space (embedded fault)."""
+    ve = _quiet(bemcs.ViscoelasticOperator, _layered(D, 0.1, 1.0, hats=hats), geometry="antiplane")
+    assert np.linalg.eigvals(ve.A).real.max() < 1e-9
+    y_obs = np.full_like(X_OBS, -1e-9)
+    y0 = ve.initial_state()
+    t = np.array([0.0, 1.0, 3.0, 10.0])
+    u = ve.elastic_displacement(X_OBS, y_obs)[None] + ve.displacement_change(y0, t, X_OBS, y_obs)
+    for k, tk in enumerate(t):
+        ref = layered_maxwell_displacement(X_OBS, D, LAYERED_H, 0.5 * tk)
+        assert np.abs(u[k] - ref).max() < 2e-3, tk  # measured 1e-4 (t = 0) to 9e-4 (t = 10)
+
+
+def test_side_independence_of_the_state_space_model():
+    """Sampling the interface and fault tractions on either side gives the same system."""
+    mesh = _layered(1.63, 0.1, 1.0)
+    out = []
+    for side in (-1, 1):
+        ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane", side=side)
+        y0 = ve.initial_state()
+        u = ve.displacement_change(y0, [4.0], X_OBS, np.full_like(X_OBS, -1e-9))[0]
+        out.append((np.sort(np.linalg.eigvals(ve.A).real), u))
+    assert np.abs(out[0][1] - out[1][1]).max() < 1e-6
+    np.testing.assert_allclose(out[0][0], out[1][0], atol=1e-6)  # measured 1e-8
+
+
+# ----------------------------------------------------------------------------
+# internal consistency
+# ----------------------------------------------------------------------------
+
+
+def test_G_is_the_elastic_traction_response_and_the_integrator_matches_the_closed_form():
+    mesh = _layered(1.63, 0.1, 1.0)
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
+    v = ve.input_vector(mesh.bc_value)  # a slip rate: the layered taper
+    np.testing.assert_allclose(ve.G @ v, ve.initial_state(values=mesh.bc_value), atol=1e-10)
+    y0 = np.zeros(ve.n_y)
+    t = np.array([0.5, 2.0, 5.0])
+    closed = ve.relax(y0, t, v=v)
+    ode = ve.evolve(y0, t, v=v)
+    assert np.abs(closed - ode).max() < 1e-6 * np.abs(closed).max()
+    # short times: elastic loading, y = t G v
+    np.testing.assert_allclose(ve.relax(y0, [1e-4], v=v)[0], 1e-4 * (ve.G @ v), rtol=1e-3, atol=1e-9)
+
+
+def test_displacement_change_is_the_integral_of_the_velocity():
+    ve = _quiet(bemcs.ViscoelasticOperator, _layered(1.63, 0.1, 1.0), geometry="antiplane")
+    y0 = ve.initial_state()
+    xo, yo = X_OBS[[0, 3, 8]], np.full(3, -1e-9)
+    t, dt = 2.0, 1e-4
+    du = ve.displacement_change(y0, [t - dt, t + dt], xo, yo)
+    rate = ve.velocity(xo, yo, ve.relax(y0, [t])[0])
+    np.testing.assert_allclose((du[1] - du[0]) / (2 * dt), rate, rtol=1e-5, atol=1e-9)
