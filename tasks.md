@@ -1430,10 +1430,19 @@ fault collocation points (and Kelvin-filtered tractions per viscous side) as sta
 - Findings: a closed interface loop has one unphysical net-force mode that relaxes at `alpha` and cannot be excited.
   Fault points in an elastic region have zero eigenvalues (no relaxation of their own).
 
-### 9.2 Next
-1. Stage 2 (plane strain, no fault inside the viscous region): pressure states, `dp/dt = (mu/mu0) p_hat - g_nu pi`,
-   pressure layer for interfaces (new `H` kernels). Test: Maxwell and Burgers inclusion (needs the inclusion reference
-   with `nu_i != nu_m`).
-2. Stage 3: faults inside the viscous region (pressure jump, fault-normal traction), DtN where `[dp/dn] != 0`.
-3. Stage 4: time-dependent Green's functions, `get_greens_functions(times=...)`, an RSF coupling example, stresses
-   at observation points, modal reduction, and the docs page.
+### 9.2 Next (stages of `viscoelastic_theory.md` section 7)
+Decisions (2026-11-29): plane strain includes gravity (buoyancy on density surfaces, free surface and faults; radial
+g(r) and self-gravity for circular domains); the operator is linear (bemcs) and the fault law is the user's RHS;
+examples and docs wait until the whole VE + gravity framework is built.
+1. Companion files: `rheology.csv` (element, side, model, eta_M, mu_K, eta_K; long format, rows = mesh rows) and
+   `density.csv` (element, side, rho); replace the per-element `eta_*` mesh columns. The elastic mesh file is unchanged.
+2. Domains (note section 6.2): chains, loops, regions, material/void sides, `mesh.domain()`; automatic gauge rows for
+   traction-only regions and cavities; net force / torque compatibility warning. Elastic and VE, both geometries.
+3. Plane strain elastic + flat gravity (Robin rows, fault term `rho g s_g`).
+4. Plane strain VE, incompressible (nu = 1/2): pressure states, no pressure layer expected.
+5. Compressible plane strain: pressure layer (`H` kernels); inclusion test needs `nu_i != nu_m`.
+6. Faults inside viscous regions: pressure jump, fault-normal traction, DtN where `[dp/dn] != 0`.
+7. Circular domains: radial g(r), self-gravity (log single layer = antiplane force kernel), gravity checks.
+8. `bemcs.operator` (one entry point for elastic and VE), named input/state blocks, stresses at observation points,
+   `reduce`, time-dependent Green's functions.
+9. Examples (setup, solve, plots) and the docs page.

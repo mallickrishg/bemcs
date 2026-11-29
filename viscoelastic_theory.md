@@ -1,8 +1,9 @@
-# Viscoelasticity (linear Maxwell and Burgers) as a boundary-only problem
+# Viscoelasticity (linear Maxwell and Burgers) and gravity as a boundary-only problem
 
-*Governing equations in rate form, loading and coupling to time steppers, implementation on the
-heterogeneous-elastic solver (one-ring hat slip, trapezoidal force), tests, and open issues. Design
-only: nothing here is implemented yet.*
+*Governing equations in rate form, gravity (flat and circular domains), the operator that `bemcs` provides
+and how a user couples it to a nonlinear fault law, mesh input, implementation on the heterogeneous-elastic
+solver (one-ring hat slip, trapezoidal force), tests, and open issues. Antiplane is implemented
+(section 5.6); plane strain and gravity are design.*
 
 ---
 
@@ -13,15 +14,18 @@ in the interior of each region, once equilibrium is used, up to a pressure-gradi
 The viscous effect is therefore an extra source on **boundaries only**: interfaces where the rheology
 jumps, and (in plane strain) every surface across which the pressure jumps, which includes faults inside
 the region. The sources depend linearly on a handful of **boundary states** (tractions, pressures, and
-their Kelvin-filtered versions). Their rates come from the existing elastic system matrix, which is
-**unchanged**. The result is a small linear state-space model
+their Kelvin-filtered versions). Their rates come from the elastic system matrix, which viscosity does not
+change. Gravity (plane strain only) is also a boundary effect: buoyancy, and self-gravity in closed
+domains, act on surfaces where density jumps and enter the elastic matrix once, as displacement-dependent
+tractions. The result is a small linear state-space model
 
 $$
-\dot{\mathbf y} = \mathbf A\mathbf y + \mathbf G\mathbf v + \mathbf g_r(t),
+\dot{\mathbf y} = \mathbf A\mathbf y + \mathbf B\mathbf u,
 $$
 
-driven by slip rates $\mathbf v$ and loading rates $\mathbf g_r$. It can be solved in closed form by
-eigen-decomposition, or embedded in any ODE integrator together with a nonlinear fault law.
+driven by the rates $\mathbf u$ of all prescribed data (slip rates, loading). It can be solved in closed
+form by eigen-decomposition, or embedded in any ODE integrator together with a nonlinear fault law, which
+the user supplies (section 5).
 
 ![Sources and boundaries: a fault crossing an elastic lid into a viscous region](figures/viscoelastic_sources.svg)
 
@@ -52,8 +56,10 @@ $$
 2\dot\varepsilon^v = \frac{s}{\eta_M} + \frac{s - s_K}{\eta_K}.
 $$
 
-Special cases, all through one code path:
+Only two rheologies are offered, Maxwell and Burgers, through one code path:
 
+- **Burgers:** all three parameters $\eta_M$, $\mu_K$, $\eta_K$ (it contains the standard linear solid
+  as the limit $\eta_M\to\infty$).
 - **Maxwell:** no Kelvin element ($1/\eta_K = 0$, so $s_K$ never enters).
 - **Elastic:** both off.
 
@@ -63,9 +69,9 @@ $$
 \alpha_M = \frac{\mu}{\eta_M},\qquad \alpha_K = \frac{\mu}{\eta_K},\qquad \tau_K = \frac{\eta_K}{\mu_K}.
 $$
 
-Each side of an interface carries its own parameters (the $-n$ and $+n$ sides, as `mu_minus`, `mu_plus`):
-$\mu_\pm,\ \eta_{M\pm},\ \mu_{K\pm},\ \eta_{K\pm}$. The reference medium of the kernels is $\mu_0$ with the
-uniform Poisson's ratio $\nu$ of the elastic solver.
+Each side of an interface carries its own parameters: $\mu_\pm,\ \eta_{M\pm},\ \mu_{K\pm},\ \eta_{K\pm}$ (and
+$\rho_\pm$ for gravity). Section 6 gives the input format. The reference medium of the kernels is $\mu_0$
+with the uniform Poisson's ratio $\nu$ of the elastic solver.
 
 **Relaxation rates.** For a traction vector $\mathbf t$ and its filtered version $\mathbf t_K$ on a side, and
 for the pressure $p$ and its filtered version $p_K$, define the stress rates
@@ -92,7 +98,7 @@ $$
 $$
 
 and with $K$ unchanged, $\tilde\nu(s)$ follows from $K$ and $\tilde\mu(s)$. For Maxwell this reduces to
-$\mu s/(s+\alpha)$.
+$\mu s/(s+\alpha)$. The creep function is $J(t) = 1/\mu + t/\eta_M + (1-e^{-t/\tau_K})/\mu_K$.
 
 **States.** All states are the *total* current fields, including any ambient stress.
 
@@ -101,7 +107,8 @@ $\mu s/(s+\alpha)$.
 ## 2. Antiplane strain
 
 Antiplane uses the code's convention $\sigma = (\sigma_{xz},\sigma_{yz}) = \mu\nabla u$. There is no pressure
-and no normal traction. The traction on an element is the scalar $t = \sigma\cdot\mathbf n$.
+and no normal traction. The traction on an element is the scalar $t = \sigma\cdot\mathbf n$. Gravity has no
+effect: the displacement is along strike and has no vertical or radial component (section 4.1).
 
 ### 2.1 Equivalent force
 
@@ -136,29 +143,30 @@ $$
 $$
 
 with $\kappa_\sigma$ = `interface_kappa` and the rate $\rho_\sigma$ built from the Kelvin state on side
-$\sigma$. The interface (`'h'`) rows therefore keep today's left-hand side, and the viscous term moves to
-the right-hand side:
+$\sigma$. The interface (`'h'`) rows therefore keep the elastic left-hand side, and the viscous term moves
+to the right-hand side:
 
 $$
 \dot F - \kappa_\sigma(\dot S\cdot n)_\sigma = \frac{\mu_0}{\mu_\mp}\big(\rho_- - \rho_+\big).
 $$
 
-The row is independent of the sampled side (the same algebra as for Maxwell).
-Traction (`'t'`) rows on viscoelastic sides become
+The row is independent of the sampled side. Traction (`'t'`) rows on viscoelastic sides become
 
 $$
 \frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_\sigma = \dot t_{\mathrm{given}} + \rho_\sigma .
 $$
 
 A traction-free surface has $\dot t_{\mathrm{given}}=0$ and $t=0$, so it has no relaxation term. Slip
-(`'s'`) rows are unchanged, with $\dot a = v$ on the right.
+(`'s'`) rows are unchanged, with $\dot a = v$ on the right. Displacement (`'u'`) rows are unchanged too:
+the elastic rate problem there is driven by $\dot u_{\mathrm{given}}$ alone, and the traction on a viscous
+side of a `'u'` boundary relaxes but is an output, not a source, so it is not a state.
 
 ### 2.3 State equations
 
 Let $\mathbf y = [\mathbf t;\ \mathbf t_K]$ be the stacked states, with the Kelvin tractions one per
 viscoelastic side. Write $\mathbf r = \boldsymbol\Lambda\mathbf y$ for the relaxation rates above, and let
 
-- $\mathbf M$: today's elastic system matrix, factored once;
+- $\mathbf M$: the elastic system matrix, factored once;
 - $\mathbf R$: maps relaxation rates to the right-hand sides of the rows above;
 - $\mathbf C$: samples $(\mu_\sigma/\mu_0)\dot S\cdot n$ at the state points;
 - $\mathbf S$: the selection that removes the relaxation from the sampling side;
@@ -171,12 +179,12 @@ $$
   + \mathbf C\mathbf M^{-1}\dot{\mathbf b}, \qquad \boldsymbol\Gamma = \mathbf C\mathbf M^{-1}\mathbf R
 $$
 
-with $\dot{\mathbf b} = \mathbf b_v\mathbf v + \dot{\mathbf b}_r$ (slip rates, and loading). Call the bracket
-$\mathbf A$ and the forcing $\mathbf G\mathbf v + \mathbf g_r$.
+with $\dot{\mathbf b}$ the rates of all prescribed data. Call the bracket $\mathbf A$ and the forcing
+$\mathbf B\mathbf u$.
 
-- **Maxwell limit:** $\mathbf y = \mathbf t$ and $\mathbf A = \boldsymbol\Gamma D_\alpha - D_\alpha$, the Maxwell matrix.
+- **Maxwell limit:** $\mathbf y = \mathbf t$ and $\mathbf A = \boldsymbol\Gamma D_\alpha - D_\alpha$.
 - **Initial state:** $\mathbf t(0)$ is the elastic response to the initial loading, and
-  $\mathbf t_K(0)=0$. This is the problem of the original note, $\dot{\mathbf t} = \mathbf A\mathbf t$.
+  $\mathbf t_K(0)=0$.
 
 **A closed-form check: the Burgers inclusion.** For a circular inclusion in an elastic matrix
 ($\mu_m$), the interface operator acts on one angular mode as a scalar, with
@@ -186,19 +194,17 @@ $$
 \lambda^2 + \left[\beta(\alpha_M+\alpha_K) + \frac1{\tau_K}\right]\lambda + \frac{\beta\alpha_M}{\tau_K} = 0,
 $$
 
-and these are exactly the zeros of $\mu_m + \tilde\mu_i(s)$ from the correspondence principle
-For Maxwell it is the single root $\lambda = -\beta\alpha$. Burgers has two relaxation
-times.
+and these are exactly the zeros of $\mu_m + \tilde\mu_i(s)$ from the correspondence principle. For Maxwell
+it is the single root $\lambda = -\beta\alpha$. Burgers has two relaxation times.
 
 ### 2.4 Faults embedded in a uniform region
 
 The fault enters only through its slip rate. The viscosity does not jump across it, and traction is
 continuous across it, so $\nabla\cdot\sigma = 0$ holds through the fault in the distributional sense. No
-force is generated at the fault, for Maxwell or Burgers. Tractions at the fault points are outputs: they
-are elements of $\mathbf y$ when the fault touches viscous material. A locked fault in a uniform Maxwell or
-Burgers region therefore gives $\dot{\mathbf x}$ with no viscous source, and the surface displacement stays
-at its coseismic value while stress relaxes everywhere (the correspondence-principle result, because
-antiplane dislocation displacements do not depend on the shear modulus).
+force is generated at the fault, for Maxwell or Burgers. Tractions at the fault points are elements of
+$\mathbf y$. A locked fault in a uniform Maxwell or Burgers region therefore has no viscous source: the
+surface displacement stays at its coseismic value while stress relaxes everywhere (antiplane dislocation
+displacements do not depend on the shear modulus).
 
 A fault that crosses an $\eta$-interface is split at the crossing (`fault_crossings`). A hat centre that
 falls on the crossing is warned about, never moved.
@@ -206,6 +212,9 @@ falls on the crossing is warned about, never moved.
 ---
 
 ## 3. Plane strain
+
+Gravity adds displacement-dependent tractions on density surfaces; it is treated separately in section 4
+and does not change anything in this section.
 
 ### 3.1 Deviatoric structure
 
@@ -252,9 +261,8 @@ The rate of the right side is a linear functional of the history of $-\nabla^2 p
 $\partial_i\partial_j\sigma_{ij}=0$ and $\partial_i\partial_j\sigma_{K,ij}=0$. For Maxwell,
 $\nabla^2\dot\theta = -g_\nu\alpha\nabla^2\theta$, with $g_\nu = (1+\nu)/(3(1-\nu))$. Therefore
 $\nabla^2 p$ stays zero if it is zero at the start. This holds for an elastic start with no body force,
-and for any state produced by this model. The argument uses the rate equations, not the elastic Navier equation, which no longer holds
-once viscous strain exists. **For a user-supplied initial state, the
-assumption is that the interior pressure is harmonic** (document it; the solver cannot check it).
+and for any state produced by this model. **For a user-supplied initial state, the assumption is that the
+interior pressure is harmonic** (documented; the solver cannot check it).
 
 ### 3.3 The distributional gradient: no extra normal force, a local pressure law
 
@@ -268,8 +276,8 @@ $$
 $$
 
 the line-force unknowns of the solver are $\dot F'$ (the elastic-contrast and shear parts), and the
-pressure part is **not** a separate normal line force. A $G_{ik}n_k$ term that appears when Green's identity is applied region by region cancels
-against the pressure part of the line force, as follows.
+pressure part is **not** a separate normal line force. A $G_{ik}n_k$ term that appears when Green's
+identity is applied region by region cancels against the pressure part of the line force, as follows.
 
 **Dilatation.** The dilatation of the reference medium obeys $(\lambda_0+2\mu_0)\nabla^2\dot\theta = -\nabla\cdot\dot{\mathbf f}$,
 and since $\nabla\cdot(\mu_0\nabla\mathcal{P}_{\mathrm{dist}}) = \mu_0\nabla^2\mathcal{P}_{\mathrm{dist}}$,
@@ -307,6 +315,12 @@ potential form. The kernel obeys $\nabla'^2H_i = \partial G_{ik}/\partial x'_k$ 
 $\nabla^2(x_i\ln r) = 2x_i/r^2$). Stresses follow from $\sigma_{ij} = 2\mu_0\partial_i\partial_j\Phi + \lambda_0\theta\delta_{ij}$,
 which has $1/r$ and (for the double layer) hypersingular terms, handled like the existing slip kernels.
 
+**Incompressible limit.** $H_i$ carries the factor $1-2\nu$, so at $\nu = 1/2$ the pressure layer is
+expected to vanish (a gradient force is absorbed by the pressure), and $g_\nu = 1$. The pressure states
+remain (they enter the traction). This makes $\nu = 1/2$ the simplest first plane-strain stage, and the
+stage where the gravity law of section 4 is exact. To verify: the elastic kernels are finite at
+$\nu = 1/2$ (no division by $1-2\nu$), or use $\nu = 0.4999$.
+
 ### 3.4 Interface and traction rows
 
 Let $\mathbf t$ be the true traction vector (continuous across an interface), with $\boldsymbol\rho_\sigma$
@@ -326,8 +340,9 @@ $$
 \dot F' - \kappa_+(\dot S\cdot n)_+ = \frac{\mu_0}{\mu_-}\big(\boldsymbol\rho_- - \boldsymbol\rho_+\big) + \mu_0\kappa_+\mathcal{P}_+\mathbf n,
 $$
 
-which are equivalent (given the reference-traction jump $-(\dot F' + \mu_0[\mathcal{P}]\mathbf n)$ across the line force). Here $\dot S$ contains slip, $\dot F'$,
-loading, **and the pressure layer** $\dot u^{\mathrm{vol}}$ of section 3.3. Traction rows become
+which are equivalent (given the reference-traction jump $-(\dot F' + \mu_0[\mathcal{P}]\mathbf n)$ across the
+line force). Here $\dot S$ contains slip, $\dot F'$, loading, **and the pressure layer** $\dot u^{\mathrm{vol}}$
+of section 3.3. Traction rows become
 
 $$
 \frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_\sigma = \dot{\mathbf t}_{\mathrm{given}} + \boldsymbol\rho_\sigma - \pi_\sigma\mathbf n .
@@ -348,10 +363,9 @@ $$
 \dot p_{K\sigma} = \frac{p_\sigma - p_{K\sigma}}{\tau_{K\sigma}} .
 $$
 
-The system closes as in section 2.3: $\dot{\mathbf y} = \mathbf A\mathbf y + \mathbf G\mathbf v + \mathbf g_r$, with
-$\mathbf y$ containing $\mathbf t$, $p$, $\mathbf t_K$ and $p_K$. For Maxwell the Kelvin states drop out.
-The matrix $\mathbf M$ is unchanged: the pressure layer enters only as additional columns of the
-right-hand side.
+The system closes as in section 2.3, with $\mathbf y$ containing $\mathbf t$, $p$, $\mathbf t_K$ and $p_K$.
+For Maxwell the Kelvin states drop out. The matrix $\mathbf M$ is unchanged by viscosity: the pressure
+layer enters only as additional columns of the right-hand side.
 
 ### 3.6 Faults inside the viscoelastic region
 
@@ -367,17 +381,16 @@ $$
 $$
 
 since $s_{nn}$ is continuous only through the traction and $p$ jumps. In rate form, with $[\pi]$ the jump
-of the relaxation rate and $g_\nu$ as above:
+of the relaxation rate:
 
 $$
 [\dot p] = 2\mu g_\nu\partial_\ell v - g_\nu[\pi],\qquad
 [\dot p_K] = \frac{[p] - [p_K]}{\tau_K}
 $$
 
-(the coefficient $2\mu g_\nu = 2\mu(1+\nu)/(3(1-\nu))$ is the elastic jump, and the decay rate for
-Maxwell is $g_\nu\alpha = 3K\alpha/(3K+4\mu)$). This is the same
-local law as section 3.3, evaluated on the two faces, so the BEM reproduces it automatically. It is also a
-**test**. Three things follow.
+(the coefficient $2\mu g_\nu$ is the elastic jump, and the decay rate for Maxwell is
+$g_\nu\alpha = 3K\alpha/(3K+4\mu)$). This is the local law of section 3.3 evaluated on the two faces, so
+the BEM reproduces it automatically, and it is a **test**. Three things follow.
 
 - The jump is driven by the slip-rate **gradient** $\partial_\ell v$, so smooth slip matters: the one-ring
   hats have continuous gradient, and the jump is representable.
@@ -405,15 +418,15 @@ and this is exactly what the line force $-\mu_0[\mathcal{P}]$ gives, since $\pi 
 continuous across the fault. So the formulation satisfies it identically, and sampling either face
 gives the same $\dot t_n$ (the side-independence test). Consequences for fault laws:
 
-- **The effective normal stress** $-t_n$ changes by viscous flow, in addition to the elastic stiffness
-  response to slip, so a fault law that uses normal stress (Coulomb, rate-and-state with variable normal
-  stress) must take $t_n$ from the state vector.
+- **The effective normal stress** $-t_n$ changes by viscous flow (and by gravity, section 4.2), in
+  addition to the elastic response to slip, so a fault law that uses normal stress must take $t_n$ from
+  the state vector.
 - Fault shear traction $t_t$ relaxes with $\rho_t$, and its stiffness to slip is the elastic one at
   $t=0^+$ and decreases afterwards.
 
 **(c) Jump of the normal derivative.** The Green's-identity formula also needs $[\partial_n\mathcal{P}]$.
 For a planar fault with purely tangential slip in a uniform region, $[\partial_n p]=0$ at all times
-(Maxwell and Burgers). It is zero at $t=0^+$, because the elastic dislocation pressure is a pure
+(Maxwell and Burgers): it is zero at $t=0^+$, because the elastic dislocation pressure is a pure
 double layer, and its rate is homogeneous in $[\partial_n p]$ itself. With a normal (opening) slip
 component, or a curved fault, $[\partial_n p]\ne 0$ and it comes from the Dirichlet-to-Neumann
 (DtN) map of each region: harmonic $p$ in the region with Dirichlet data on **all** its boundary,
@@ -430,12 +443,170 @@ relations of (a).
 - **DtN map** (or an equivalent single-layer representation of $\mathcal{P}$ in each region), needed only
   where $[\partial_n\mathcal{P}]\neq 0$.
 - **Nothing new** for the pressure states themselves: $\hat p$ is the existing pressure kernel.
+- **Gravity** (section 4): displacement at surface collocation points (existing kernels) and, for
+  self-gravity, the logarithmic single layer, which is the antiplane line-force kernel.
 
 ---
 
-## 4. Loading and coupling to time steppers
+## 4. Gravity (plane strain)
 
-The rate form is a standard linear state-space model, so any ODE integrator can embed it.
+### 4.1 Background state and incremental equations
+
+The background is hydrostatic: pressure $p_0$ in a gravity field $\mathbf g = -g\hat{\mathbf e}$, with
+$\nabla p_0 = -\rho_0 g\hat{\mathbf e}$. Two geometries:
+
+- **Flat:** $\hat{\mathbf e}$ is the vertical unit vector (up) and $g$ is constant.
+- **Circular:** $\hat{\mathbf e} = \hat{\mathbf r}$, radial from a centre $\mathbf x_c$, and $g = g(r)$.
+
+Write $u_g = \mathbf u\cdot\hat{\mathbf e}$ (the vertical or radial displacement). The linearized static
+equation for the incremental Lagrangian stress $\tau$ (the constitutive stress: elastic or viscoelastic) is
+
+$$
+\nabla\cdot\tau - \nabla(\rho_0 g u_g) + g\hat{\mathbf e}\nabla\cdot(\rho_0\mathbf u) - \rho_0\nabla\phi_1 = 0,
+\qquad \nabla^2\phi_1 = -4\pi G\nabla\cdot(\rho_0\mathbf u),
+$$
+
+with $\phi_1$ the perturbation of the gravitational potential (self-gravity) and $G$ the gravitational
+constant. The traction $\tau\cdot\mathbf n$ is continuous across welded interfaces and zero on a free
+surface without load. The three terms are the advection of the hydrostatic prestress, the weight of the
+Eulerian density change $-\nabla\cdot(\rho_0\mathbf u)$, and self-gravity.
+
+**Antiplane** has $u_g = 0$, $\nabla\cdot\mathbf u = 0$ and no density change, so gravity has no effect.
+
+### 4.2 Modified stress and the surface law
+
+In a region of uniform density, the first and last terms are a gradient. With
+
+$$
+\chi = \rho_0(gu_g + \phi_1),\qquad \sigma' = \tau - \chi I,
+$$
+
+the equation becomes $\nabla\cdot\sigma' = -\rho_0 g(\nabla\cdot\mathbf u)\hat{\mathbf e}$. The right side is
+dropped (section 4.6): it is zero for $\nu = 1/2$, and its relative size is $\rho_0 gL/K$ otherwise, which
+does not grow as a viscous region relaxes because $K$ does not relax. Then $\sigma'$ obeys the ordinary
+equations of each region, and **every meshed surface** carries one law, from $[\tau\cdot\mathbf n] = 0$:
+
+$$
+[\sigma'\cdot\mathbf n] = -[\chi]\mathbf n = -\big(g[\rho_0u_g] + [\rho_0]\phi_1\big)\mathbf n,
+$$
+
+with $[\cdot]$ the jump from the $-n$ to the $+n$ side and $\phi_1$ continuous.
+
+- **Free surface** (outside empty): $\sigma'\cdot\mathbf n = -\rho_0(gu_g + \phi_1)\mathbf n$ on the solid side,
+  a Winkler-type (Robin) condition. An ocean outside uses $\rho_0 - \rho_w$.
+- **Density interface** (welded, $\mathbf u$ continuous): $-[\rho_0](gu_g + \phi_1)\mathbf n$. The force follows
+  the vertical (radial) displacement $u_g$, not the normal displacement, and acts along the normal.
+- **Fault** in uniform density: $-\rho_0 g[u_g]\mathbf n = -\rho_0 g s_g\mathbf n$, with $s_g$ the vertical
+  (radial) component of slip. Material points facing each other across the fault came from depths that
+  differ by $s_g$, so their prestresses differ by $\rho_0 g s_g$. This term is known from the slip.
+- **Uniform density does not switch gravity off:** the free surface and the faults remain.
+- **Physical traction.** $\tau\cdot\mathbf n = \sigma'\cdot\mathbf n + \chi\mathbf n$, continuous across a fault.
+  This is what a fault law uses.
+
+Sign check: a horizontal free surface raised by $u_g > 0$ feels the traction $-\rho_0 g u_g\hat{\mathbf e}$,
+downward.
+
+### 4.3 Flat domains
+
+$g$ is constant and self-gravity is off ($\phi_1 = 0$):
+
+- Its size relative to buoyancy is about $G\rho\lambda/g$, roughly 2 % at a wavelength of 1000 km, where
+  the flat geometry is itself the larger error.
+- A truncated free-surface mesh does not conserve the anomalous mass, so the logarithmic potential would
+  leave a spurious far-field tail.
+
+Buoyancy relative to elastic stiffness is $\rho_0 gL/\mu$: about 1 % at 10 km and 10 % at 100 km in
+elastic rock, and dominant where a viscous region has relaxed. Without gravity an elastic plate over a
+relaxed fluid has no vertical support, so its relaxed response to any load that is not self-equilibrated is
+unbounded; with gravity the relaxed state is isostatic.
+
+### 4.4 Circular domains
+
+The domain is a disk or annulus (a cylinder in 3-D) about a centre $\mathbf x_c$.
+
+- **Background field:** a user profile $g(r)$, or the field of the mesh densities,
+  $g(r) = 2Gm(r)/r$ with $m(r)$ the mass per unit length inside radius $r$ (circular layering).
+- **Self-gravity is needed.** At harmonic degree $n$ its size relative to buoyancy is of order $1/n$.
+  For a uniform disk of radius $R$, a surface displacement $u_r\cos n\theta$ carries the surface mass
+  $\rho_0u_r\cos n\theta$, whose potential at the surface is $-2\pi G\rho_0Ru_r\cos n\theta/n$. With
+  $g(R) = 2\pi G\rho_0R$ the surface law gives the restoring traction
+
+$$
+-\rho_0g(R)\Big(1 - \frac1n\Big)u_r\cos n\theta .
+$$
+
+  Degree 1, a rigid translation, is free only with self-gravity. In a fixed central field (no
+  self-gravity) it is resisted, which is unphysical.
+- **No new boundary-value problem.** $\phi_1$ solves Poisson's equation in the whole plane, not only in the
+  disk, so it is a free-space convolution with known sources:
+
+$$
+\phi_1(\mathbf x) = 2G\oint\sigma_m(\boldsymbol\xi)\ln|\mathbf x-\boldsymbol\xi| ds_\xi,
+\qquad \sigma_m = -[\rho_0u_n],
+$$
+
+  the Eulerian surface mass on density surfaces (and on opening faults). Continuity of $\phi_1$ and the
+  jump $4\pi G\sigma_m$ of its normal derivative hold automatically. Mass conservation makes the total
+  anomaly zero, so $\phi_1$ has no logarithmic growth. The kernel is the logarithmic single layer, which is
+  the antiplane line-force kernel up to a constant factor (the antiplane displacement of a line force $f$
+  is $-f\ln r/(2\pi\mu)$); the factor and sign are fixed by a test (section 9.6, G9). The plane-strain
+  force kernels are elastic and are not used.
+- **Rigid modes and loads.** An all-traction closed domain has rotation as a null mode always, and
+  translation as well with self-gravity. Gauge rows and the net-force check are those of section 6.2.
+- **Cylinder, not sphere.** In 2-D, gravity goes as $1/r$ outside the mass and the potential is
+  logarithmic, so degree-$n$ responses are Earth-like in kind but are not Earth's Love numbers.
+
+### 4.5 In the operator
+
+- **Elastic-gravitational matrix.** The jump $\mathbf J = (g[\rho_0u_g] + [\rho_0]\phi_1)\mathbf n$ is linear in
+  the unknowns through $\mathbf U_g$ and $\mathbf U_n$ (displacement at the surface collocation points,
+  existing kernels) and, for self-gravity, $\mathbf S_\phi$ (the dense surface-to-surface log single layer).
+  It enters the rows of density surfaces: as a Robin term in free-surface `'t'` rows, and as an extra
+  line force in `'h'` rows. So $\mathbf M$ becomes $\mathbf M_g$, assembled and factored once.
+- **The fault term** $-\rho_0 g s_g\mathbf n$ depends on slip, so in rate form it is part of the slip-rate
+  input columns of $\mathbf B$.
+- **No new states.** In rate form the rows contain $\dot u_g$, which the same solve gives. $\mathbf A$ and
+  $\mathbf B$ are those of sections 2.3 and 3.5 with $\mathbf M_g$ in place of $\mathbf M$.
+- **Initial state** is the elastic-gravitational response.
+- **Fault states** are the physical tractions: the output rows add $\chi$ at the fault points.
+- **Relaxed end member:** an elastic plate on a fluid foundation (isostasy). Gravity makes the relaxed far
+  field decay over the flexural length instead of algebraically, so convergence in the mesh extent $L$
+  should be faster than without gravity.
+
+### 4.6 What is neglected
+
+- **Interior compressibility terms:** the force $\rho_0g(\nabla\cdot\mathbf u)\hat{\mathbf e}$ and the interior
+  mass $-\rho_0\nabla\cdot\mathbf u$, of relative size $\rho_0gL/K$; exact for $\nu = 1/2$. If needed later,
+  the dilatation is harmonic in each uniform region, and Green's identity with $W = r^2(\ln r-1)/4$
+  ($\nabla^2W = \ln r$) moves them to the boundaries, like the pressure layer.
+- **Density gradients inside a region:** a volume source; density is piecewise constant, like $\mu$.
+- **Non-hydrostatic prestress.**
+- **Lithostatic prestress at slipping faults:** the Lagrangian traction balance across a fault picks up
+  terms of order $p_0\partial_\ell s$, which can be as large as $\rho_0gs_g$ when the depth is comparable to
+  the fault length (open question 8.7).
+- **Self-gravity in flat domains** (section 4.3).
+
+---
+
+## 5. The operator and its coupling to a user's fault law
+
+### 5.1 Split of responsibility
+
+`bemcs` builds every **linear** part of the mechanics once, as matrices. Everything **nonlinear** is in the
+user's right-hand side. In control-theory terms the coupled model is a Lur'e system: a linear
+time-invariant system closed by a static nonlinear feedback.
+
+| `bemcs` (linear, assembled once) | user (nonlinear, every right-hand-side call) |
+|---|---|
+| geometry, heterogeneous moduli, free surfaces, interfaces | friction law and state evolution |
+| Maxwell and Burgers relaxation | radiation damping |
+| gravity: buoyancy, self-gravity | pore pressure, dilatancy, healing |
+| instantaneous elastic response to slip and loads | which faults creep, lock or open |
+| outputs: surface velocities (later stresses) | the loading history |
+
+An elastic mesh is the special case with no relaxing states: $\mathbf y$ is the fault tractions,
+$\mathbf A = 0$, and the slip-rate block of $\mathbf B$ is the elastic stiffness. The user's loop is the same
+for both, and switching viscosity on is a change of input files, not of code.
 
 ![Coupling between a fault law and the viscoelastic boundary state](figures/viscoelastic_coupling.svg)
 
@@ -443,67 +614,93 @@ The rate form is a standard linear state-space model, so any ODE integrator can 
 Both are integrated together. Loading enters as a prescribed creep rate or a far-field stress rate, and
 observables are linear outputs of the state.*
 
-### 4.1 Inputs and outputs
+### 5.2 Inputs, states, outputs
 
-- **State:** $\mathbf y$ (tractions, pressures and Kelvin states on boundaries, sections 2.3 and 3.5).
-- **Inputs:** slip rates $\mathbf v$ on all `'s'` elements (the loaded fault, other faults, loading
-  dislocations), and loading rates $\mathbf g_r(t)$.
-- **Outputs:**
-  - fault tractions: elements of $\mathbf y$ (shear, and in plane strain normal), including
-    viscous relaxation and the elastic fault stiffness;
-  - velocities at observation points: $\dot{\mathbf u}_{\mathrm{obs}} = \mathbf U_v\mathbf v + \mathbf U_y\mathbf y$;
-    displacements by integrating the velocities.
+- **Inputs $\mathbf u$:** the rates of every prescribed row: fault and loading slip rates (`'s'`),
+  displacement rates (`'u'`), traction rates (`'t'`, on any boundary), and the remote stress rate.
+  The columns of $\mathbf B$ are elastic solves of the whole mesh with one unit rate and homogeneous
+  conditions everywhere else (fixed slip, fixed displacement, fixed traction, continuous interfaces).
+- **States $\mathbf y$:** the true tractions at fault, interface and viscous-traction points (and in plane
+  strain the pressures and the fault normal traction), then the Kelvin states.
+- **Outputs:** velocities at observation points, $\mathbf w = \mathbf C\mathbf y + \mathbf D\mathbf u$, with the
+  kernels evaluated once; displacements by integrating them.
 
-The matrix $\mathbf G$ contains the **elastic fault-to-fault stiffness** (the same matrix as the fault
-tractions of `get_greens_functions`) as its fault rows, plus the columns that load the interface states.
-Faults interact with each other and with the interfaces through $\mathbf G$.
+**Constant data and the initial state.** Prescribed values held constant have zero rate, so they drop out
+of the dynamics: the operator is purely the homogeneous problem. They are **not** negligible: they enter
+through $\mathbf y(0)$, the elastic response to all initial data. A traction held on a viscous boundary,
+or stress stored in a viscous region at $t = 0$, keeps driving creep, and $\mathbf A$ relaxes it from
+$\mathbf y(0)$. Absolute stress for a fault law is a background (tectonic prestress, lithostatic normal
+stress) plus $\mathbf y$; the background is the user's constant.
 
-### 4.2 Loading
+**What each row type contributes.**
 
-1. **Kinematic plate motion (recommended).** A deep or extended creeping dislocation with prescribed
-   rate $v_{pl}$: `'s'` elements whose $v$ is prescribed. It is part of $\mathbf G\mathbf v$, gives
-   bounded stresses, and is the standard backslip (Savage and Prescott) setup.
-2. **Uniform far-field stress rate** $\dot\sigma_\infty$: adds the reference stress to the sampled
-   reference traction (and in plane strain a pressure rate), so $\mathbf g_r$ is constant. A steady
-   stress rate drives a Maxwell region to flow without bound, so this is mostly for validation (the
-   inclusion test).
-3. **Imposed boundary velocity** (`'u'` rows with time-dependent value): the same, with a
-   time-dependent right-hand side.
+- `'s'`, `'u'`, `'t'`: user data, through their rates (inputs) and $\mathbf y(0)$.
+- `'t'` on a viscous side: also a state (its relaxation is a source, section 2.2).
+- `'u'` on a viscous side: no state (section 2.2).
+- `'h'`: no user data; homogeneous continuity with the relaxation of both sides as its only right-hand
+  side. Together with viscous `'t'` rows and faults inside viscous regions, these carry the memory.
 
-The initial-value problem (relaxation after a coseismic step) is the special case $\mathbf v = 0$, $\mathbf g_r = 0$.
+### 5.3 Two-way coupling
 
-### 4.3 The user's time-stepping loop (for example rate-and-state with RK45)
+The friction law makes stress everywhere time-dependent, but the coupling needs nothing new. At each
+instant the fault is a known-slip-rate boundary (the rate the fault law returned), and the rest of the mesh
+is linear, so its response to any history $\mathbf v(t)$ is a superposition. With viscosity, superposition
+in time is a convolution with a time-dependent Green's function:
+
+$$
+\mathbf y_f(t) = \mathbf P_f e^{\mathbf At}\mathbf y(0) + \int_0^t\mathbf K(t-t')\mathbf v(t')dt',
+\qquad \mathbf K(t) = \mathbf P_fe^{\mathbf At}\mathbf B_v,
+$$
+
+with $\mathbf P_f$ the selection of the fault rows. $\mathbf K(0)$ is the elastic stiffness and its decay is
+the relaxation. The state-space model computes this convolution without storing history: $\mathbf y$ holds
+the memory. The feedback reaches the user only through the fault rows of $\mathbf y$.
+
+Because $\mathbf y_f$ is a state, at a given instant it does not depend on $\mathbf v$ at that instant. With
+radiation damping, the fault law $\tau - \eta_r v = f(v,\theta)\sigma_n$ is a local scalar root-find per fault
+point, never a global nonlinear solve.
+
+### 5.4 Loading
+
+1. **Kinematic plate motion (recommended):** prescribed creep on deep or extended `'s'` elements.
+   Backslip is equivalent only when the steady plate motion it replaces is stress-free (rigid blocks);
+   otherwise prescribe the actual creep.
+2. **Far-field stress rate:** constant input columns. A steady stress rate drives a Maxwell region to flow
+   without bound, so it is mostly for validation.
+3. **Boundary velocities or tractions** (`'u'`, `'t'` rows with time-dependent values).
+
+Relaxation after a coseismic step is the special case $\mathbf u = 0$ from $\mathbf y(0)$.
+
+### 5.5 Time stepping
 
 ```
-state = [ slip a, fault-law state theta, y (viscoelastic boundary states) ]
+state = [ y (bemcs states), theta (fault-law states), optionally slip ]
 
-tau_f  = fault rows of y                     # includes relaxation and elastic stiffness
-v      = fault_law(tau_f, theta)             # rate-and-state, radiation damping, ...
-da     = v
+tau_f  = y[fault]                            # elastic stiffness, relaxation, gravity: all included
+v      = fault_law(tau_f, sigma_n, theta)    # local root-find per fault point
+dy     = A @ y + B_v @ v + B_l @ u_load(t)   # dense matrix-vector products
 dtheta = state_law(v, theta)
-dy     = A @ y + G @ v + g_r(time)           # two small dense matrix-vector products
 ```
 
-- The system is boundary-only, so $\mathbf A$ and $\mathbf G$ are small dense matrices.
-- The fault's elastic traction and its viscous relaxation come from one state vector. No separate
-  stress bookkeeping, and no convolution with a time-dependent kernel: the state is a Markov embedding
-  of the memory.
-- **Initial condition.** $\mathbf y(0)$ must be the actual state, including the Kelvin states, not
-  zero. For a single event it is the elastic response. For earthquake cycles it needs a spin-up
-  (viscous memory lives in $\mathbf y$), or a periodic steady state. Saving and restoring $\mathbf y$
-  restarts a run.
-- **Stiffness.** The eigenvalues of $\mathbf A$ lie in $[-\alpha_{\max}, 0]$. They stiffen an explicit
-  integrator only for low viscosity (an asthenospheric channel). Otherwise the fault dynamics set the step.
-  For stiff cases use an implicit method (Radau, BDF) or an exponential integrator with the modal form.
-- **Closed form.** With $\mathbf A = \mathbf T\Lambda\mathbf T^{-1}$ and prescribed piecewise-linear
-  $\mathbf v(t)$, the solution is a sum of exponentials, for coseismic steps, constant creep and
-  afterslip (Duhamel). Each mode integrates to $(e^{\lambda t}-1)/\lambda$, and a zero mode (a state with no relaxation, such as a fault point in an elastic region) to $t$.
+- **Cost.** Building $\mathbf A$, $\mathbf B$, $\mathbf C$, $\mathbf D$ is paid once; each call is a few dense
+  matrix-vector products and the user's law.
+- **Stiffness.** The eigenvalues of $\mathbf A$ lie in $[-\alpha_{\max}, 0]$ and can span many decades (the
+  Burgers Kelvin rate is fast); friction is stiff too. Two routes use the linear structure:
+  - an implicit method with the exact Jacobian $\mathbf A + \mathbf B_v(\partial\Phi/\partial\tau)\mathbf P_f$,
+    where $\mathbf v = \Phi(\tau,\ldots)$ is the fault law;
+  - exponential or IMEX stepping in modal coordinates ($\mathbf A = \mathbf T\Lambda\mathbf T^{-1}$): the
+    linear part advances exactly as $e^{\lambda\Delta t}$, and only the fault law needs adaptive steps.
+- **Closed form.** For piecewise-constant rates the solution is a sum of exponentials; each mode integrates
+  to $(e^{\lambda t}-1)/\lambda$, and a zero mode (a state with no relaxation) to $t$.
 - **Reduction.** The response is a Prony series. Truncating to the slowest $m$ modes, or balanced
-  truncation, shrinks the system if it is large.
+  truncation, shrinks large systems.
+- **Spin-up and restart.** For earthquake cycles $\mathbf y(0)$ needs a spin-up or a periodic steady state.
+  The state vector is complete, so saving it restarts a run.
+- **Coseismic phases** need no special handling in quasi-dynamic models: a large $\mathbf v$ is a large input.
 
-### 4.4 Interface (antiplane, implemented)
+### 5.6 Interface
 
-`bemcs` provides the operator; how it is integrated or coupled is the user's choice.
+Implemented (antiplane):
 
 ```python
 ve = bemcs.ViscoelasticOperator(mesh, geometry="antiplane")
@@ -511,194 +708,303 @@ ss = ve.state_space(x_obs, y_obs, remote_mu=mu_far)   # dy/dt = A y + B u;  velo
 y0 = ve.initial_state(values, background)             # elastic state at t = 0+
 ```
 
-- **Inputs u:** the rates of every prescribed row (`ve.inputs`, `ve.input_vector`): fault and loading
-  slip rates, displacement rates, traction rates on any boundary (viscous or not); zero is the homogeneous
-  condition there. Then, with `remote_mu`, the remote stress-rate components $(\dot\sigma_{xz}, \dot\sigma_{yz})$.
-- **States y:** the true tractions at the fault, interface and viscous-traction points (`ss.fault`,
-  `ss.interface`, `ss.traction`, positions in `ss.state_info`), then the Kelvin-filtered tractions. A fault
-  law reads its traction from `y[ss.fault]`.
-- **Outputs:** the displacement rate at the observation points, with the kernels evaluated once.
-- **Closed form**, for constant rates: `relax`, `integral`, `displacement_change(..., v=)`, and the
-  relaxed end member `asymptote` / `relaxed_displacement_change`. Time stepping: `rhs`, `evolve`
-  (`solve_ivp`), or any integrator on `ss`.
+- Inputs: `ve.inputs`, `ve.input_vector`, `ss.input_labels`; states: `ss.fault`, `ss.interface`,
+  `ss.traction`, `ss.state_info`.
+- Closed form for constant rates: `relax`, `integral`, `displacement_change(..., v=)`, `asymptote`,
+  `relaxed_displacement_change`; time stepping: `rhs`, `evolve`, or any integrator on `ss`.
+
+Planned:
+
+- **One entry point**, `bemcs.operator(mesh, geometry=..., nu=..., gravity=..., obs=...)`, returning the same
+  `StateSpace` for elastic and viscoelastic meshes.
+- **Named blocks:** `ss.inputs["slip"]`, `ss.inputs["remote"]`; `ss.states["fault_shear"]`,
+  `ss.states["fault_normal"]`, and the internal states a user can ignore.
+- **Gravity** as an operator argument, not mesh data: `{"g": 9.8}` (flat) or
+  `{"center": (0, 0), "g": profile_or_"self", "self_gravity": True}` (circular).
+- `modes()` (exists), `reduce(m)`, stresses at observation points.
 
 ---
 
-## 5. Implementation plan (one-ring hat slip, trapezoidal force)
+## 6. Mesh input and domains
+
+### 6.1 Property files
+
+The elastic mesh file stays as it is (geometry, labels, boundary conditions, `mu_minus`, `mu_plus`). Purely
+elastic problems need nothing else. Viscoelastic properties and densities go in **companion files keyed to
+the mesh rows**, like the connectivity files:
+
+```python
+mesh = bemcs.Mesh.from_csv("mesh.csv", rheology="rheology.csv", density="density.csv")
+```
+
+**Rheology file**, long format, one row per viscous element side:
+
+```
+element,side,model,eta_M,mu_K,eta_K
+12,minus,maxwell,1e19,,
+12,plus,burgers,1e19,3e10,1e17
+13,plus,burgers,1e19,3e10,1e17
+```
+
+- `element`: the 0-based row of the mesh file (as in connectivity files). `side`: `minus` or `plus`.
+- `model`: `maxwell` (requires `eta_M`) or `burgers` (requires `eta_M`, `mu_K`, `eta_K`). A required value
+  missing, or a value given that the model does not use, is an error rather than a silent default.
+- Element sides not listed are elastic. A Maxwell row has no empty Kelvin columns to fill, and adding a
+  Burgers region adds rows, not columns to every element.
+- An element side listed twice, or an element out of range, is an error.
+
+**Density file** (gravity, plane strain), the same layout with `element,side,rho`. It is separate because
+gravity also applies to elastic problems. Sides not listed are empty (density 0), which is what a free
+surface needs on its outside; an ocean is a listed outside density.
+
+**Python input** mirrors the files: `Mesh(..., rheology=table, density=table)` with a DataFrame or dict in
+the same long format. Internally both expand to per-element, per-side arrays, so assembly does not change.
+
+**Domain-level settings are not mesh data:** $\nu$ (uniform, for now) and the gravity specification are
+arguments of the operator.
+
+**Checks** (warnings with cause and fix, never rewrites):
+
+- the elements bounding one region give it different properties (uses the region logic of `modulus_at`);
+- a fault with different properties on its two sides (it is then also an interface);
+- a rheology or density jump without an `'h'` label; `'h'` must accept $\mu_-=\mu_+$ when $\eta$ or $\rho$
+  jumps;
+- a viscous side facing outside a free surface;
+- a hat centre on an $\eta$-crossing;
+- in plane strain, a viscous region not closed by the mesh (the DtN map needs it).
+
+### 6.2 Domains: inferred, not declared
+
+The kernels are full-space kernels for every geometry, so a "domain type" is not an input. A half-space is a
+long open free-surface chain; a box, a disk and an annulus are closed loops; a cavity is a closed loop with
+material outside. What changes between them is decided by **regions**: the connected parts of the plane
+left after removing the mesh, each bounded or unbounded, material or void, with its boundary conditions.
+
+**Inferred from the mesh** (`mesh.domain()`, a printed summary):
+
+- **Chains and loops:** element connectivity through shared nodes gives open chains and closed loops
+  (junctions allowed). Loops must be simple; convexity is not needed (point-in-polygon, `inpolygon`, works
+  for any simple polygon).
+- **Regions:** the faces of the arrangement of loops, with nesting and orientation. An open chain does not
+  separate the plane, so a truncated half-space is one unbounded region with a cut, and its "upper side"
+  is void only through the property files.
+- **Material or void sides:** from the density and rheology files (sides not listed in the density file
+  are void) and, for elastic meshes, from the sides of the `'t'` elements. For an elastic mesh without
+  gravity the side does not change the solve: traction is continuous across a displacement discontinuity.
+- **Null modes,** from regions and boundary conditions. A region bounded only by traction (`'t'`) loops
+  has rigid modes: one in antiplane (a uniform displacement), three in plane strain (two translations, one
+  rotation). A `'u'` element anywhere on its boundary removes them. A closed loop with void inside (a
+  cavity) carries the same modes in the representation (a rigid motion of the fictitious inside), which
+  are harmless but must also be gauged.
+
+**Declared by the user:** the geometry (`"antiplane"` or `"planestrain"`), $\nu$, the property files, and
+the gravity specification (none, flat, or radial with a centre, a profile and self-gravity). These are
+physics, not topology.
+
+**What each case needs.**
+
+- **Unbounded regions** (faults in a full space, a truncated half-space): nothing extra. Truncation errors
+  fall like $1/L$; flat gravity only; self-gravity off.
+- **Bounded regions with a `'u'` boundary** (a clamped box): nothing extra.
+- **Bounded regions with traction only** (a free disk, a floating box):
+  - gauge rows for the null modes (zero mean translation and rotation of the boundary), added
+    automatically, so no pseudo-inverse threshold is involved;
+  - a compatibility check: the prescribed tractions (and loads) must have zero net force (antiplane: zero
+    integral of $t$) and, in plane strain, zero net torque; `bemcs` warns with the net values.
+- **Cavities:** gauge rows; whether the double-layer representation also requires compatible data on the
+  loop is to be verified (open question 8.10).
+- **Gravity in plane strain:**
+  - flat gravity on a bounded region resists only vertical translation; the other modes stay gauged;
+  - radial gravity without self-gravity resists both translations (unphysically for a free body), and
+    rotation stays null; with self-gravity both translations are null again;
+  - radial gravity requires the centre inside a bounded material region, and `g="self"` requires circular
+    layering about the centre (loops close to concentric circles), since only then is the hydrostatic
+    background radial; `bemcs` warns otherwise;
+  - self-gravity on an unbounded region warns (the truncated mesh does not conserve mass, section 4.3).
+- **Antiplane** has the same null modes and compatibility check, and no gravity.
+
+A circle needs no boundary condition "at infinity" because it is closed, exactly like a box: both are
+bounded regions, and both need gauge rows only if their whole boundary is traction-only.
+
+---
+
+## 7. Implementation plan (one-ring hat slip, trapezoidal force)
 
 **Unknowns and collocation stay as they are.** Slip rates sit on one-ring hats (one per non-tip slip
 element and component). Force rates $\dot F'$ sit on trapezoids, with the `'h'` rows at the trapezoid
 collocation points. The states live at **the same points**: tractions at every trapezoid `'h'` point and
 every hat sample point that touches viscous material, with the pressure and Kelvin states per side. The
-number of states is therefore proportional to the number of affected rows, and the relaxation map
-$\mathbf R$ is a sparse selection with the weights above.
-
-~~**Mesh input.** Per side, optional columns `eta_minus`, `eta_plus` (Maxwell), `mu_K_minus`, `mu_K_plus`,
-`eta_K_minus`, `eta_K_plus` (default: elastic, `inf`), next to `mu_minus` and `mu_plus`. Maxwell leaves the
-Kelvin columns off.~~ Done: `Mesh(rheology=...)` and the CSV columns. Checks still to add (warnings, never
-rewrites):
-
-- inconsistent parameters on the two sides of a shared node;
-- a hat centre on an $\eta$-crossing;
-- in plane strain, a viscous region not closed by the mesh (the DtN map needs it);
-- an interface element with $\mu_-=\mu_+$ but a rheology jump (labelled `'h'` even without a modulus jump).
+relaxation map $\mathbf R$ is a sparse selection with the weights above.
 
 **Code layout.**
 
 ```
-bemcs/viscoelastic.py   ViscoelasticOperator (antiplane, done)
-    .A, .G, .initial_state(), .background_rate(), .rhs(), .xdot(), .modes(), .relax(), .integral(),
-    .asymptote(), .evolve(), .velocity(), .displacement_change(), .relaxed_displacement_change(),
-    .elastic_displacement()
-    .state_space(x_obs, y_obs, remote_mu=)  -> StateSpace(A, B, C, D, labels): the operator for any integrator
-    to add: .reduce() (modal truncation), stresses at observation points, plane strain
-bemAssembly: assemble(..., _row_type="t") gives C (done); pressure-layer kernels (H, dH/dn) for plane strain
-bemcs.get_greens_functions(..., times=...)              -> time-dependent Green's functions as mode sums
+bemcs/viscoelastic.py   ViscoelasticOperator (antiplane, done), StateSpace (done)
+    to add: plane strain, gravity (M_g, fault term, physical fault traction), gauge rows,
+            .reduce(), stresses at observation points, bemcs.operator() and named blocks
+bemAssembly: assemble(..., _row_type="t") gives C (done); companion rheology and density files;
+             pressure-layer kernels (H, dH/dn); displacement at surface collocation points; log single layer
+bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as mode sums
 ```
-
-`solve_ivp` (BDF) on the same state-space model is the cross-check for the eigen path, and the route to
-nonlinear rheology later.
 
 **Stages.**
 
-1. ~~Antiplane: interface rows, faults in viscous regions, Maxwell and Burgers (section 2). Tests 7.1,
-   7.2 and 7.5.~~ Done (`tests/test_viscoelastic.py`), including prescribed tractions on viscous boundaries and the
-   state-space operator (`state_space`).
-2. Plane strain, viscous regions with no embedded faults: the pressure states, relaxation, and the
-   pressure layer for interfaces (sections 3.1 to 3.5). Test 7.3 (inclusion, layered cases).
-3. Plane strain with faults inside viscous regions: fault-face pressure layer, $[p]$ and $t_n$
-   behaviour, DtN where needed (section 3.6). Tests 7.3 (fault in a full space and a half-space).
-4. Time-dependent Green's functions, ~~the `ViscoelasticOperator` interface~~ (done for antiplane), an RSF
-   coupling example (setup, solve, plots only), and the linear-viscous fault.
+1. ~~Antiplane: interface rows, faults in viscous regions, Maxwell and Burgers, prescribed tractions on
+   viscous boundaries, the state-space operator.~~ Done (`tests/test_viscoelastic.py`).
+2. **Companion files** for rheology (and density), replacing the per-element rheology columns of the mesh
+   file (branch only, never released). Antiplane tests re-run from files.
+3. **Domains** (section 6.2), for elastic and viscoelastic, both geometries: chains, loops and regions,
+   `mesh.domain()`, automatic gauge rows for traction-only regions and cavities, the compatibility check.
+   Tests D1 to D4.
+4. **Plane strain elastic plus gravity, flat domains:** density input, Robin rows, the fault term. No
+   viscosity. Tests G1.
+5. **Plane strain viscoelastic, incompressible** ($\nu = 1/2$): pressure states, no pressure-layer kernels
+   expected; gravity exact. Tests G2 to G4, C1 analogues.
+6. **Compressible plane strain:** pressure layer ($H$ kernels). Tests C1 to C3.
+7. **Faults inside viscous regions** (section 3.6), with the gravity fault term. Tests C1-local, C2.
+8. **Circular domains:** radial $g(r)$, self-gravity, the gravity checks of section 6.2. Tests G5 to G9.
+9. **Operator interface and outputs:** `bemcs.operator`, named blocks, stresses at observation points,
+   `reduce`, time-dependent Green's functions.
+10. **Examples and docs**, only after stages 2 to 9: setup, solve, plots (no verification sections).
 
 ---
 
-## 6. Open questions
+## 8. Open questions
 
 1. **Unbounded regions in plane strain.** For a Maxwell half-space, the decay of $p$ and $\mathcal{P}$ at
    infinity is needed for the local law of section 3.3 and the boundary integrals. A uniform ambient
    in-plane stress is not hydrostatic in plane strain (the deviatoric part is nonzero), so it relaxes; that
    is consistent but must be tested.
 2. **DtN or single-layer representation** of $\mathcal{P}$ for $[\partial_n\mathcal{P}]$ when the slip has a
-   normal component or the fault is curved. Check whether the local relation of section 3.6 (a) keeps its
+   normal component or the fault is curved, and whether the local relation of section 3.6 (a) keeps its
    form with curvature corrections.
-3. **Basis for the pressure data** on faces and interfaces. Pressure jumps are $\propto\partial_\ell v$
-   on faults; the pressure-layer integrals need a piecewise-linear interpolation of $[\mathcal{P}]$.
-   Decide whether to reuse trapezoids, or tents.
+3. **Basis for the pressure data** on faces and interfaces: pressure jumps are proportional to
+   $\partial_\ell v$ on faults, and the pressure-layer integrals need a piecewise-linear interpolation of
+   $[\mathcal{P}]$. Trapezoids or tents.
 4. **Conditioning of the eigen-decomposition.** $\mathbf A$ is not symmetric. If $\mathbf T$ is
-   ill-conditioned, fall back to `expm`, a Schur form, or the ODE solver. ~~Check that the eigenvalues
-   are real and non-positive (antiplane)~~ (they are, in every antiplane test); plane strain open.
+   ill-conditioned, fall back to `expm`, a Schur form, or the ODE solver. Eigenvalues are real and
+   non-positive in every antiplane test; plane strain and gravity are open.
 5. **Kelvin states per side** double the Kelvin storage at interfaces. Sides with equal Kelvin parameters
    can share one state.
-6. Nonlinear (power-law) rheology breaks the boundary-only reduction (the effective $\eta$ varies in
-   space), so it is out of scope.
+6. **Nonlinear (power-law) bulk rheology** breaks the boundary-only reduction (the effective $\eta$ varies in
+   space), so it is out of scope; localized power-law shear zones can be meshed as faults with a
+   user law $v = A\tau^n$.
+7. **Lithostatic prestress at slipping faults** (section 4.6): whether the $p_0\partial_\ell s$ terms belong
+   in the fault traction balance at the order kept here.
+8. **Degree-1 gauge** in circular domains: which boundary carries the gauge rows by default, and how the
+   choice shows in outputs (displacements relative to the centre of mass or to the outer surface).
+9. **Water layers:** an ocean as a density outside the free surface is a static load approximation; a
+   meshed fluid layer is not planned.
+10. **Cavities and compatibility:** whether a traction-only loop with void inside, represented by
+    displacement discontinuities alone, also needs zero net force and torque in its data (a double layer
+    carries no net force).
 
 ---
 
-## 7. Test plan
+## 9. Test plan
 
-Tests go in `tests/test_viscoelastic*.py`, with reference solutions added to `tests/reference_solutions.py`.
+Tests go in `tests/test_viscoelastic*.py`, with reference solutions in `tests/reference_solutions.py`.
 They follow the elastic suite: tapered slip $\cos^2(\pi d/2D)$ and mesh-refinement convergence.
 
-### 7.1 Antiplane, Maxwell, closed form
+### 9.1 Antiplane, Maxwell, closed form
 
 - ~~**A1:** homogeneous Maxwell half-space, locked fault. Surface $u(t) = u(0^+)$, and stress
-  $\propto e^{-\alpha t}$ everywhere.~~ Done, to round-off (`test_uniform_maxwell_medium_has_no_viscous_source`).
-- ~~**A2:** elastic layer $H$ over a Maxwell half-space ($\mu_1=\mu_2$), fault $D<H$. Savage and Prescott:
-  $u = B(d) + \sum_m P(m,\alpha t/2)[B(2mH+d)-B(2mH-d)]$.~~ Done, with convergence in $h$ and in the
-  mesh extent $L$.
-- ~~**A3:** the same, fault **through** the interface into the Maxwell half-space. $u =
-  \sum_{m\ge0}\frac{(\alpha t/2)^m}{m!}e^{-\alpha t/2}B(d+2mH)$. This tests an embedded fault directly.~~ Done.
-- ~~**A4:** Maxwell circular inclusion in an elastic matrix under remote $\sigma_{yz}$. Interior stress
-  $\frac{2\mu_i}{\mu_i+\mu_m}\tau_\infty e^{-\alpha_i\mu_m t/(\mu_i+\mu_m)}$, and the single eigenvalue of
-  $\mathbf A$ is $-\alpha_i\mu_m/(\mu_i+\mu_m)$.~~ Done (every angular mode has this rate; first order in
-  the element size for the polygonal circle), also under a remote stress ramp.
-- ~~**A5:** a fault next to a vertical contact with a Maxwell block, including a fault on the interface
-  (`dist = 0`): `contact_displacement` with $k(t) = 1-(1-k_0)e^{-\mu_1\alpha_2 t/(\mu_1+\mu_2)}$.~~ Done; the
-  error is that of the elastic problem (first order, from the corner where the contact meets the free
-  surface) and keeps its order in time.
-- Notation: $B(d) = \arctan(d/x)/\pi$, $P(m,z)$ the regularized incomplete gamma function.
-  Displacements are $u(t) = u(0) + \int_0^t \dot u  dt'$ from the closed-form mode integrals.
+  $\propto e^{-\alpha t}$ everywhere.~~ Done, to round-off.
+- ~~**A2:** elastic layer $H$ over a Maxwell half-space ($\mu_1=\mu_2$), fault $D<H$ (Savage and Prescott).~~
+  Done, with convergence in $h$ and in the mesh extent $L$.
+- ~~**A3:** the same, fault **through** the interface into the Maxwell half-space.~~ Done.
+- ~~**A4:** Maxwell circular inclusion in an elastic matrix under remote $\sigma_{yz}$: single eigenvalue
+  $-\alpha_i\mu_m/(\mu_i+\mu_m)$.~~ Done (first order in the element size), also under a stress ramp.
+- ~~**A5:** a fault next to a vertical contact with a Maxwell block, including a fault on the contact.~~
+  Done; the error is that of the elastic problem.
 
-### 7.2 Antiplane, Burgers and Laplace-transform derived
+### 9.2 Antiplane, Burgers and Laplace-transform derived
 
-Replace each viscous modulus by $\tilde\mu(s)$ of section 1 in an elastic closed form, divide by $s$ for a
-step, and invert numerically (Talbot or de Hoog, `mpmath.invertlaplace`). The Maxwell cases A2 to A5 must
-be reproduced first.
+Replace each viscous modulus by $\tilde\mu(s)$ in an elastic closed form, divide by $s$ for a step, and
+invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 
-- ~~**B1, Burgers inclusion:** the two eigenvalues of $\mathbf A$ equal the roots of the quadratic of
-  section 2.3 (zeros of $\mu_m+\tilde\mu_i(s)$), and the interior stress is the corresponding
-  two-exponential sum.~~ Done: both roots converge first order; the closed form equals the inversion.
-- **B2:** `layered_image_series` with $\mu_1\ne\mu_2$ and a Burgers half-space, for $D<H$ and $D>H$.
-  ~~With $\mu_1=\mu_2$~~ done (`layered_laplace_displacement`); $\mu_1\ne\mu_2$ open.
-- **B3:** a Maxwell layer over a Burgers half-space with different rates (several relaxation times, a
-  non-trivial $\mathbf A$).
-- ~~**B4, Maxwell limit:** no Kelvin element recovers section 7.1.~~ Done ($\eta_K\to\infty$, 8e-12).
+- ~~**B1, Burgers inclusion:** both eigenvalues against the quadratic of section 2.3.~~ Done.
+- **B2:** layered with $\mu_1\ne\mu_2$ and a Burgers half-space, for $D<H$ and $D>H$. ~~$\mu_1=\mu_2$~~ done.
+- **B3:** a Maxwell layer over a Burgers half-space with different rates.
+- ~~**B4, Maxwell limit** ($\eta_K\to\infty$).~~ Done.
 
-### 7.3 Plane strain
+### 9.3 Plane strain
 
-- **C1, fault in a Maxwell full space** (no interfaces, so the whole effect is the fault-face pressure
-  layer). With $K$ fixed and $\tilde\nu(s)$ from $\tilde\mu(s)$, the dislocation field is the elastic one
-  with $\tilde\nu(s)$; the response is
-  $1-\frac{3\mu}{3K+4\mu}e^{-\lambda t}$ with $\lambda = \frac{3K\alpha}{3K+4\mu} = g_\nu\alpha$.
-- **C1-B, the same in a Burgers full space** by numerical inversion (two exponentials).
-- **C1-local, the fault-face laws of section 3.6:**
-  - $[p]$ sampled across the fault follows the local jump ODE for tangential slip, for Maxwell (one
-    exponential) and Burgers (two), including the $\partial_\ell v$ driving;
-  - the traction components on the fault follow the correspondence solution: $t_t\to0$, and
-    $t_n$ relaxes toward the pressure;
-  - $[\partial_n p]=0$ for planar tangential slip at all times, and nonzero for a normal-slip or curved
-    fault.
-- **C2, dip-slip fault in a homogeneous Maxwell half-space:** half-space dislocation formulas (Segall
-  2010, ch. 3) with $\tilde\nu(s)$ at fixed $K$, closed form if affine in $1/(1-\nu)$, otherwise by
-  numerical inversion.
-- **C3, Maxwell and Burgers circular inclusion under remote stress:** inversion of the plane-strain
-  inclusion solution with $\tilde\mu_i(s)$ and $\tilde\nu_i(s)$. `circular_inclusion_constants` must first
-  be generalized to $\nu_i\neq\nu_m$.
-- **C4, elastic layer over a viscous half-space, dip slip** (stretch goal): compare with a published FEM or
-  semi-analytic result.
+- **C1, fault in a Maxwell full space:** the response is $1-\frac{3\mu}{3K+4\mu}e^{-\lambda t}$ with
+  $\lambda = g_\nu\alpha$. **C1-B:** the same for Burgers by numerical inversion.
+- **C1-local, the fault-face laws of section 3.6:** $[p]$ follows the jump ODE (one or two exponentials,
+  driven by $\partial_\ell v$); $t_t\to0$ and $t_n$ relaxes toward the pressure; $[\partial_n p]=0$ for
+  planar tangential slip, nonzero for normal slip or a curved fault.
+- **C2, dip-slip fault in a homogeneous Maxwell half-space:** half-space dislocation formulas with
+  $\tilde\nu(s)$ at fixed $K$, by numerical inversion.
+- **C3, Maxwell and Burgers circular inclusion under remote stress** (needs the inclusion reference with
+  $\nu_i\neq\nu_m$).
+- **C4, elastic layer over a viscous half-space, dip slip** (stretch goal): a published semi-analytic result.
 
-### 7.4 Internal consistency (both geometries)
+### 9.4 Internal consistency
 
-- ~~**Elastic limits:** at $t=0^+$ the result equals `bemcs.solve`, and with all dashpots off nothing evolves.~~
+- ~~**Elastic limits:** at $t=0^+$ the result equals `bemcs.solve`; with all dashpots off nothing evolves.~~
   Done (antiplane).
-- ~~**Relaxed limits:** antiplane Maxwell $t\to\infty$ matches the elastic solve with the viscous modulus
-  $\to0$ (a compliant region acts like a free surface).~~ Done, as an identity: the $t\to\infty$ limit from the
-  eigenvalues ($\int_0^\infty\mathbf y dt = -\sum_{\lambda_k<0} c_k\mathbf T_k/\lambda_k$, `asymptote`) equals the
-  one-step elastic solve of the same mesh with a traction-free plate base (half-space modulus $\mu_2\to0$)
-  with a difference proportional to $\mu_2$ down to round-off, for Maxwell and Burgers. Against the
-  semi-analytic plate (`plate_displacement`, including the rigid offset $\pm s(H)/2$ when the fault cuts the
-  plate) the truncated mesh converges like $1/L$.
-- **Side independence:** `'h'` and `'t'` rows sampled on either side give the same $\mathbf t(t)$, including
-  $\dot t_n$ on faults ($\frac{\mu}{\mu_0}[\dot S_n]=-[\pi]$ holds identically). ~~Antiplane~~ done; plane strain open.
-- **Integrators agree:** ~~eigen path and `solve_ivp` (BDF) give the same $\mathbf y(t)$. Eigenvalues are real
-  and non-positive in antiplane.~~ Done; `expm` not compared.
-- **Rate form against the integrated form:** for a coseismic step, time integrals of the rate-form
-  tractions reproduce the time-integrated ($W$, $P$) formulation.
-- **Superposition:** constant-rate creep by Duhamel equals the time integral of coseismic step responses.
-- ~~**Convergence:** antiplane, matching the elastic suite.~~ Done: first order (inclusion eigenvalues; the
-  layered error at $t=10$ falls $9.4, 4.3, 2.7\times10^{-4}$ for $h = 0.1, 0.05, 0.025$), and in the mesh
-  extent $L$ (the relaxed field spreads far from the fault: $L=300$ is needed).
-- **Plane-strain unit tests:**
-  - the pressure-layer displacement against direct quadrature with the existing constant-force
-    triangles, for a prescribed harmonic $\mathcal{P}$ in a closed region;
-  - the DtN map on harmonic polynomials;
-  - the $H$ kernels against numerical quadrature of $r_i\ln r$;
-  - the local law $\dot p = (\mu/\mu_0)\hat p - g_\nu\pi$ against a direct evaluation with volume
-    quadrature.
+- ~~**Relaxed limits:** the $t\to\infty$ limit from the eigenvalues
+  ($\int_0^\infty\mathbf y dt = -\sum_{\lambda_k<0} c_k\mathbf T_k/\lambda_k$, `asymptote`) equals the one-step
+  elastic solve with a traction-free plate base, for Maxwell and Burgers; against the semi-analytic plate
+  the truncated mesh converges like $1/L$.~~ Done (antiplane). With gravity: G3.
+- **Side independence** of `'h'` and `'t'` rows, including $\dot t_n$ on faults. ~~Antiplane~~ done.
+- ~~**Integrators agree** (eigen path and BDF).~~ Done; `expm` not compared.
+- **Superposition:** constant-rate creep by Duhamel equals the time integral of step responses.
+- ~~**Convergence** in $h$ and $L$ (antiplane).~~ Done.
+- **Plane-strain unit tests:** the pressure layer against direct quadrature for a prescribed harmonic
+  $\mathcal{P}$; the DtN map on harmonic polynomials; the $H$ kernels against quadrature of $r_i\ln r$; the
+  local law against volume quadrature; the kernels at $\nu = 1/2$.
 
-### 7.5 Coupling tests
+### 9.5 Coupling tests
 
-- ~~**Creep under a held traction and a traction ramp** (hole in a Maxwell or Burgers medium): $u_{el}\mu J(t)$
-  and $u\mu\int J$, exact to round-off (a stress boundary-value problem).~~ Done.
-- ~~**State-space operator:** `state_space` reproduces `rhs`, `background_rate` and `velocity`.~~ Done.
-- ~~**State-space against Duhamel:** a prescribed slip-rate history $\mathbf v(t)$ integrated on
-  $\dot{\mathbf y} = \mathbf A\mathbf y+\mathbf G\mathbf v+\mathbf g_r$ equals the closed-form
-  eigen/Duhamel solution.~~ Done for a constant rate (BDF); $\mathbf G$ equals the elastic traction response.
+- ~~**Creep under a held traction and a ramp** (hole in a Maxwell or Burgers medium), exact.~~ Done.
+- ~~**State-space operator** reproduces the direct operator.~~ Done.
+- ~~**State-space against Duhamel** for a constant slip rate.~~ Done.
 - **Interseismic loading:** a locked fault above a creeping extension in an elastic layer over a Maxwell
-  half-space (Savage and Prescott, interseismic): kinematic loading by `'s'` elements with prescribed
-  rate, against the analytic surface velocity.
-- **Restart:** saving and restoring $\mathbf y$ (including the Kelvin states) continues a run identically.
+  half-space, against the analytic surface velocity.
+- **Restart:** saving and restoring $\mathbf y$ continues a run identically.
+- **Two-way coupling:** a rate-and-state fault on an elastic mesh ($\mathbf A = 0$) reproduces a standard
+  quasi-dynamic stiffness-matrix run; the same with viscosity matches the convolution form of section 5.3
+  for a prescribed $\mathbf v(t)$.
+- **Companion files:** the antiplane suite run from rheology files equals the in-memory input.
+
+### 9.6 Gravity
+
+- **G1, flat elastic surface load** $q\cos kx$ (localized load, Fourier-integral reference):
+  $u_y = -q/(\mu k/(1-\nu) + \rho g)$. Exact for $\nu = 1/2$; for $\nu < 1/2$ it is the reference of the
+  approximated system (section 4.6).
+- **G2, Maxwell half-space** ($\nu = 1/2$): one eigenvalue per wavenumber, $-\rho g\alpha/(2\mu k + \rho g)$,
+  which tends to Haskell's $-\rho g/(2\eta k)$ in the viscous limit; relaxed limit $-q/(\rho g)$.
+- **G3, relaxed end member:** an elastic plate on an inviscid fluid with buoyancy. The eigen-asymptote
+  equals the one-step elastic-gravitational solve with the half-space modulus $\to0$ (an identity), and a
+  thin plate matches flexure on a fluid foundation.
+- **G4, elastic plate over a Maxwell half-space with gravity**, dip slip and surface load: 2-D Fourier
+  propagator, correspondence principle, Talbot inversion; convergence in $L$ (expected faster than
+  without gravity).
+- **G5, uniform incompressible disk, degree-$n$ surface load:** $u_r = q/(k_n + \rho g(R)(1-1/n))$, with
+  $k_n$ from the Michell solution; without self-gravity the factor is 1. Degree 1 is a rigid translation
+  (removed by the gauge rows).
+- **G6, Maxwell disk:** correspondence and Talbot; relaxed limit $q/(\rho g(1-1/n))$ for $n\ge2$.
+- **G7, elastic ring over a Maxwell core:** radial layered solution ($r^{\pm n}$), Talbot; relaxed end
+  member, the ring floating on a fluid core, as a one-step solve.
+- **G8, fault term:** a dip-slip fault in a relaxed viscous region reaches isostatic offsets; the physical
+  fault traction is the same on both faces.
+- **G9, log single layer:** the potential of a uniformly charged circle fixes the kernel factor and sign;
+  the total anomaly mass of a closed mesh is zero.
+
+### 9.7 Domains
+
+- **D1, classification:** `mesh.domain()` on a fault in a full space, a truncated half-space, a clamped
+  box, a free disk, an annulus, a cavity, and a fault crossing an interface, gives the expected chains,
+  loops, regions, material sides and null-mode counts (1 or 3 per traction-only region or cavity).
+- **D2, gauge rows:** a free disk under self-equilibrated traction, in both geometries: the gauged solve
+  equals the pseudo-inverse solve up to a rigid motion, with a well-conditioned matrix; stresses do not
+  depend on the gauge.
+- **D3, compatibility:** a net force (or torque) on a traction-only region warns with the net values.
+- **D4, viscoelastic and gravity:** the relaxation of a free Maxwell disk is gauge-independent; with radial
+  gravity the null-mode counts follow section 6.2 (rotation only without self-gravity, three with it).
 
 ---
 
@@ -706,8 +1012,14 @@ be reproduced first.
 
 - Savage and Prescott (1978), *JGR* 83, 3369: elastic layer over a Maxwell half-space.
 - Nur and Mavko (1974), *Science* 183, 204.
-- Rybicki (1971), *BSSA* 61, 79: layered and contact image solutions (already used in
-  `tests/reference_solutions.py`).
+- Rybicki (1971), *BSSA* 61, 79: layered and contact image solutions.
 - Segall (2010), *Earthquake and Volcano Deformation*, ch. 3, 5 and 6.
+- Haskell (1935), *Physics* 6, 265: relaxation of a viscous half-space under a surface load.
+- Rundle (1980), *JGR* 85, 5355; Rundle (1982), *JGR* 87, 7787: elastic- and viscoelastic-gravitational
+  deformation of a layered half-space.
+- Wu and Peltier (1982), *GJRAS* 70, 435; Dahlen and Tromp (1998), *Theoretical Global Seismology*, ch. 3:
+  incremental equations with hydrostatic prestress and self-gravity.
+- Pollitz (1997), *JGR* 102, 17921: gravitational viscoelastic postseismic relaxation.
+- Turcotte and Schubert, *Geodynamics*: flexure of a plate on a fluid foundation.
 - Barbot and Fialko (2010), *GJI* 182, 1124; Lambert and Barbot (2016), *GRL* 43, 10142: eigenstrain
   approaches that need volume meshes, for contrast.
