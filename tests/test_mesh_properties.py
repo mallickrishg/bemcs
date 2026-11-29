@@ -351,3 +351,149 @@ def test_reorder_gives_the_same_viscoelastic_operator(tmp_path):
     vb = _quiet(bemcs.ViscoelasticOperator, b, geometry="antiplane")
     np.testing.assert_allclose(vb.A, va.A, rtol=0, atol=1e-12 * np.abs(va.A).max())
     np.testing.assert_allclose(vb.G, va.G, rtol=0, atol=1e-12 * np.abs(va.G).max())
+
+
+# ----------------------------------------------------------------------------
+# closed (simply connected) loops from files: elastic mesh, rheology and density
+# ----------------------------------------------------------------------------
+# Two loops with their boundary-condition labels: an interface ('h', a Burgers inclusion of modulus 3
+# and density 3 in a medium of modulus 1 and density 1) and a free hole ('t', a Maxwell medium with
+# density 2.7 outside, void inside; modulus and rheology on both sides, as for any 't' boundary). Each is
+# written clockwise (normal out of the loop: the minus side is inside) and counter-clockwise (plus side
+# inside; the same segments, each reversed in place), the files naming the sides of the elements as written.
+
+LOOP_N = 24
+LOOP = {
+    "h": {"mu": (3.0, 1.0), "rho": (3.0, 1.0), "basis": {"force": "trapezoid"},
+          "rheology": ("burgers", 2.0, 1.5, 0.6), "outside_rheology": None},
+    "t": {"mu": (1.0, 1.0), "rho": (None, 2.7), "basis": {"slip": "hat"},
+          "rheology": ("maxwell", 2.0, None, None), "outside_rheology": ("maxwell", 2.0, None, None)},
+}
+
+
+def _write_loop(tmp_path, bc, orientation, label_column):
+    """Mesh, rheology and density files of a circle (radius 1). Returns the three paths."""
+    c = LOOP[bc]
+    th = -np.linspace(0, 2 * np.pi, LOOP_N + 1)[:-1]
+    x1, y1 = np.cos(th), np.sin(th)
+    x2, y2 = np.roll(x1, -1), np.roll(y1, -1)
+    if orientation == "ccw":  # the same segments, each reversed in place
+        x1, y1, x2, y2 = x2, y2, x1, y1
+    # the side facing the inside of the circle
+    nx, ny = -(y2 - y1), x2 - x1  # bemcs normal: the tangent turned counter-clockwise
+    out = nx * (x1 + x2) + ny * (y1 + y2) > 0
+    inside = np.where(out, "minus", "plus")
+    outside = np.where(out, "plus", "minus")
+    mu_in, mu_out = c["mu"]
+    tab = pd.DataFrame({"x1": x1, "z1": y1, "x2": x2, "z2": y2, "BC_type": bc, "value": 0.0,
+                        "mu_minus": np.where(out, mu_in, mu_out), "mu_plus": np.where(out, mu_out, mu_in)})
+    if bc == "t":  # an antiplane traction 0.4 * n_y on the hole, n out of the hole (into the material)
+        ym, rm = 0.5 * (y1 + y2), np.hypot(0.5 * (x1 + x2), 0.5 * (y1 + y2))
+        tab["value"] = 0.4 * ym / rm
+        tab["value"] *= np.where(out, 1.0, -1.0)  # bemcs 't' is sigma.n with the element's own normal
+    if label_column:
+        tab.insert(4, "label", "f" if bc == "h" else "s")
+    paths = [os.path.join(tmp_path, f"{bc}_{orientation}_{k}.csv") for k in ("mesh", "rheology", "density")]
+    tab.to_csv(paths[0], index=False)
+    rows = []
+    for sides, r in ((inside, c["rheology"]), (outside, c["outside_rheology"])):
+        if r is not None:
+            rows += [(e, sides[e], *r) for e in range(LOOP_N)]
+    pd.DataFrame(rows, columns=["element", "side", "model", "eta_M", "mu_K", "eta_K"]).to_csv(paths[1], index=False)
+    rho_in, rho_out = c["rho"]
+    rows = [(e, s[e], r) for s, r in ((inside, rho_in), (outside, rho_out)) if r is not None for e in range(LOOP_N)]
+    pd.DataFrame(rows, columns=["element", "side", "rho"]).to_csv(paths[2], index=False)
+    return paths
+
+
+def _inside_side(mesh):
+    """Boolean per element: the minus side faces the inside of the circle."""
+    e = mesh.els
+    return e.x_normals * e.x_centers + e.y_normals * e.y_centers > 0
+
+
+def _assert_materials_in_place(mesh, bc):
+    """Every property sits on the side of the material it belongs to, whatever the orientation."""
+    c = LOOP[bc]
+    m_in = _inside_side(mesh)
+    mu_in = np.where(m_in, mesh.mu_minus, mesh.mu_plus)
+    mu_out = np.where(m_in, mesh.mu_plus, mesh.mu_minus)
+    np.testing.assert_array_equal(mu_in, c["mu"][0])
+    np.testing.assert_array_equal(mu_out, c["mu"][1])
+    rh = mesh.rheology
+    for key, j in (("eta", 1), ("mu_K", 2), ("eta_K", 3)):
+        val_in = np.where(m_in, rh[key + "_minus"], rh[key + "_plus"])
+        val_out = np.where(m_in, rh[key + "_plus"], rh[key + "_minus"])
+        exp_in = c["rheology"][j] if c["rheology"][j] is not None else np.inf
+        r_out = c["outside_rheology"]
+        exp_out = np.inf if r_out is None or r_out[j] is None else r_out[j]
+        np.testing.assert_array_equal(val_in, exp_in)
+        np.testing.assert_array_equal(val_out, exp_out)
+    rho_in = np.where(m_in, mesh.density["rho_minus"], mesh.density["rho_plus"])
+    rho_out = np.where(m_in, mesh.density["rho_plus"], mesh.density["rho_minus"])
+    np.testing.assert_array_equal(rho_in, c["rho"][0] or 0.0)
+    np.testing.assert_array_equal(rho_out, c["rho"][1] or 0.0)
+
+
+def _loop_response(mesh, bc):
+    """Elastic field (outside, and inside for the inclusion) and the viscoelastic relaxation."""
+    kw = dict(geometry="antiplane")
+    bg = bemcs.uniform_background((0.0, 0.7), geometry="antiplane", mu_medium=1.0) if bc == "h" else None
+    xo, yo = np.array([1.6, -1.3, 0.2, 2.2]), np.array([0.4, -1.1, 1.9, -0.3])
+    if bc == "h":
+        xo, yo = np.r_[xo, 0.3, -0.2], np.r_[yo, 0.1, -0.5]
+    x = _quiet(bemcs.solve, mesh, background=bg, **kw)
+    u = _quiet(bemcs.evaluate_fields, mesh, x, xo, yo, background=bg, **kw)["uz"]
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, **kw)
+    lam = np.sort(np.linalg.eigvals(ve.A).real)
+    y0 = ve.initial_state(background=bg)
+    du = ve.displacement_change(y0, [0.5, 3.0], xo, yo)
+    return u, lam, du
+
+
+@pytest.mark.parametrize("label_column", [False, True])
+@pytest.mark.parametrize("bc", ["h", "t"])
+def test_closed_loop_from_files_in_either_orientation(tmp_path, bc, label_column):
+    """reorder=False: a closed loop read from files is used as written, clockwise or counter-clockwise; the
+    property files put every material on its side, and both orientations give the same elastic field and
+    the same viscoelastic response."""
+    meshes = {}
+    for orientation in ("cw", "ccw"):
+        mesh_path, rh_path, rho_path = _write_loop(tmp_path, bc, orientation, label_column)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", bemcs.ReorderedElementsWarning)
+            m = _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, basis=LOOP[bc]["basis"],
+                                      rheology=rh_path, density=rho_path)
+        assert (m.labels == ("f" if bc == "h" else "s")).all()
+        assert (m.bc_type == bc).all()
+        if bc == "h":
+            assert len(m.force_open_ends) == 0 and len(m.force_junctions) == 0  # closed: no open force ends
+        else:  # closed: every slip element is the centre of a hat with two neighbours
+            conn = m.patch_connectivity("slip")
+            assert len(conn) == LOOP_N and (conn[:, :3] >= 0).all()
+        _assert_materials_in_place(m, bc)
+        meshes[orientation] = m
+    assert _inside_side(meshes["cw"]).all() and not _inside_side(meshes["ccw"]).any()
+    (ua, la, da), (ub, lb, db) = (_loop_response(meshes[o], bc) for o in ("cw", "ccw"))
+    scale = np.abs(ua).max()
+    assert scale > 1e-3
+    np.testing.assert_allclose(ub, ua, rtol=0, atol=1e-10 * scale)
+    np.testing.assert_allclose(lb, la, rtol=0, atol=1e-8 * np.abs(la).max())
+    np.testing.assert_allclose(db, da, rtol=0, atol=1e-8 * max(np.abs(da).max(), 1e-12))
+
+
+@pytest.mark.parametrize("orientation", ["cw", "ccw"])
+@pytest.mark.parametrize("bc", ["h", "t"])
+def test_closed_loop_reorder_keeps_materials_and_flags_mixed_orientation(tmp_path, bc, orientation):
+    """reorder=True on a closed loop: about half its elements have x2 < x1 in either orientation, so the
+    loop is left with mixed orientations, which the warning says; the swapped sides still put the modulus,
+    the viscous parameters and the density on the side of their material."""
+    mesh_path, rh_path, rho_path = _write_loop(tmp_path, bc, orientation, label_column=True)
+    with pytest.warns(bemcs.ReorderedElementsWarning, match="head to head or tail to tail") as rec:
+        m = _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, basis=LOOP[bc]["basis"], rheology=rh_path,
+                                  density=rho_path, reorder=True)
+    assert "reorder=False" in str(rec[0].message)
+    assert (m.els.x2 >= m.els.x1).all()
+    m_in = _inside_side(m)
+    assert m_in.any() and not m_in.all()  # mixed
+    _assert_materials_in_place(m, bc)
