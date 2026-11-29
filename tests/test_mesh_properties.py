@@ -271,3 +271,83 @@ def test_layered_viscoelastic_case_from_files(tmp_path):
     ub = b.displacement_change(b.initial_state(), [0.5, 4.0], xo, yo)
     np.testing.assert_array_equal(ua, ub)
     assert np.abs(ua).max() > 1e-3  # the case does relax
+
+
+# ----------------------------------------------------------------------------
+# from_csv(reorder=True): flipped elements keep their materials
+# ----------------------------------------------------------------------------
+
+
+def test_reorder_swaps_the_sides_of_flipped_elements_and_warns(tmp_path):
+    mesh_path = os.path.join(tmp_path, "mesh.csv")
+    with open(mesh_path, "w") as f:  # element 1 runs right to left (x2 < x1)
+        f.write("x1,z1,x2,z2,BC_type,value,mu_minus,mu_plus\n0,0,1,0,h,0,1,2\n2,0,1,0,h,0,3,4\n2,0,3,0,h,0,1,2\n")
+    rh = {"element": [1, 1], "side": ["minus", "plus"], "model": ["maxwell", "burgers"], "eta_M": [5.0, 6.0],
+          "mu_K": [np.nan, 7.0], "eta_K": [np.nan, 8.0]}
+    rho = {"element": [1], "side": ["minus"], "rho": [2.5]}
+    with pytest.warns(bemcs.ReorderedElementsWarning, match=r"element\(s\) \[1\].*reorder=False"):
+        m = bemcs.Mesh.from_csv(mesh_path, rheology=rh, density=rho, reorder=True)
+    assert m.els.x1[1] == 1.0 and m.els.x2[1] == 2.0
+    np.testing.assert_array_equal(m.mu_minus, [1, 4, 1])
+    np.testing.assert_array_equal(m.mu_plus, [2, 3, 2])
+    assert (m.rheology["eta_minus"][1], m.rheology["eta_plus"][1]) == (6.0, 5.0)
+    assert (m.rheology["mu_K_minus"][1], m.rheology["eta_K_minus"][1]) == (7.0, 8.0)
+    assert np.isinf(m.rheology["mu_K_plus"][1])
+    assert (m.density["rho_minus"][1], m.density["rho_plus"][1]) == (0.0, 2.5)
+    # reorder=False (the default): nothing flipped, no warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", bemcs.ReorderedElementsWarning)
+        m = bemcs.Mesh.from_csv(mesh_path, rheology=rh, density=rho)
+    np.testing.assert_array_equal(m.mu_minus, [1, 3, 1])
+    assert m.rheology["eta_minus"][1] == 5.0 and m.density["rho_minus"][1] == 2.5
+
+
+def test_reorder_flags_a_partly_flipped_loop(tmp_path):
+    """A clockwise circle: half its elements have x2 < x1, so reorder leaves mixed orientations."""
+    from meshes import inclusion_mesh
+
+    els = inclusion_mesh(12, 3.0).els
+    mesh_path = os.path.join(tmp_path, "mesh.csv")
+    pd.DataFrame({"x1": els.x1, "z1": els.y1, "x2": els.x2, "z2": els.y2, "BC_type": "h", "value": 0.0,
+                  "mu_minus": 3.0, "mu_plus": 1.0}).to_csv(mesh_path, index=False)
+    with pytest.warns(bemcs.ReorderedElementsWarning, match="head to head or tail to tail"):
+        _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, reorder=True, basis={"force": "trapezoid"})
+
+
+def _quiet_except_reorder(f, *a, **k):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("always", bemcs.ReorderedElementsWarning)
+        return f(*a, **k)
+
+
+def test_reorder_gives_the_same_viscoelastic_operator(tmp_path):
+    """The layered case with the free surface and the interface written right to left (x2 < x1) and
+    their sides swapped in the file: reorder=True flips them back and gives the same operator, with no
+    mixed-orientation message."""
+    mesh, below, hh = _layered_in_memory(1.63, 0.1, 30.0)
+    els = mesh.els
+    rev = mesh.bc_type[:, 0] != "s"  # free surface and interface
+    sw = lambda a, b: np.where(rev, b, a)  # noqa: E731
+    mesh_path = os.path.join(tmp_path, "mesh.csv")
+    pd.DataFrame({"x1": sw(els.x1, els.x2), "z1": sw(els.y1, els.y2), "x2": sw(els.x2, els.x1),
+                  "z2": sw(els.y2, els.y1), "label": mesh.labels, "BC_type": mesh.bc_type[:, 0],
+                  "value": mesh.bc_value[:, 0], "mu_minus": sw(mesh.mu_minus, mesh.mu_plus),
+                  "mu_plus": sw(mesh.mu_plus, mesh.mu_minus)}).to_csv(mesh_path, index=False)
+    conn_path = os.path.join(tmp_path, "force.csv")
+    mesh.connectivity_table("force", geometry="antiplane", bc=False).to_csv(conn_path, index=False)
+    t = mesh.rheology_table()
+    t.loc[rev[t["element"]], "side"] = t.loc[rev[t["element"]], "side"].map({"minus": "plus", "plus": "minus"})
+    rh_path = os.path.join(tmp_path, "rheology.csv")
+    t.to_csv(rh_path, index=False)
+    with pytest.warns(bemcs.ReorderedElementsWarning) as rec:
+        b = _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, basis=mesh.basis,
+                                  connectivity={"force": conn_path}, rheology=rh_path, reorder=True)
+    assert not any("head to head" in str(w.message) for w in rec)
+    for k in RHEOLOGY_KEYS:
+        np.testing.assert_array_equal(b.rheology[k], mesh.rheology[k])
+    np.testing.assert_array_equal(b.mu_minus, mesh.mu_minus)
+    va = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
+    vb = _quiet(bemcs.ViscoelasticOperator, b, geometry="antiplane")
+    np.testing.assert_allclose(vb.A, va.A, rtol=0, atol=1e-12 * np.abs(va.A).max())
+    np.testing.assert_allclose(vb.G, va.G, rtol=0, atol=1e-12 * np.abs(va.G).max())

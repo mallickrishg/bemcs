@@ -1443,6 +1443,9 @@ examples and docs wait until the whole VE + gravity framework is built.
    out-of-range or non-integer elements, unknown model / side / column, non-positive values, with file lines. The
    per-element dict stays as an advanced input (now also rejects a half Kelvin element or Kelvin without eta).
    `eta_*` mesh columns are an error. Writers `rheology_table()`, `density_table()`. Tests `tests/test_mesh_properties.py`.
+   `from_csv(reorder=True)` now swaps the sides (mu, rheology, density) of the elements it reverses and warns
+   (`ReorderedElementsWarning`, with a note when a loop or chain is left with mixed orientations, e.g. a clockwise
+   circle, which bemcs cannot use); boundary values are not changed. Before, mu was not swapped.
    The consistency checks of note 6.1 (region properties, `'h'` on an eta / rho jump, ...) move to stage 2 (domains).
 2. Domains (note section 6.2): chains, loops, regions, material/void sides, `mesh.domain()`; automatic gauge rows for
    traction-only regions and cavities; net force / torque compatibility warning. Elastic and VE, both geometries.

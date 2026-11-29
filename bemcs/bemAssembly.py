@@ -3022,9 +3022,14 @@ class Mesh:
 
         Viscoelastic properties and densities are not mesh columns: they go in the companion
         files `rheology` (element, side, model, eta_M, mu_K, eta_K) and `density` (element,
-        side, rho), keyed to the rows of this file (see `Mesh`). With reorder=True an element
-        whose end points are swapped keeps its row, and its minus / plus sides (of mu_minus /
-        mu_plus and of the companion files) refer to the reordered element.
+        side, rho), keyed to the rows of this file (see `Mesh`).
+
+        reorder=True swaps the end points of every element with x2 < x1, which reverses its
+        normal. The element keeps its row, and its sides are swapped with it so every material
+        stays where it was: mu_minus / mu_plus, the viscous parameters (minus / plus rows of
+        the rheology file) and the densities used by gravity (density file). Set
+        reorder=False (the default) for no automatic flipping. Boundary values and connectivity are not changed. `from_csv` warns
+        (`ReorderedElementsWarning`) and lists the elements.
 
         Coordinates are divided by length_scale (e.g. 1e3 for metres -> km).
         """
@@ -3050,7 +3055,52 @@ class Mesh:
         els = _core.initialize_els()
         els.x1, els.y1 = d["x1"].to_numpy(float) / length_scale, d["z1"].to_numpy(float) / length_scale
         els.x2, els.y2 = d["x2"].to_numpy(float) / length_scale, d["z2"].to_numpy(float) / length_scale
+        flipped = np.flatnonzero(els.x2 < els.x1) if reorder else np.zeros(0, dtype=int)
         _core.standardize_els_geometry(els, reorder=reorder)
+        n = len(els.x1)
+        mu_minus, mu_plus = np.array(d["mu_minus"], dtype=float), np.array(d["mu_plus"], dtype=float)
+        if len(flipped):
+            # the normal of a reversed element points the other way: swap its sides so the materials stay put
+            mu_minus[flipped], mu_plus[flipped] = mu_plus[flipped], mu_minus[flipped].copy()
+            rheology, density = _check_rheology(rheology, n), _check_density(density, n)
+            pairs = [(rheology, f"{p}_minus", f"{p}_plus") for p in ("eta", "mu_K", "eta_K")]
+            pairs.append((density, *DENSITY_KEYS))
+            for tab, km, kp in pairs:
+                if tab is not None:
+                    tab[km][flipped], tab[kp][flipped] = tab[kp][flipped], tab[km][flipped].copy()
+            shown = flipped[:10].tolist()
+            more = f", ... ({len(flipped)} elements)" if len(flipped) > 10 else ""
+            # chain nodes (two elements of one source type) where the elements now meet head to head or tail
+            # to tail (a closed loop, or a chain turning back in x, is only partly flipped): bemcs cannot
+            # handle mixed orientations along a chain
+            lab = d["label"].astype(str).str.strip().to_numpy() if "label" in d.columns else np.full(n, "")
+            nodes = {}
+            for e in range(n):
+                for k, (px, py) in enumerate(((els.x1[e], els.y1[e]), (els.x2[e], els.y2[e]))):
+                    nodes.setdefault((px, py, lab[e]), []).append((e, k))
+            is_flipped = np.zeros(n, bool)
+            is_flipped[flipped] = True
+            mixed = sorted((min(a, b), max(a, b)) for v in nodes.values() if len(v) == 2
+                           for (a, ka), (b, kb) in [v] if ka == kb and (is_flipped[a] or is_flipped[b]))
+            mixed_msg = ""
+            if mixed:
+                mixed_msg = (
+                    f" Element pair(s) {[tuple(map(int, m)) for m in mixed[:5]]}"
+                    f"{' ...' if len(mixed) > 5 else ''} now meet head to head or tail to tail (a closed loop or "
+                    "a chain turning back in x is only partly flipped); bemcs needs a consistent orientation "
+                    "along each chain, so this mesh will fail: use reorder=False.")
+            warnings.warn(
+                f"{path}: reorder=True swapped the end points of element(s) {shown}{more} (x2 < x1), which "
+                "reverses their normals. Their minus / plus sides were swapped with them, so every material stays "
+                "where it was: the shear moduli (mu_minus / mu_plus), the viscous parameters (eta_M, mu_K, eta_K of "
+                "the rheology file) and the densities used by gravity (rho of the density file). Boundary values "
+                "and connectivity were not changed: values that depend on the element's orientation (slip 's', "
+                "'t_local', 'u_local') now refer to the reversed element, so check their signs. If you do not "
+                "want automatic element flipping, set reorder=False (the default) to keep the file's orientation."
+                + mixed_msg,
+                ReorderedElementsWarning,
+                stacklevel=2,
+            )
         if not has_bc:
             bc_type = value = None
         elif "BC_type_1" in d.columns:
@@ -3064,8 +3114,7 @@ class Mesh:
         labels = d["label"].astype(str).str.strip().to_numpy() if "label" in d.columns else None
         return cls(
             els, labels=labels, basis=basis, connectivity=connectivity, bc_type=bc_type,
-            bc_value=value, mu_minus=d["mu_minus"].to_numpy(float), mu_plus=d["mu_plus"].to_numpy(float),
-            rheology=rheology, density=density,
+            bc_value=value, mu_minus=mu_minus, mu_plus=mu_plus, rheology=rheology, density=density,
         )
 
     @property
@@ -3781,6 +3830,14 @@ class HatConnectivityWarning(UserWarning):
     """Explicit slip-hat connectivity that does not match the mesh: missing hats, hats on tip
     elements, or a hat that does not span all neighbours of its centre (a triple junction
     needs the 4-column row; see `hat_connectivity_issues`)."""
+
+
+class ReorderedElementsWarning(UserWarning):
+    """`Mesh.from_csv(reorder=True)` swapped the end points of some elements (x2 < x1), reversing
+    their normals. Their minus / plus sides (mu_minus / mu_plus, rheology, density) were swapped
+    with them, so the materials stay where they were; boundary values and connectivity were not
+    changed, so values in the element's local frame or relative to its sides refer to the reversed
+    element. Use reorder=False to keep the file's orientation."""
 
 
 class MeshGapWarning(UserWarning):

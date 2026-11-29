@@ -766,8 +766,12 @@ element,side,model,eta_M,mu_K,eta_K
 ```
 
 - `element`: the 0-based row of the mesh file (as in connectivity files). `side`: `minus` or `plus`, the
-  side of the element as stored (with `from_csv(reorder=True)` a swapped element keeps its row, and its
-  sides follow the swap, as `mu_minus` and `mu_plus` do).
+  side of the element as written in the file. `from_csv(reorder=True)` reverses every element with
+  `x2 < x1` (it keeps its row) and swaps its sides with it, so the shear moduli, the viscous parameters
+  and the densities stay with their material. It warns (`ReorderedElementsWarning`), lists the flipped
+  elements, and says when a chain or loop is left with mixed orientations, which bemcs cannot use.
+  Boundary values that depend on orientation are not changed. `reorder=False`, the default, flips
+  nothing.
 - `model`: `maxwell` (requires `eta_M`) or `burgers` (requires `eta_M`, `mu_K`, `eta_K`). A required value
   missing, or a value given that the model does not use, is an error rather than a silent default. Values
   are finite and positive. `side` and `model` ignore case and surrounding spaces.
