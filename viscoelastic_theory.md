@@ -492,7 +492,13 @@ the pressure layer in `bemcs/pressure_layer.py`.
         chain ends. Without gravity, point collocation on longer elements cannot follow the facing fields:
         element length $4\times$ the gap gave $+1.4\times10^{-2}$; at most the gap with graded ends, none.
         Session ve-instability found no structural fix; switching off the $[P]$ double layer removes the mode, so
-        it is that layer's under-resolution. `ThinLayerResolutionWarning` checks the rule at construction;
+        it is that layer's under-resolution. `ThinLayerResolutionWarning` checks the rule at construction.
+        - **Tried, not adopted:** averaging the layer's kernels over the receiving element (3 Gauss points) on rows
+          off the viscous zone relaxes the interior rule to about $2\times$ the gap: $L = 78$, far elements $4H$,
+          graded ends went from $+1.9\times10^{-4}$ to $+1.8\times10^{-5}$, and far elements of $2H$ to stable.
+          Ungraded ends are unchanged ($+1.3\times10^{-2}$).
+        - It was not adopted: it is not structural, and it mixes element-averaged layer rows with point-collocated
+          ones, at three times the layer cost. The consistent version is Galerkin rows (question 18);
       - grade toward corners and sharp dip changes;
       - extend half-space meshes far from the sources.
     - **Checks:**
