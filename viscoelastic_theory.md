@@ -488,6 +488,11 @@ the pressure layer in `bemcs/pressure_layer.py`.
       - at an open lid end, elements no longer than $2H$, or graded to about $H/5$; without gravity also keep
         the far elements at most $H$ (session ve-instability's matrix: graded ends with far elements of $4H$
         leave modes of $10^{-4}$, below $1/\tau$; at $H$ none);
+      - elements no longer than the gap to a facing surface (a lid's thickness), and about a fifth of it at open
+        chain ends. Without gravity, point collocation on longer elements cannot follow the facing fields:
+        element length $4\times$ the gap gave $+1.4\times10^{-2}$; at most the gap with graded ends, none.
+        Session ve-instability found no structural fix; switching off the $[P]$ double layer removes the mode, so
+        it is that layer's under-resolution. `ThinLayerResolutionWarning` checks the rule at construction;
       - grade toward corners and sharp dip changes;
       - extend half-space meshes far from the sources.
     - **Checks:**

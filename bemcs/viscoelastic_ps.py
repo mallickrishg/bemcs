@@ -26,6 +26,46 @@ from . import pressure_layer as _pl
 from .viscoelastic import TruncatedPlateWarning, ViscoelasticOperator, _factor, _rates
 
 
+class ThinLayerResolutionWarning(UserWarning):
+    """Elements longer than the gap to a facing surface (for example a lid thinner than its elements, with the free
+    surface above its base): the fields of the facing surface vary over the gap, which point collocation on longer
+    elements cannot follow. In a viscoelastic operator without gravity this leaves small spurious growing modes
+    (session ve-instability: element length 4 x gap gave +1.4e-2, 2 x gap with graded tips +1e-4; at most the gap,
+    and a fifth of it at open chain ends, none). Refine to element length <= gap; grade open ends to gap / 5."""
+
+
+def _thin_layer_issues(mesh, factor=1.0, tip_factor=4.0):
+    """(element, gap / length) for elements whose centre lies closer to an element of another chain (not
+    sharing a node) than factor times its length, or tip_factor times at an open chain end."""
+    els = mesh.els
+    x1, y1, x2, y2 = (np.asarray(v, float) for v in (els.x1, els.y1, els.x2, els.y2))
+    xc, yc, L = np.asarray(els.x_centers, float), np.asarray(els.y_centers, float), np.asarray(els.lengths, float)
+    chain_of = np.full(mesh.n_els, -1)
+    for c, (chain, _) in enumerate(_ba._chains(els)):
+        chain_of[chain] = c
+    use = {}
+    for e in range(mesh.n_els):
+        for q in ((x1[e], y1[e]), (x2[e], y2[e])):
+            use[q] = use.get(q, 0) + 1
+    tip = np.array([use[(x1[e], y1[e])] == 1 or use[(x2[e], y2[e])] == 1 for e in range(mesh.n_els)])
+    dx, dy = x2 - x1, y2 - y1
+    L2 = dx * dx + dy * dy
+    out = []
+    for e in range(mesh.n_els):
+        t = np.clip(((xc[e] - x1) * dx + (yc[e] - y1) * dy) / L2, 0.0, 1.0)
+        d = np.hypot(xc[e] - (x1 + t * dx), yc[e] - (y1 + t * dy))
+        shares = ((np.isclose(x1, x1[e]) & np.isclose(y1, y1[e])) | (np.isclose(x1, x2[e]) & np.isclose(y1, y2[e]))
+                  | (np.isclose(x2, x1[e]) & np.isclose(y2, y1[e])) | (np.isclose(x2, x2[e]) & np.isclose(y2, y2[e])))
+        other = (chain_of != chain_of[e]) & ~shares
+        if not other.any():
+            continue
+        gap = d[other].min()
+        lim = (tip_factor if tip[e] else factor) * L[e]
+        if gap < lim * (1 - 1e-6):
+            out.append((e, gap / L[e]))
+    return out
+
+
 class SpuriousGrowthWarning(UserWarning):
     """The plane-strain viscoelastic operator has an eigenvalue with positive real part. A passive viscoelastic
     medium (with stable density layering) does not grow, so the mode is a discretization defect: an unresolved
@@ -118,6 +158,15 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         self.nu = nu
         self.gravity = _ba._check_gravity(gravity, geometry, mesh)
         self._inverted = self.gravity is not None and _ba._warn_inverted_density(mesh, self.gravity, stacklevel=3)
+        thin = _thin_layer_issues(mesh)
+        if thin:
+            worst = min(thin, key=lambda q: q[1])
+            warnings.warn(
+                f"{len(thin)} element(s) are longer than the gap to a facing surface (worst: element {worst[0]}, gap "
+                f"= {worst[1]:.2g} x its length): point collocation cannot follow the fields of the facing surface, "
+                "which leaves spurious growing modes in the viscoelastic operator (without gravity especially). "
+                "Refine to element length <= gap, and grade open chain ends to about gap / 5.",
+                ThinLayerResolutionWarning, stacklevel=3)
         rh = mesh.rheology
         visc = {s: np.isfinite(rh["eta_" + k]) for s, k in ((-1, "minus"), (1, "plus"))}
         labels = np.asarray(mesh.labels)

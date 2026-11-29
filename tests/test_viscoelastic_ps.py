@@ -352,3 +352,23 @@ def test_acceptance_shell_with_self_gravity(burgers):
                        basis=m.basis, rheology=r, density=m.density_table())
     ve = _quiet(bemcs.ViscoelasticOperator, m, geometry="planestrain", nu=0.25, gravity=_grav(True))
     assert _stable(ve)
+
+
+def test_thin_layer_resolution_warning():
+    """Elements longer than the lid thickness (the gap between the free surface and the lid base) warn; elements
+    at most the gap, graded to about gap / 5 at the open ends, do not (session ve-instability: the first leaves
+    spurious modes without gravity, the second none). Tanks with h <= the layer thickness are silent."""
+    with pytest.warns(bemcs.ThinLayerResolutionWarning):
+        _quiet_but_thin(_halfspace_lid(20, 0.1, 0.1, h_max=2.0))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("error", bemcs.ThinLayerResolutionWarning)
+        bemcs.ViscoelasticOperator(_halfspace_lid(20, 0.1, 0.1, h_max=0.5), geometry="planestrain", nu=0.25)
+        bemcs.ViscoelasticOperator(_viscous_tank(0.1, 0.5), geometry="planestrain", nu=0.25)
+
+
+def _quiet_but_thin(mesh):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("always", bemcs.ThinLayerResolutionWarning)
+        return bemcs.ViscoelasticOperator(mesh, geometry="planestrain", nu=0.25)
