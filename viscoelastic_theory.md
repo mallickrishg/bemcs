@@ -601,6 +601,56 @@ $$
   field decay over the flexural length instead of algebraically, so convergence in the mesh extent $L$
   should be faster than without gravity.
 
+**Built for flat elastic domains (stage 4):** `solve(..., gravity={"g": g})` and
+`evaluate_fields(..., gravity=...)`, plane strain, with the densities of the mesh (companion file). Gravity
+points along $-y$.
+
+- **The unknowns describe $\sigma'$.** Prescribed tractions are physical tractions $	au\cdot\mathbf n$, and
+  `evaluate_fields` returns $	au = \sigma' + 
+ho g u_y I$, with $
+ho$ from `mesh.density_at`.
+- **Traction boundaries between different densities** (free surface, ocean floor): the row adds
+  $(
+ho_m - 
+ho_o)gu_y\mathbf n$. Here $u_y$ is sampled on the denser side $m$, and the void or ocean side is
+  fictitious.
+- **Density interfaces:** the line force $(\mu_0/\mu_{opp})g[
+ho]u_y\mathbf n$ in the `'h'` rows, where
+  $\mu_{opp}$ is the modulus of the side that is not sampled.
+- **Faults and cracks in uniform density:** the fault term is a force layer of density
+  $(\mu_0/\mu)
+ho g[u_y]$ along $\mathbf n$, added to the slip kernels. It sits on linear element ramps whose
+  node values are the slip at the element ends (section 3.7), so it enters every row type and
+  `evaluate_fields` alike. For a crack in uniform density the Robin term uses the mean of the two faces.
+  A fault on a density jump raises `NotImplementedError`.
+- **Free bodies:** buoyancy resists the rigid motions that move a density boundary vertically, so only the
+  others are gauged (the horizontal translation, for a body with a density contrast all round).
+
+**Hydrostatic background, level density boundaries.** The background is hydrostatic only if density
+boundaries are level. A steep density boundary with a free normal traction cannot carry the lateral
+difference of background pressure, and an interface that just stops at a bare tip implies a vertical density
+step there. Neither is hydrostatic: at bare tips a truncated two-layer half-space drifts toward its ends
+(surface uplift of 1.2 at the truncation). `GravityGeometryWarning` flags both. Roller walls (normal
+displacement held) are fine. The jump law above, derived from $[	au\cdot\mathbf n] = 0$, is consistent with
+the governing equation across level interfaces only, which is the same restriction.
+
+**Checks.**
+
+- G1: a Gaussian load on a truncated half-space, against the Fourier integral, to 4e-5 (5e-6 with
+  $L = 60$). An ocean outside gives $
+ho - 
+ho_w$. $
+u = 0.49$ also matches; the kernels reject $
+u = 1/2$.
+- A layer over a half-space in a closed tank (roller walls fit a $\cos kx$ mode exactly, clamped bottom),
+  against a Fourier propagator: first order in $h$, 8.6e-3 at $h = 0.05$ for a light layer. This is the
+  same error as in the tank with a modulus contrast and no density jump, located where the interface meets
+  the walls.
+- The fault term: $	au\cdot\mathbf n$ is continuous across horizontal and inclined faults with shear and
+  opening slip, to 7e-5 against a $\sigma'$ jump of 0.5.
+- A closed light lens under the surface tends to the two-layer reference as $1/L$ (0.017, 0.009 and 0.005
+  for $L = 30$, 60 and 120), a truncation effect absent for uniform density.
+
 ### 4.6 What is neglected
 
 - **Interior compressibility terms:** the force $\rho_0g(\nabla\cdot\mathbf u)\hat{\mathbf e}$ and the interior
@@ -1040,8 +1090,9 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
    a truncation (section 5.7)~~ (done: `driven_border`, reaction sources, `TruncatedPlateWarning`;
    `tests/test_driven.py`, D6 and D8 in antiplane). Still open: D5 and D7 (rings with faults; both
    geometries, so after stage 5), the plane-strain halves of D6 and D8 (stage 5).
-4. **Plane strain elastic plus gravity, flat domains:** density input, Robin rows, the fault term. No
-   viscosity. Tests G1.
+4. ~~**Plane strain elastic plus gravity, flat domains:** density input, Robin rows, the fault term. No
+   viscosity. Tests G1.~~ Done (section 4.5, `tests/test_gravity.py`): Robin rows, density-interface rows,
+   the fault term, physical stresses, gauge modes under gravity, `GravityGeometryWarning`.
 5. **Plane strain viscoelastic, incompressible** ($\nu = 1/2$): pressure states, no pressure-layer kernels
    expected; gravity exact. Tests G2 to G4, C1 analogues.
 6. **Compressible plane strain:** pressure layer ($H$ kernels). Tests C1 to C3.
@@ -1091,6 +1142,9 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
     relaxation rates, with either sign: +0.023 and +0.011 for 32 and 64 elements, a slow spurious growth.
     It converges like the inclusion eigenvalues. A long integration under a constant load needs a fine
     enough mesh.
+13. **Incompressible kernels.** Stage 5 assumes $\nu = 1/2$, but the plane-strain kernels reject it (the
+    gravity checks use 0.49). They need an incompressible form, or a check that the $\nu \to 1/2$ limit is
+    smooth at the required accuracy.
 
 ---
 
@@ -1165,7 +1219,7 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 
 ### 9.6 Gravity
 
-- **G1, flat elastic surface load** $q\cos kx$ (localized load, Fourier-integral reference):
+- ~~**G1, flat elastic surface load**~~ $q\cos kx$ (localized load, Fourier-integral reference):
   $u_y = -q/(\mu k/(1-\nu) + \rho g)$. Exact for $\nu = 1/2$; for $\nu < 1/2$ it is the reference of the
   approximated system (section 4.6).
 - **G2, Maxwell half-space** ($\nu = 1/2$): one eigenvalue per wavenumber, $-\rho g\alpha/(2\mu k + \rho g)$,

@@ -1488,7 +1488,18 @@ examples and docs wait until the whole VE + gravity framework is built.
    +0.011, the first-order interface-rate error, note open question 12), D8 antiplane (`TruncatedPlateWarning`;
    clamped plate tapers linearly, ratios independent of L; free ends of a cut plate are a zero-stiffness mode).
    Still to do: D5, D7 and the plane-strain halves of D6 / D8 (after stage 5); the gravity part of D4 (stage 8).
-3. Plane strain elastic + flat gravity (Robin rows, fault term `rho g s_g`).
+3. ~~Plane strain elastic + flat gravity (Robin rows, fault term `rho g s_g`).~~ Done (2026-11-29,
+   `tests/test_gravity.py`): `solve` / `evaluate_fields(gravity={"g": g})`, densities from the companion file; unknowns
+   describe sigma' = tau - rho g u_y I, rows apply physical tractions: Robin (rho_m - rho_o) g u_y n on traction
+   boundaries between densities (u on the denser side), (mu0/mu_opp) g [rho] u_y n in 'h' rows, the fault term as a
+   slip-proportional force layer on linear ramps (kernel augmentation, so every row type and evaluate_fields agree);
+   physical stress output (`Mesh.density_at`); free bodies keep only the gauge modes that do not move a density
+   boundary vertically. G1 to 4e-5 (Fourier integral), ocean (rho - rho_w), nu = 0.49; closed tank (roller walls,
+   clamped bottom) with a density interface against a Fourier propagator, first order (8.6e-3 at h = 0.05; the
+   junction error of the elastic tank); fault term: tau.n continuous to 7e-5. Found: flat gravity needs level density
+   boundaries (hydrostatic background) - bare interface tips and steep free density boundaries are not hydrostatic
+   and drift (`GravityGeometryWarning`); a closed light lens converges as 1/L in the mesh extent. The kernels reject
+   nu = 1/2 (note open question 13, needed by stage 5).
 4. Plane strain VE, incompressible (nu = 1/2): pressure states, no pressure layer expected.
 5. Compressible plane strain: pressure layer (`H` kernels); inclusion test needs `nu_i != nu_m`.
 6. Faults inside viscous regions: pressure jump, fault-normal traction, DtN where `[dp/dn] != 0`.

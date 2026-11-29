@@ -3464,14 +3464,26 @@ class Mesh:
         """
         if self.mu_minus is None or self.mu_plus is None:
             raise ValueError("the mesh has no moduli: Mesh(..., mu_minus=..., mu_plus=...)")
-        shape = np.shape(x)
-        xo, yo = _obs(x, y)
-        els = self.els
         use = np.ones(self.n_els, bool)
         if self.bc_type is not None:
             uses_mu = np.isin(self.bc_type, ("h", "t", "t_local")).any(axis=1)
             if uses_mu.any():
                 use = uses_mu
+        return self._side_value_at(self.mu_minus, self.mu_plus, use, x, y, chunk)
+
+    def density_at(self, x, y, *, chunk=4096):
+        """Density of the material at points (x, y), from the densities of the element sides (as
+        `modulus_at`, using every element). Zero where the nearest side is void."""
+        if self.density is None:
+            raise ValueError("the mesh has no densities: Mesh(..., density=table)")
+        return self._side_value_at(self.density["rho_minus"], self.density["rho_plus"], np.ones(self.n_els, bool),
+                                   x, y, chunk)
+
+    def _side_value_at(self, v_minus, v_plus, use, x, y, chunk=4096):
+        """The value of the element side facing each point (see `modulus_at`)."""
+        shape = np.shape(x)
+        xo, yo = _obs(x, y)
+        els = self.els
         idx = np.flatnonzero(use)
         x1, y1 = np.asarray(els.x1, float)[idx], np.asarray(els.y1, float)[idx]
         x2, y2 = np.asarray(els.x2, float)[idx], np.asarray(els.y2, float)[idx]
@@ -3479,7 +3491,7 @@ class Mesh:
         dx, dy = x2 - x1, y2 - y1
         L2 = dx * dx + dy * dy
         L = np.sqrt(L2)
-        mm, mp = self.mu_minus[idx], self.mu_plus[idx]
+        mm, mp = np.asarray(v_minus, float)[idx], np.asarray(v_plus, float)[idx]
         out = np.empty(xo.size)
         for s in range(0, xo.size, chunk):
             px, py = xo[s : s + chunk, None], yo[s : s + chunk, None]
@@ -4120,8 +4132,139 @@ def _warn_close_collocation(mesh, rec, tol, stacklevel=3):
     )
 
 
+# ----------------------------------------------------------------------------
+# gravity (viscoelastic_theory.md section 4): flat, plane strain
+# ----------------------------------------------------------------------------
+
+
+def _check_gravity(gravity, geometry, mesh):
+    """Validated gravity dict, or None. Flat gravity: {"g": g}, acceleration g > 0 along -y."""
+    if gravity is None:
+        return None
+    if geometry != "planestrain":
+        raise ValueError("gravity applies to plane strain only (antiplane motion has no vertical component)")
+    gravity = dict(gravity)
+    unknown = set(gravity) - {"g"}
+    if unknown:
+        raise ValueError(f"gravity keys: 'g' (flat gravity along -y), got {sorted(unknown)}; circular gravity is "
+                         "stage 8 of viscoelastic_theory.md")
+    g = float(gravity.get("g", np.nan))
+    if not (np.isfinite(g) and g > 0):
+        raise ValueError("gravity needs 'g' > 0 (the acceleration, along -y)")
+    if mesh.density is None:
+        raise ValueError("gravity needs the densities: Mesh(..., density=table) or Mesh.from_csv(..., "
+                         "density='density.csv'), columns element, side, rho")
+    return {"g": g}
+
+
+class GravityGeometryWarning(UserWarning):
+    """Flat gravity assumes a hydrostatic background, which needs level (horizontal) density boundaries. A
+    density interface that ends at a bare tip implies a vertical density step at its end, and a steep density
+    boundary whose normal traction is free cannot carry the background pressure difference: neither is
+    hydrostatic, and the solution near them (and, through the truncation, far from them) reflects that
+    inconsistent background. Close density interfaces on other elements (a wall, the free surface) and keep
+    density boundaries level, or support steep ones with a normal displacement condition."""
+
+
+def _warn_gravity_geometry(mesh, stacklevel):
+    """GravityGeometryWarning for bare density-interface tips and steep free density boundaries."""
+    _, robin, _, drho = _gravity_roles(mesh)
+    els = mesh.els
+    dom = mesh.domain(geometry="planestrain")
+    xy, edges = dom.graph
+    deg = {}
+    for a, b in {(min(a, b), max(a, b)) for a, b, _ in edges}:
+        deg[a] = deg.get(a, 0) + 1
+        deg[b] = deg.get(b, 0) + 1
+    vid = {(float(x), float(y)): k for k, (x, y) in enumerate(xy)}
+    tips = []
+    for e in np.flatnonzero(drho != 0):
+        for p in ((float(els.x1[e]), float(els.y1[e])), (float(els.x2[e]), float(els.y2[e]))):
+            if deg.get(vid.get(p), 0) == 1:
+                tips.append((int(e), p))
+    steep_cut = np.cos(np.deg2rad(30.0))
+    normal_free = np.array([(bc[1] == "t_local") or (bc[0] == "t" and bc[1] == "t") or bc[1] == "t"
+                            for bc in mesh.bc_type])
+    steep = np.flatnonzero((np.abs(np.asarray(els.y_normals)) < steep_cut)
+                           & ((drho != 0) | ((robin != 0) & normal_free)))
+    if tips:
+        shown = ", ".join(f"element {e} at ({p[0]:.4g}, {p[1]:.4g})" for e, p in tips[:4])
+        warnings.warn(f"density interface(s) end at a bare tip: {shown}{' ...' if len(tips) > 4 else ''}. Flat gravity "
+                      "assumes a hydrostatic background with level density boundaries; a bare end implies a vertical "
+                      "density step there, which is not hydrostatic, and the truncated solution can drift near it. "
+                      "Close the interface on other elements (walls, the surface).", GravityGeometryWarning,
+                      stacklevel=stacklevel + 1)
+    if len(steep):
+        warnings.warn(f"density boundary element(s) {steep[:10].tolist()}{' ...' if len(steep) > 10 else ''} are steeper "
+                      "than 30 degrees with a free normal traction. Flat gravity assumes a hydrostatic background with "
+                      "level density boundaries; a steep free one cannot carry the background pressure difference. "
+                      "Keep density boundaries level, or support steep ones with a normal displacement condition.",
+                      GravityGeometryWarning, stacklevel=stacklevel + 1)
+
+
+def _gravity_roles(mesh):
+    """Per element: the fault-term density (slip elements with equal density on both sides), the Robin
+    coefficient and the side whose displacement it uses for traction slip elements (0: on the element, the
+    mean of the two faces), and the density jump of force elements."""
+    rm, rp = mesh.density["rho_minus"], mesh.density["rho_plus"]
+    n = mesh.n_els
+    fault_rho = np.zeros(n)
+    robin = np.zeros(n)
+    robin_side = np.zeros(n, int)
+    is_s = np.asarray(mesh.labels) == "s"
+    is_t = np.isin(mesh.bc_type, ("t", "t_local")).any(axis=1)
+    equal = np.isclose(rm, rp, rtol=1e-12, atol=0)
+    fault_rho[is_s & equal & (rm > 0)] = rm[is_s & equal & (rm > 0)]
+    bad = np.flatnonzero(is_s & ~is_t & ~equal & (rm > 0) & (rp > 0))
+    if len(bad):
+        raise NotImplementedError(
+            f"slip element(s) {bad[:10].tolist()} have different densities on their two sides: a fault on a density "
+            "interface needs the gravity term of the interface as well, which is not implemented")
+    t_eq = is_s & is_t & equal
+    robin[t_eq] = rm[t_eq]  # a crack in uniform density: the mean of the faces, on the element
+    t_jump = is_s & is_t & ~equal
+    m_side = np.where(rm >= rp, -1, 1)
+    robin[t_jump] = np.abs(rm - rp)[t_jump]  # material side minus the other (void, ocean)
+    robin_side[t_jump] = m_side[t_jump]
+    drho = np.where(np.asarray(mesh.labels) == "f", rp - rm, 0.0)
+    return fault_rho, robin, robin_side, drho
+
+
+def _fault_term_kernels(mesh, xo, yo, *, geometry, mu, nu, g, use_numba=None):
+    """Kernels of the gravity fault term, added to the slip columns: a force layer of density
+    (mu / mu_e) g rho [u_y] n on every slip element with equal density rho on both sides, which carries the
+    jump of the modified stress, [sigma'.n] = -rho g [u_y] n (note 4.2). Its density sits on linear element
+    ramps whose node values are the slip at the element ends, so it is continuous and vanishes with the slip
+    at tips. Returns (U_add, S_add) shaped like `get_kernels` (zero for force columns), or None."""
+    fault_rho, _, _, _ = _gravity_roles(mesh)
+    if not (fault_rho > 0).any() or "slip" not in mesh.kinds:
+        return None
+    sub, idx, _ = mesh.subset("slip")
+    on = np.flatnonzero(fault_rho[idx] > 0)  # local slip indices carrying the term
+    els = mesh.els
+    fe = idx[on]
+    tmp = Mesh(_subset_els(els, fe), labels="force", basis={"force": "linear"})
+    Uf, Sf, _ = get_kernels(xo, yo, tmp, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+    T = mesh.transform("slip", geometry=geometry)  # (3 n_s, 2, n_src, 2)
+    W = _core.slip_functions(np.array([1.0, -1.0]), 1.0)  # slip at the element end x2 (ramp 0) and x1 (ramp 1)
+    n_src = T.shape[2]
+    P = np.zeros((2 * len(fe), 2, n_src, 2))
+    for j, (le, e) in enumerate(zip(on, fe)):
+        coef = mu / mesh.mu_minus[e] * g * fault_rho[e]
+        ydir = (els.y_shears[e], els.y_normals[e])  # vertical part of the local (t, n) slip components
+        for r in range(2):
+            node = np.tensordot(W[r], T[3 * le:3 * le + 3], axes=([0], [0]))  # (2, n_src, 2)
+            P[2 * j + r, 1] = coef * (ydir[0] * node[0] + ydir[1] * node[1])
+    n_total = sum(mesh.n_src(k) for k in mesh.kinds)
+    U_add = np.zeros((Uf.shape[0], n_total) + Uf.shape[2:])
+    S_add = np.zeros((Sf.shape[0], n_total) + Sf.shape[2:])
+    U_add[:, :n_src] = np.einsum("ofcm,fmsd->oscd", Uf, P)
+    S_add[:, :n_src] = np.einsum("ofcm,fmsd->oscd", Sf, P)
+    return U_add, S_add
+
+
 def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
-             proximity_tol=0.1, background=None, kink_offset=0.5, _stacklevel=3, _row_type=None):
+             proximity_tol=0.1, background=None, kink_offset=0.5, _stacklevel=3, _row_type=None, gravity=None):
     """Linear system A x = b for a mesh with boundary conditions (see `solve`).
 
     Returns (A, b, rows) with rows a dict of per-row arrays: element, component,
@@ -4130,6 +4273,8 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     `_row_type` (internal, used by `ViscoelasticOperator`): treat every collocation row as
     this type, e.g. "t" gives the true-traction operator at every collocation point (no
     continuity rows); the points are sampled as for the mesh's own boundary conditions.
+
+    `gravity` (plane strain, `solve`): flat gravity {"g": g} along -y, with the densities of the mesh.
     """
     use_numba = _check_numba(use_numba)
     mu = _reference_mu(mu, background)
@@ -4204,6 +4349,21 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     xo = (rec["x"] + side * off * nx) if len(colloc) else np.zeros(0)
     yo = (rec["y"] + side * off * ny) if len(colloc) else np.zeros(0)
     U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+    gravity = _check_gravity(gravity, geometry, mesh)
+    if gravity is not None:
+        g = gravity["g"]
+        _, robin, robin_side, drho = _gravity_roles(mesh)
+        add = _fault_term_kernels(mesh, xo, yo, geometry=geometry, mu=mu, nu=nu, g=g, use_numba=use_numba)
+        if add is not None:
+            U, S = U + add[0], S + add[1]
+        # Robin rows read the vertical displacement on the material side (on the element for a crack)
+        rs = robin_side[colloc] if len(colloc) else np.zeros(0, int)
+        roff = np.where(rs != 0, dr * L, 0.0) if len(colloc) else np.zeros(0)
+        rx, ry = (rec["x"] + rs * roff * nx, rec["y"] + rs * roff * ny) if len(colloc) else (xo, yo)
+        Ur, _, _ = get_kernels(rx, ry, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+        if add is not None:
+            Ur = Ur + _fault_term_kernels(mesh, rx, ry, geometry=geometry, mu=mu, nu=nu, g=g, use_numba=use_numba)[0]
+        uy_bg_r = np.asarray(background(rx, ry)["uy"], float) * np.ones(len(rx)) if background is not None else None
     Tg = traction_kernels(S, nx, ny)  # reference traction, global
     Tl = traction_kernels(S, nx, ny, sx, sy) if pe == 2 else Tg
     mu_side = np.where(side < 0, mesh.mu_minus, mesh.mu_plus)[colloc]
@@ -4253,6 +4413,15 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                     R = els.rot_mats[e]
                     t_local_c = R[0, c] * flat(Tg, i, 0) + R[1, c] * flat(Tg, i, 1)  # (R^T T)_c
                     row = ops[i][c] - kappa * t_local_c
+                if gravity is not None and pe == 2 and drho[e] != 0:
+                    # a density jump adds the line force (mu / mu_opp) g [rho] u_y n (reference units)
+                    mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
+                    gn = (nx[i] if c == 0 else ny[i]) if nodal else (R[0, c] * nx[i] + R[1, c] * ny[i])
+                    row = row - mu / mu_opp * g * drho[e] * gn * flat(U, i, 1)
+            if gravity is not None and t in ("t", "t_local") and robin[e] != 0:
+                # true traction of the modified stress plus chi n = the physical traction (note 4.2)
+                dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
+                row = row + robin[e] * g * dirn * flat(Ur, i, 1)
             A.append(row)
             rhs = 0.0 if t == "h" else mesh.bc_value[e, c] if mesh.bc_value is not None else 0.0
             if background is not None:
@@ -4268,6 +4437,13 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                     rhs -= mu_side[i] / mu * t_bg[i, c]
                 elif t == "t_local":
                     rhs -= mu_side[i] / mu * tl_bg[i, c]
+                if gravity is not None and t in ("t", "t_local") and robin[e] != 0:
+                    dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
+                    rhs -= robin[e] * g * dirn * uy_bg_r[i]
+                if gravity is not None and t == "h" and pe == 2 and drho[e] != 0:
+                    mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
+                    gn = (nx[i] if c == 0 else ny[i]) if nodal else (R[0, c] * nx[i] + R[1, c] * ny[i])
+                    rhs += mu / mu_opp * g * drho[e] * gn * u_bg[i, 1]
                 elif t == "h":
                     if pe == 1:
                         rhs -= kappa * t_bg[i, 0]
@@ -4518,7 +4694,7 @@ def _warn_net_load(sources, geometry, stacklevel):
             NetLoadWarning, stacklevel=stacklevel + 1)
 
 
-def gauge_border(mesh, *, geometry, rows, side=-1, nu=None):
+def gauge_border(mesh, *, geometry, rows, side=-1, nu=None, gravity=None):
     """Gauge rows and load columns for the rigid-body null modes of the free bodies of a mesh
     (`Mesh.domain`), or None when there are none.
 
@@ -4528,6 +4704,11 @@ def gauge_border(mesh, *, geometry, rows, side=-1, nu=None):
     column adds a uniform rigid-mode load to the boundary rows of those elements: its multiplier
     absorbs the part of the data with no equilibrium solution (a net force or torque on the body),
     so the bordered system [[A, C], [G, 0]] is square and regular.
+
+    With flat gravity, a rigid motion that moves a density boundary of the body vertically (a Robin
+    traction row or a density interface on its boundary) is resisted by buoyancy and is no null mode:
+    only the modes with no vertical displacement on those elements are gauged (the horizontal
+    translation, for a body with a density contrast all round).
 
     A free region whose boundary rows are all displacement rows is the far side of those rows (the
     inside of a rigid core whose outside is held): its "rigid motion" is fictitious, and the load that
@@ -4566,11 +4747,21 @@ def gauge_border(mesh, *, geometry, rows, side=-1, nu=None):
         on = {int(e): float(s) for e, s in zip(el, sign)}
         r_idx = np.flatnonzero(np.isin(rel, el) & np.isin(typ, ("t", "t_local", "u", "u_local")))
         rmr = _rigid_modes(geometry, rows["x"][r_idx], rows["y"][r_idx], cx, cy, b.scale)
+        modes_b = b.modes
+        if gravity is not None and pe == 2:
+            _, robin, _, drho = _gravity_roles(mesh)
+            buoyant = el[(robin[el] != 0) | (drho[el] != 0)]
+            if len(buoyant):
+                rmb = _rigid_modes(geometry, els.x_centers[buoyant], els.y_centers[buoyant], cx, cy, b.scale)
+                cons = np.einsum("kr,erd->ekd", modes_b, rmb)[:, :, 1]  # vertical displacement per mode
+                _, sv, vt = np.linalg.svd(cons, full_matrices=True)
+                rank = int(np.sum(sv > 1e-9 * max(sv.max(), 1.0)))
+                modes_b = vt[rank:] @ modes_b
         held = len(r_idx) and np.isin(typ[r_idx], ("u", "u_local")).all()
         if held:
             reg = max(b.regions, key=lambda r: dom.regions[r].area)
             px, py = dom.regions[reg].point
-        for k, mode in enumerate(b.modes):
+        for k, mode in enumerate(modes_b):
             g = np.zeros(n_cols)
             d = np.einsum("r,erd->ed", mode, rm)  # rigid displacement at the element centres
             for j, e in enumerate(el):
@@ -4892,7 +5083,7 @@ def _warn_unbalanced(load, b, b_scale, info, stacklevel):
 
 def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None, return_system=False,
           return_info=False, proximity_tol=0.1, solver="auto", background=None, kink_offset=0.5, driven=None,
-          return_driven=False):
+          return_driven=False, gravity=None):
     """Solve a BEM problem defined by a Mesh with boundary conditions.
 
     Force basis: trapezoids ("trapezoid", the default choice throughout bemcs) or the
@@ -4977,6 +5168,16 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     driven : list of dicts, optional
         Bodies driven by a prescribed force or torque (`driven_border`): their displacement-condition
         elements move by an unknown rigid motion, and one row per driven mode fixes its resultant.
+    gravity : dict, optional (plane strain)
+        Flat gravity {"g": g}, acceleration g along -y, with the densities of the mesh
+        (`Mesh(density=...)`; viscoelastic_theory.md section 4). The unknowns describe the modified
+        stress sigma' = tau - rho g u_y I, which obeys the ordinary equations; the rows apply the
+        physical traction: on a traction boundary between different densities (a free surface,
+        an ocean floor) the condition becomes tau.n = sigma'.n + (rho_material - rho_other) g u_y n
+        (u on the denser side); a density interface ("h") carries the line force g [rho] u_y n; a
+        slip element with equal density on both sides carries the fault term, a force layer
+        rho g [u_y] n. Prescribed tractions are physical tractions. Pass the same gravity to
+        `evaluate_fields`, which returns physical stresses.
     (A, b, rows) : if return_system=True, also the linear system.
     layout : if return_info=True, also the `CoefficientLayout` (what each entry of x
         means; `layout.split(x)` gives the slip and force blocks).
@@ -4990,6 +5191,8 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     """
     mu_ref = _reference_mu(mu, background)
     _check_material(geometry, mu_ref, nu)
+    if _check_gravity(gravity, geometry, mesh) is not None:
+        _warn_gravity_geometry(mesh, stacklevel=2)
     # closed traction-only loops with a net load: point sources inside carry it (completion_sources)
     sources = completion_sources(mesh, geometry=geometry, mu=mu_ref, nu=nu, side=side) \
         if mesh.mu_minus is not None else []
@@ -4997,7 +5200,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     A, b, rows = assemble(mesh, geometry=geometry, mu=mu, nu=nu, side=side, dr=dr, use_numba=use_numba,
                           proximity_tol=proximity_tol,
                           background=_with_sources(background, sources, geometry, mu_ref, nu),
-                          kink_offset=kink_offset, _stacklevel=4)
+                          kink_offset=kink_offset, _stacklevel=4, gravity=gravity)
     bad = ~np.isfinite(A).all(axis=1)
     if bad.any():
         raise FloatingPointError(
@@ -5011,7 +5214,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         b_scale = float(np.linalg.norm(mesh.bc_value[rows["element"][data], rows["component"][data]]))
     else:
         b_scale = None
-    border = gauge_border(mesh, geometry=geometry, rows=rows, side=side, nu=nu) \
+    border = gauge_border(mesh, geometry=geometry, rows=rows, side=side, nu=nu, gravity=gravity) \
         if solver != "lstsq" and A.shape[0] == A.shape[1] else None
     drv = driven_border(mesh, driven, geometry=geometry, rows=rows, side=side) if driven else None
     if drv is not None and (solver == "lstsq" or A.shape[0] != A.shape[1]):
@@ -5031,7 +5234,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
                 warnings.simplefilter("ignore")
                 CT, bt, _ = assemble(mesh, geometry=geometry, mu=mu, nu=nu, side=side, dr=dr, use_numba=use_numba,
                                      background=_with_sources(background, sources, geometry, mu_ref, nu),
-                                     kink_offset=kink_offset, _row_type="t", proximity_tol=None)
+                                     kink_offset=kink_offset, _row_type="t", proximity_tol=None, gravity=gravity)
             tail.append(drv.values + drv.W @ bt)
         E, R, (n_m, n_u, n_d, _) = _border_system(mesh, A, rows, border, drv, CT, geometry, nu)
         Ab, cf, rf = _bordered_full(A, E, R)
@@ -5070,7 +5273,7 @@ def _split_reactions(mesh, x, geometry):
 
 
 def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_field=None, use_numba=None,
-                    background=None, completion=True):
+                    background=None, completion=True, gravity=None):
     """Displacement and stress components at observation points from a solution x.
 
     Returns a dict: antiplane "uz", "sxz", "syz"; plane strain "ux", "uy", "sxx",
@@ -5091,11 +5294,18 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
         - "reference": the stresses of the reference medium (mu), unscaled.
 
     background : the field passed to `solve`, added to give total fields.
+    gravity : the gravity passed to `solve` (plane strain). The stresses are then the physical
+        incremental stresses tau = sigma' + rho g u_y I, with rho from `mesh.density_at`.
     """
     shape = np.shape(x_obs)
     xo, yo = _obs(x_obs, y_obs)
     mu = _reference_mu(mu, background)
     U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+    gravity = _check_gravity(gravity, geometry, mesh)
+    if gravity is not None:
+        add = _fault_term_kernels(mesh, xo, yo, geometry=geometry, mu=mu, nu=nu, g=gravity["g"], use_numba=use_numba)
+        if add is not None:
+            U, S = U + add[0], S + add[1]
     x = np.asarray(x, dtype=float).ravel()
     x, reactions = _split_reactions(mesh, x, geometry)
     if reactions:
@@ -5124,6 +5334,9 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
     for k, name in enumerate(names_s):
         v = kernel_matrix(S[:, :, k : k + 1]) @ x + (bg[name] if bg is not None else 0.0)
         out[name] = (scale * v).reshape(shape)
+    if gravity is not None:  # physical stress: tau = sigma' + chi I, chi = rho g u_y
+        chi = mesh.density_at(xo, yo).reshape(shape) * gravity["g"] * out["uy"]
+        out["sxx"], out["syy"] = out["sxx"] + chi, out["syy"] + chi
     return out
 
 
