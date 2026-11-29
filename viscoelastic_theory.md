@@ -451,14 +451,27 @@ relations of (a).
 
 ### 3.7 New kernels (plane strain)
 
+**Basis rule.** Every new layer density is carried by a singularity-free basis, as slip and force are:
+trapezoids where the density lives on interfaces, free surfaces and density surfaces, and one-ring
+quadratic hats where it follows the slip of a fault. Element-wise constant or linear densities that jump
+at nodes are not used: they put log or $1/r$ singularities at the nodes, the collocation points then
+sample them, and the error does not fall with refinement. The kernels are derived per element (linear or
+quadratic element shape functions, where they are elementary) and contracted with the basis transform,
+as `basis_transform` and `_apply_transform` do for slip and force today. Tents (the nodal basis) stay an
+option, not the default.
+
 - **Pressure layer:** displacement-rate and stress-rate kernels for a unit $[\mathcal{P}]$ double layer
   and a unit $[\partial_n\mathcal{P}]$ single layer on a linear element, from $H_i$ and $\partial_nH_i$.
-  They are elementary ($r_i\ln r$ and derivatives). Derive symbolically, then add at level 3.
+  They are elementary ($r_i\ln r$ and derivatives). Derive symbolically, then add at level 3. The
+  $[\mathcal{P}]$ density is carried by trapezoids on interfaces. On faults it is proportional to
+  $\partial_\ell v$, so it comes from the hat slip, and its own basis is the derivative of the hats, with
+  no new unknowns. The $[\partial_n\mathcal{P}]$ density is carried by trapezoids.
 - **DtN map** (or an equivalent single-layer representation of $\mathcal{P}$ in each region), needed only
   where $[\partial_n\mathcal{P}]\neq 0$.
 - **Nothing new** for the pressure states themselves: $\hat p$ is the existing pressure kernel.
 - **Gravity** (section 4): displacement at surface collocation points (existing kernels) and, for
-  self-gravity, the logarithmic single layer, which is the antiplane line-force kernel.
+  self-gravity, the logarithmic single layer, which is the antiplane line-force kernel. Its density,
+  $[\rho_0]u_n$ on density surfaces, is carried by trapezoids, like the force.
 
 ---
 
@@ -574,7 +587,8 @@ $$
 
 - **Elastic-gravitational matrix.** The jump $\mathbf J = (g[\rho_0u_g] + [\rho_0]\phi_1)\mathbf n$ is linear in
   the unknowns through $\mathbf U_g$ and $\mathbf U_n$ (displacement at the surface collocation points,
-  existing kernels) and, for self-gravity, $\mathbf S_\phi$ (the dense surface-to-surface log single layer).
+  existing kernels) and, for self-gravity, $\mathbf S_\phi$ (the dense surface-to-surface log single layer,
+  on trapezoids; section 3.7).
   It enters the rows of density surfaces: as a Robin term in free-surface `'t'` rows, and as an extra
   line force in `'h'` rows. So $\mathbf M$ becomes $\mathbf M_g$, assembled and factored once.
 - **The fault term** $-\rho_0 g s_g\mathbf n$ depends on slip, so in rate form it is part of the slip-rate
@@ -976,7 +990,9 @@ bounded regions, and both need gauge rows only if their whole boundary is tracti
 element and component). Force rates $\dot F'$ sit on trapezoids, with the `'h'` rows at the trapezoid
 collocation points. The states live at **the same points**: tractions at every trapezoid `'h'` point and
 every hat sample point that touches viscous material, with the pressure and Kelvin states per side. The
-relaxation map $\mathbf R$ is a sparse selection with the weights above.
+relaxation map $\mathbf R$ is a sparse selection with the weights above. New plane-strain densities
+(pressure layer, self-gravity) use the same singularity-free bases (section 3.7): trapezoids on interfaces
+and surfaces, hats (or their derivative) on faults.
 
 **Code layout.**
 
@@ -1029,7 +1045,8 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
    form with curvature corrections.
 3. **Basis for the pressure data** on faces and interfaces: pressure jumps are proportional to
    $\partial_\ell v$ on faults, and the pressure-layer integrals need a piecewise-linear interpolation of
-   $[\mathcal{P}]$. Trapezoids or tents.
+   $[\mathcal{P}]$. Decided: singularity-free bases (section 3.7): trapezoids on interfaces, the hat
+   derivative on faults; tents only as an option.
 4. **Conditioning of the eigen-decomposition.** $\mathbf A$ is not symmetric. If $\mathbf T$ is
    ill-conditioned, fall back to `expm`, a Schur form, or the ODE solver. Eigenvalues are real and
    non-positive in every antiplane test; plane strain and gravity are open.
