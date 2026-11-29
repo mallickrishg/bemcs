@@ -3094,10 +3094,11 @@ class Mesh:
                 "reverses their normals. Their minus / plus sides were swapped with them, so every material stays "
                 "where it was: the shear moduli (mu_minus / mu_plus), the viscous parameters (eta_M, mu_K, eta_K of "
                 "the rheology file) and the densities used by gravity (rho of the density file). Boundary values "
-                "and connectivity were not changed, and they follow the reversed element: for the same physics negate "
-                "antiplane 's', 't' and 't_local' values and plane-strain 't' (global) values (plane-strain 's' "
-                "and 't_local' values stay as they are); 'u' / 'u_local' are sampled on the -n side, which is now "
-                "the other side, and no change of value fixes that. If you do not "
+                "and connectivity were not changed, and they follow the reversed element. What can go wrong: "
+                "antiplane 's', 't' and 't_local' values and plane-strain 't' (global) values now act in the "
+                "opposite sense (slip and loads reversed) unless you negate them (plane-strain 's' and 't_local' "
+                "values are unaffected); 'u' / 'u_local' are sampled on the -n side, which is now the other side "
+                "of the boundary (outside the body), and no change of value fixes that. If you do not "
                 "want automatic element flipping, set reorder=False (the default) to keep the file's orientation."
                 + mixed_msg,
                 ReorderedElementsWarning,
