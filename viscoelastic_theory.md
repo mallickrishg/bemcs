@@ -435,6 +435,12 @@ the pressure layer in `bemcs/pressure_layer.py`.
   - **Gravity** is what turns the corner error into an instability: without gravity there is no positive
     eigenvalue on any of these meshes. Without gravity the error shows only as lost accuracy where the
     corner pressure is large (opening slip in a closed region).
+  - **Locality.** For a surface load the corner error does not stop convergence anywhere: the displacement
+    error is largest near the corner (about twice the interior value) and halves with $h$ at every distance.
+    It spreads across the region only where the corner pressure is large (opening slip, 3 to 7 %).
+  - **Decision (2026-11-29).** Grade meshes toward the corners of viscous regions and wherever the boundary
+    dip changes sharply (as for elastic corners, the Rybicki example), to be written into the user docs.
+    No Laplace-transform route and no $\nu = 1/2$ route (section 8, item 14).
 - **Relaxed state.** `asymptote` refuses the plane-strain tanks: it reads some of their many zero modes as
   relaxing (for example reaction tractions at displacement-held points). The late-time state is the check:
   the Maxwell tank reaches isostasy, $-q/(\rho g)$, to $3\times10^{-6}$ at $t = 300$.
@@ -1249,6 +1255,20 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
     enough mesh.
 13. ~~**Incompressible kernels.**~~ Not needed: the elastic part is compressible ($\nu < 1/2$) and only the
     viscous flow is incompressible (section 3.3). The kernels' rejection of $\nu = 1/2$ is correct.
+14. **Per-region $\nu$ (not planned).**
+    - **Why it isn't an equivalent force.** A contrast in $\mu$ or $\eta$ becomes a force proportional to the
+      traction. A contrast in $\nu$ (in $\lambda$ at fixed $\mu$) gives the force $-\nabla(\Delta\lambda\theta)$ plus
+      $\Delta\lambda\theta\mathbf n$ on the interface. That is still a gradient of a harmonic field, but its density,
+      the dilatation, is an unknown of the solve (the traction does not determine it), so it would enter the
+      matrix with a DtN map in every such region.
+    - **Laplace route.** For the same reason a correspondence-principle route in plane strain, where $\tilde\nu(s)$
+      varies by region, was not adopted. mbem (`brendanjmeade/mbem`, `docs/viscoelastic.md` sections 5 and 6)
+      has per-region kernels for it: real-$s$ elastic states, a fixed-pole Prony fit, and a fault-only state
+      space with a fix for growing modes. Its fault reduction remains a possible antiplane tool.
+    - **A possible hybrid.** Decompose the domain only where $\nu$ changes. Each subdomain has its own
+      reference medium and keeps the equivalent forces for $\mu$, $\eta$, gravity and the pressure layer inside
+      it; across a shared boundary, displacement continuity and traction equilibrium couple the two sides,
+      each with its own layers. Every source and row then belongs to a subdomain.
 
 ---
 

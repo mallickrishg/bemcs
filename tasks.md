@@ -1529,6 +1529,10 @@ examples and docs wait until the whole VE + gravity framework is built.
    Found: independent face tractions drift (pressure-layer interpolation x fault line force) - replaced by the jump
    state. Open: opening slip at tank corners (corner dP/dn error) and in open regions (P ~ 1/r, warns), traction
    cracks in viscous material (refused), references needing two nu values.
+Decision (2026-11-29, user): corner / dip-change defects of the viscous pressure layer are handled by meshes graded toward
+   them (document in the user docs, as for elastic corners); no Laplace-transform route, no nu = 1/2 route. Per-region nu
+   (domain decomposition with u, t continuity only across nu-changing boundaries, equivalent forces elsewhere) is an open
+   idea, note section 8 item 14; mbem (brendanjmeade/mbem, docs/viscoelastic.md) is the reference for a Laplace route.
 7. Circular domains: radial g(r), self-gravity (log single layer = antiplane force kernel), gravity checks.
 8. `bemcs.operator` (one entry point for elastic and VE), named input/state blocks, stresses at observation points,
    `reduce`, time-dependent Green's functions.
