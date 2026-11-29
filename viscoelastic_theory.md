@@ -421,6 +421,20 @@ the pressure layer in `bemcs/pressure_layer.py`.
   - Extrapolating along each side, $1.5P(c_1) - 0.5P(c_2)$, removes both the error and the eigenvalue, but
     the operator then stops converging: the Laplace-domain error stalls at 1.5 % without gravity and grows
     with gravity. The true pressure is not smooth at a corner. A corner treatment is open.
+  - **Angle.** With $\mathbf u_1, \mathbf u_2$ the directions from the corner node to the two neighbouring
+    centres, the averaged node value misses $P$ by about $\frac{h}{4}\nabla P\cdot(\mathbf u_1 + \mathbf u_2)$,
+    and $|\mathbf u_1 + \mathbf u_2| = 2|\cos(\varphi/2)|$ for an interior angle $\varphi$. Measured on a
+    polygon with a smooth $P$, the node error follows that factor exactly and is first order; the
+    $\partial_nP$ error does not fall with $h$ and grows with the departure from $180°$, worst for sharp
+    convex corners (0.19 at $30°$, 0.12 at $90°$, 0.012 at $170°$; re-entrant corners somewhat less).
+  - **Refinement toward corners** (sides graded from $h/4$ or $h/16$ at the corners, ratio 1.3) does not
+    reduce the $O(1)$ $\partial_nP$ error, which is scale-free: an $O(h_c)$ node error over an element of
+    length $h_c$. But the error then sits on a short element, and the positive eigenvalue disappears (to
+    round-off at $h = 0.1$ and $0.05$). It barely helps opening slip without gravity (4.5 % against 5.9 % at
+    $h = 0.05$).
+  - **Gravity** is what turns the corner error into an instability: without gravity there is no positive
+    eigenvalue on any of these meshes. Without gravity the error shows only as lost accuracy where the
+    corner pressure is large (opening slip in a closed region).
 - **Relaxed state.** `asymptote` refuses the plane-strain tanks: it reads some of their many zero modes as
   relaxing (for example reaction tractions at displacement-held points). The late-time state is the check:
   the Maxwell tank reaches isostasy, $-q/(\rho g)$, to $3\times10^{-6}$ at $t = 300$.
