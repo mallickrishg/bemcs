@@ -185,7 +185,7 @@ viscoelastic side. Write $\mathbf r = \boldsymbol\Lambda\mathbf y$ for the relax
 - $\mathbf S$: the selection that removes the relaxation from the sampling side;
 - $\mathbf K$: the Kelvin filter, $(\mathbf t - \mathbf t_K)/\tau_K$.
 
-The unknown rates are $\dot{\mathbf x} = \mathbf M^{-1}(\dot{\mathbf b} + \mathbf R\mathbf r)$, and so
+The unknown rates are $\dot{\mathbf{x}}=\mathbf{M}^{-1}(\dot{\mathbf b}+\mathbf{R}\mathbf{r})$, and so
 
 $$
 \dot{\mathbf y} = \big[(\boldsymbol\Gamma - \mathbf S)\boldsymbol\Lambda + \mathbf K\big]\mathbf y
@@ -843,11 +843,18 @@ physics, not topology.
   (0.019, 0.0096, 0.0048 for 64, 128, 256 elements), while the two translations are null to round-off.
   So null modes must be found from the topology, not from a numerical threshold.
 
-  Two remedies: warn when the net force or torque on a traction-only loop is not zero (any loop, cavity
-  or free body), and, for cavities, complete the representation with a point force (antiplane: one; plane
-  strain: two forces and a point rotation) at a point inside the cavity, with the gauge rows fixing their
-  amplitudes. A free body has no solution under a net load, so it only gets the warning. `solve` should
-  also warn when the relative residual of its least-squares fallback is not small.
+  Implemented in `solve` (`completion_sources`, `NetLoadWarning`): the net load of each closed
+  traction-only loop goes to point sources at a point inside the loop (antiplane: a line force; plane
+  strain: two force components and a point rotation), with amplitudes set by equilibrium (the sources'
+  tractions on the loop have the data's net force and torque). Their fields enter the right-hand side
+  like a background field, and `evaluate_fields` adds them (recomputed from the boundary values), so the
+  layout of the solution does not change. A cavity then converges to the exact field at second order. The
+  mesh does not say which side is material, so `solve` warns in every case: for a free body a net load has
+  no equilibrium solution, and the source balances it. `ViscoelasticOperator` adds no sources and warns.
+  The sources are balanced with element-length weights, which differ by about 2 % from the discrete left
+  null vectors of the system, so a discretisation-level residual remains (about 1e-2 on a 64-element
+  circle); the least-squares fallback warns above 5e-2 (`InconsistentSystemWarning`). Gauge rows (domain
+  stage) will replace the least-squares fallback.
 - **Gravity in plane strain:**
   - flat gravity on a bounded region resists only vertical translation; the other modes stay gauged;
   - radial gravity without self-gravity resists both translations (unphysically for a free body), and

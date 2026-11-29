@@ -1440,8 +1440,11 @@ examples and docs wait until the whole VE + gravity framework is built.
    traction-only regions and cavities; net force / torque compatibility warning. Elastic and VE, both geometries.
    Checked 2026-11-29 (hole in an infinite medium, slip-only wall): a net force fails silently in both geometries
    (residual 1); a net torque in plane strain gives residual 1e-12 but zero stress outside (it excites the discrete
-   rotation mode, whose singular value falls like h). Fix: compatibility warning, interior point sources completing
-   cavities, a residual warning in `solve`'s least-squares fallback; detect null modes from topology, not a threshold.
+   rotation mode, whose singular value falls like h). Fixed in `solve` (2026-11-29, `tests/test_cavity_completion.py`):
+   `completion_sources` (point force / point rotation inside each closed traction-only loop with a net load, fields
+   added by `evaluate_fields`), `NetLoadWarning`, `InconsistentSystemWarning` (least-squares residual > 5e-2 of the
+   data). `ViscoelasticOperator` only warns. Still to do in this stage: detect null modes from topology and replace
+   the least-squares fallback with gauge rows.
 3. Plane strain elastic + flat gravity (Robin rows, fault term `rho g s_g`).
 4. Plane strain VE, incompressible (nu = 1/2): pressure states, no pressure layer expected.
 5. Compressible plane strain: pressure layer (`H` kernels); inclusion test needs `nu_i != nu_m`.

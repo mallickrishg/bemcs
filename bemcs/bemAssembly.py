@@ -4001,10 +4001,186 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     return np.array(A), np.array(b), {k: np.array(v) for k, v in rows.items()}
 
 
-def _linear_solve(A, b, solver):
+class NetLoadWarning(UserWarning):
+    """A closed loop of traction-only slip elements carries a net force (or, in plane strain, a
+    net torque). Slip elements alone (a double layer) cannot carry it, so `solve` adds a point
+    source inside the loop that does (`completion_sources`)."""
+
+
+class InconsistentSystemWarning(UserWarning):
+    """The least-squares fallback of `solve` left a large residual: the boundary data are not
+    compatible with the system (no solution exists in the slip/force representation)."""
+
+
+_NET_LOAD_WARN = 1e-4  # relative net load above which NetLoadWarning is raised
+_NET_LOAD_ZERO = 1e-12  # relative net load below which no source is added
+
+
+def _point_source_fields(geometry, xs, ys, a, xo, yo, mu, nu):
+    """Reference-medium fields at (xo, yo) of the completion sources at (xs, ys).
+
+    Antiplane a = [f]: a line force. Plane strain a = [fx, fy, c]: a Kelvin point force and a
+    point rotation, u = c (-dy, dx) / r^2 (divergence-free, stress 2 mu c (2 dx dy, -2 dx dy,
+    dy^2 - dx^2) / r^4 in (sxx, syy, sxy))."""
+    xo, yo = np.asarray(xo, float), np.asarray(yo, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if geometry == "antiplane":
+            f = a[0]
+            return {"uz": _core.laplacian_pointforce_disp(xo, yo, xs, ys, f, mu),
+                    "sxz": _core.laplacian_pointforce_sx(xo, yo, xs, ys, f),
+                    "syz": _core.laplacian_pointforce_sy(xo, yo, xs, ys, f)}
+        ux, uy = _core.kelvin_point_source_disp(xo, yo, xs, ys, a[0], a[1], mu, nu)
+        sxx, syy, sxy = _core.kelvin_point_source_stress(xo, yo, xs, ys, a[0], a[1], mu, nu)
+        dx, dy = xo - xs, yo - ys
+        r2 = dx**2 + dy**2
+        c = a[2]
+        return {"ux": ux - c * dy / r2, "uy": uy + c * dx / r2,
+                "sxx": sxx + 4 * mu * c * dx * dy / r2**2, "syy": syy - 4 * mu * c * dx * dy / r2**2,
+                "sxy": sxy + 2 * mu * c * (dy**2 - dx**2) / r2**2}
+
+
+def _interior_point(xv, yv):
+    """A point well inside the simple polygon (xv, yv): its centroid if inside, otherwise the
+    grid point inside that is farthest from the vertices (non-convex loops)."""
+    xv, yv = np.asarray(xv, float), np.asarray(yv, float)
+    a = 0.5 * np.sum(xv * np.roll(yv, -1) - np.roll(xv, -1) * yv)
+    cr = xv * np.roll(yv, -1) - np.roll(xv, -1) * yv
+    cx = np.sum((xv + np.roll(xv, -1)) * cr) / (6 * a)
+    cy = np.sum((yv + np.roll(yv, -1)) * cr) / (6 * a)
+    if _core.inpolygon(np.array([cx]), np.array([cy]), xv, yv)[0]:
+        return float(cx), float(cy)
+    gx, gy = np.meshgrid(np.linspace(xv.min(), xv.max(), 64), np.linspace(yv.min(), yv.max(), 64))
+    gx, gy = gx.ravel(), gy.ravel()
+    inside = _core.inpolygon(gx, gy, xv, yv)
+    gx, gy = gx[inside], gy[inside]
+    d = np.min(np.hypot(gx[:, None] - xv[None, :], gy[:, None] - yv[None, :]), axis=1)
+    k = int(np.argmax(d))
+    return float(gx[k]), float(gy[k])
+
+
+def completion_sources(mesh, *, geometry, mu=1.0, nu=None, side=-1, values=None):
+    """Point sources that carry the net load of closed traction-only loops.
+
+    A closed loop of slip elements whose conditions are all tractions ("t", "t_local") is
+    represented by displacement discontinuities only, a double layer, which carries no net
+    force and no net torque. A cavity can carry any wall load, so its net part goes to a point
+    source inside the loop: a line force (antiplane), or two point-force components and a
+    point rotation (plane strain), with amplitudes set so that the source's tractions on the
+    loop have the same net force (and torque) as the data. The rest of the data then has zero
+    net load, and the slip elements carry it. For self-equilibrated data there is no source.
+
+    If the loop bounds a body rather than a cavity, a net load has no equilibrium solution;
+    the source then balances it at an interior point. `solve` warns (NetLoadWarning) in both
+    cases, since the mesh does not say which side of the loop is material.
+
+    values : (n_els, pe) boundary values to use instead of `mesh.bc_value`.
+    Returns a list of dicts: "elements" (the loop), "x", "y" (source position), "amplitude"
+    (antiplane [f]; plane strain [fx, fy, c]), "net" (net force, and torque about the source),
+    "relative" (net load relative to the total load on the loop).
+    """
+    vals = mesh.bc_value if values is None else np.asarray(values, float).reshape(mesh.n_els, -1)
+    if mesh.bc_type is None or vals is None:
+        return []
+    pe = 1 if geometry == "antiplane" else 2
+    els = mesh.els
+    is_t = (np.asarray(mesh.labels) == "s") & np.isin(mesh.bc_type, ("t", "t_local")).all(axis=1)
+    idx = np.flatnonzero(is_t)
+    if len(idx) < 3:
+        return []
+    mu_side = np.where(side < 0, mesh.mu_minus, mesh.mu_plus) / mu if mesh.mu_minus is not None \
+        else np.ones(mesh.n_els)
+    out = []
+    for chain, closed in _chains(_subset_els(els, idx)):
+        if not closed:
+            continue
+        loop = idx[chain]
+        xc, yc = np.asarray(els.x_centers)[loop], np.asarray(els.y_centers)[loop]
+        nx, ny = np.asarray(els.x_normals)[loop], np.asarray(els.y_normals)[loop]
+        L = np.hypot(np.asarray(els.x2)[loop] - np.asarray(els.x1)[loop],
+                     np.asarray(els.y2)[loop] - np.asarray(els.y1)[loop])
+        v = vals[loop, :pe]
+        if pe == 1:
+            t = v
+        else:  # global traction vectors; "t_local" components are (along the element, normal)
+            loc = mesh.bc_type[loop, 0] == "t_local"
+            sx, sy = np.asarray(els.x_shears)[loop], np.asarray(els.y_shears)[loop]  # as the rows
+            t = np.where(loc[:, None], np.column_stack([v[:, 0] * sx + v[:, 1] * nx, v[:, 0] * sy + v[:, 1] * ny]), v)
+        x0, y0 = _interior_point(xc, yc)
+
+        def net_of(tt):  # net force (and torque about the source point), midpoint rule at the centres
+            f = (tt * L[:, None]).sum(axis=0)
+            if pe == 1:
+                return f
+            torque = np.sum(((xc - x0) * tt[:, 1] - (yc - y0) * tt[:, 0]) * L)
+            return np.r_[f, torque]
+
+        net = net_of(t)
+        scale = np.sum(np.abs(t) * L[:, None])
+        if pe == 2:
+            r_max = np.max(np.hypot(xc - x0, yc - y0))
+            rel = max(np.hypot(net[0], net[1]) / scale, abs(net[2]) / (scale * r_max)) if scale > 0 else 0.0
+        else:
+            rel = abs(net[0]) / scale if scale > 0 else 0.0
+        if rel <= _NET_LOAD_ZERO:
+            continue
+        # net true traction of a unit source of each kind, sampled like the traction rows
+        G = np.zeros((len(net), len(net)))
+        for j in range(len(net)):
+            a = np.eye(len(net))[j]
+            f = _point_source_fields(geometry, x0, y0, a, xc, yc, mu, nu)
+            if pe == 1:
+                tt = (f["sxz"] * nx + f["syz"] * ny)[:, None]
+            else:
+                tt = np.column_stack([f["sxx"] * nx + f["sxy"] * ny, f["sxy"] * nx + f["syy"] * ny])
+            G[:, j] = net_of(mu_side[loop][:, None] * tt)
+        out.append({"elements": loop, "x": x0, "y": y0, "amplitude": np.linalg.solve(G, net),
+                    "net": net, "relative": rel})
+    return out
+
+
+def _with_sources(background, sources, geometry, mu, nu):
+    """The background field plus the fields of completion sources (reference medium)."""
+    if not sources:
+        return background
+
+    def field(xo, yo):
+        out = dict(background(xo, yo)) if background is not None else {}
+        for s in sources:
+            f = _point_source_fields(geometry, s["x"], s["y"], s["amplitude"], xo, yo, mu, nu)
+            for k, v in f.items():
+                out[k] = out.get(k, 0.0) + v
+        return out
+
+    field.mu = getattr(background, "mu", None)
+    return field
+
+
+def _warn_net_load(sources, geometry, stacklevel):
+    for s in sources:
+        if s["relative"] <= _NET_LOAD_WARN:
+            continue
+        what = "net force" if geometry == "antiplane" else "net force and torque"
+        warnings.warn(
+            f"the closed loop of traction elements {s['elements'].min()}..{s['elements'].max()} "
+            f"({len(s['elements'])} elements) carries a {what} ({np.round(s['net'], 6).tolist()}, "
+            f"{s['relative']:.1e} of its total load). Slip elements alone cannot carry it, so a point "
+            f"source at ({s['x']:.4g}, {s['y']:.4g}) inside the loop carries it "
+            f"(`bemcs.completion_sources`). For a cavity this is the correct far field. If the loop "
+            f"bounds a body, the load is not in equilibrium and the source balances it: make the "
+            f"tractions self-equilibrated.",
+            NetLoadWarning, stacklevel=stacklevel + 1)
+
+
+def _linear_solve(A, b, solver, stacklevel=None, b_scale=None):
     """x for A x = b. "auto": LU with a condition-number estimate for square systems,
     least squares (minimum norm) when A is not square or is singular to working
-    precision (reciprocal condition < 1e-12, e.g. a rigid-body null space)."""
+    precision (reciprocal condition < 1e-12, e.g. a rigid-body null space). With
+    `stacklevel`, warns when the least-squares residual, relative to the larger of |b| and
+    `b_scale` (the size of the boundary data), exceeds 5e-2 (InconsistentSystemWarning). Closed
+    traction loops completed by `completion_sources` leave a discretisation-level residual
+    (about 1e-2 on a 64-element circle, falling with refinement): the sources are balanced
+    with element-length weights, which differ by a few percent from the discrete left null
+    vectors of the system."""
     import scipy.linalg as sla
 
     if solver not in ("auto", "lu", "lstsq"):
@@ -4018,7 +4194,17 @@ def _linear_solve(A, b, solver):
         rcond, _ = sla.lapack.dgecon(lu, anorm, norm="1")
         if solver == "lu" or rcond > 1e-12:
             return sla.lu_solve((lu, piv), b, check_finite=False)
-    return np.linalg.lstsq(A, b, rcond=None)[0]
+    x = np.linalg.lstsq(A, b, rcond=None)[0]
+    if stacklevel is not None:
+        nb = max(np.linalg.norm(b), b_scale or 0.0)
+        res = np.linalg.norm(A @ x - b) / nb if nb > 0 else 0.0
+        if res > 5e-2:
+            warnings.warn(
+                f"the system is singular (traction conditions only?) and its least-squares solution leaves "
+                f"a relative residual of {res:.1e}: the boundary data are not compatible with the slip/force "
+                f"representation, and the result does not satisfy them.",
+                InconsistentSystemWarning, stacklevel=stacklevel + 1)
+    return x
 
 
 def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None, return_system=False,
@@ -4108,9 +4294,16 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     squares, so rigid-body null spaces (e.g. a domain with traction conditions only)
     give the minimum-norm solution (see `solver`).
     """
+    mu_ref = _reference_mu(mu, background)
+    _check_material(geometry, mu_ref, nu)
+    # closed traction-only loops with a net load: point sources inside carry it (completion_sources)
+    sources = completion_sources(mesh, geometry=geometry, mu=mu_ref, nu=nu, side=side) \
+        if mesh.mu_minus is not None else []
+    _warn_net_load(sources, geometry, stacklevel=2)
     A, b, rows = assemble(mesh, geometry=geometry, mu=mu, nu=nu, side=side, dr=dr, use_numba=use_numba,
-                          proximity_tol=proximity_tol, background=background, kink_offset=kink_offset,
-                          _stacklevel=4)
+                          proximity_tol=proximity_tol,
+                          background=_with_sources(background, sources, geometry, mu_ref, nu),
+                          kink_offset=kink_offset, _stacklevel=4)
     bad = ~np.isfinite(A).all(axis=1)
     if bad.any():
         raise FloatingPointError(
@@ -4119,7 +4312,12 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
             "fault lies on a collocation point. Use an offset dr > 0 (default 1e-9 element lengths) "
             "or move the node."
         )
-    x = _linear_solve(A, b, solver)
+    data = rows["type"] != "continuity"
+    if mesh.bc_value is not None and data.any():
+        b_scale = float(np.linalg.norm(mesh.bc_value[rows["element"][data], rows["component"][data]]))
+    else:
+        b_scale = None
+    x = _linear_solve(A, b, solver, stacklevel=2, b_scale=b_scale)
     out = (x,)
     if return_system:
         out += ((A, b, rows),)
@@ -4134,11 +4332,15 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
 
 
 def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_field=None, use_numba=None,
-                    background=None):
+                    background=None, completion=True):
     """Displacement and stress components at observation points from a solution x.
 
     Returns a dict: antiplane "uz", "sxz", "syz"; plane strain "ux", "uy", "sxx",
     "syy", "sxy" (arrays shaped like x_obs).
+
+    completion : add the fields of the point sources that `solve` puts inside closed
+        traction-only loops with a net load (`completion_sources`, from the mesh's boundary
+        values). Default True, matching `solve`; False for a solution x not from `solve`.
 
     mu : the reference modulus passed to `solve` (default: the same default, 1 or that
         of `background`).
@@ -4170,6 +4372,9 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
         scale = np.asarray(mu_field(xo, yo), dtype=float) / mu
     else:
         scale = np.broadcast_to(np.asarray(mu_field, dtype=float), xo.shape) / mu
+    if completion and mesh.bc_type is not None and mesh.mu_minus is not None:
+        background = _with_sources(background, completion_sources(mesh, geometry=geometry, mu=mu, nu=nu),
+                                   geometry, mu, nu)
     bg = background(xo, yo) if background is not None else None
     out = {}
     for k, name in enumerate(names_u):
@@ -4616,7 +4821,7 @@ def get_greens_functions(mesh, x_obs, y_obs, *, geometry, nu=None, connectivity=
     # unit amplitude of hat j: the "s" rows hold M[:, j], every other row 0
     B = np.zeros((A.shape[0], len(src)))
     B[src, :] = M
-    X = _linear_solve(A, B, solver)
+    X = _linear_solve(A, B, solver, stacklevel=2)
     if X.ndim == 1:
         X = X[:, None]
     sources = {"element": rows["element"][src].astype(int), "component": rows["component"][src].astype(int),

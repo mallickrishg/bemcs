@@ -203,7 +203,19 @@ class ViscoelasticOperator:
             v = np.stack((v, np.zeros_like(v)), axis=1)
         return v[self.inputs["element"], self.inputs["component"]]
 
+    def _check_net_load(self, values):
+        """Warn when a closed traction-only loop carries a net load: the operator adds no completion
+        sources (unlike `solve`), so such data have no solution in its representation."""
+        for s in _ba.completion_sources(self.mesh, geometry=self.geometry, mu=self.mu0, values=values):
+            if s["relative"] > _ba._NET_LOAD_WARN:
+                warnings.warn(
+                    f"the closed loop of traction elements {s['elements'].min()}..{s['elements'].max()} carries a "
+                    f"net load ({np.round(s['net'], 6).tolist()}); ViscoelasticOperator needs self-equilibrated "
+                    f"loads on closed traction loops (it adds no point source), so this state is not reliable.",
+                    _ba.NetLoadWarning, stacklevel=3)
+
     def _b(self, values, background=None):
+        self._check_net_load(values)
         b = np.zeros(len(self.rows["type"]))
         b[self.inputs["row"]] = self.input_vector(self.mesh.bc_value if values is None else values)
         if background is not None:
@@ -376,7 +388,7 @@ class ViscoelasticOperator:
     # ------------------------------------------------------------------ outputs
     def _fields(self, xd, x_obs, y_obs, use_numba=None):
         return _ba.evaluate_fields(self.mesh, xd, x_obs, y_obs, geometry=self.geometry, mu=self.mu0,
-                                   use_numba=use_numba)
+                                   use_numba=use_numba, completion=False)
 
     def velocity(self, x_obs, y_obs, y, v=None, use_numba=None):
         """Displacement rate uz at observation points for state y and rates v."""
@@ -398,5 +410,5 @@ class ViscoelasticOperator:
         b = self._b(values, background)
         x = self._M_solve(b)
         f = _ba.evaluate_fields(self.mesh, x, x_obs, y_obs, geometry=self.geometry, mu=self.mu0,
-                                use_numba=use_numba, background=background)
+                                use_numba=use_numba, background=background, completion=False)
         return f["uz"]
