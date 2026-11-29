@@ -765,24 +765,37 @@ element,side,model,eta_M,mu_K,eta_K
 13,plus,burgers,1e19,3e10,1e17
 ```
 
-- `element`: the 0-based row of the mesh file (as in connectivity files). `side`: `minus` or `plus`.
+- `element`: the 0-based row of the mesh file (as in connectivity files). `side`: `minus` or `plus`, the
+  side of the element as stored (with `from_csv(reorder=True)` a swapped element keeps its row, and its
+  sides follow the swap, as `mu_minus` and `mu_plus` do).
 - `model`: `maxwell` (requires `eta_M`) or `burgers` (requires `eta_M`, `mu_K`, `eta_K`). A required value
-  missing, or a value given that the model does not use, is an error rather than a silent default.
-- Element sides not listed are elastic. A Maxwell row has no empty Kelvin columns to fill, and adding a
-  Burgers region adds rows, not columns to every element.
-- An element side listed twice, or an element out of range, is an error.
+  missing, or a value given that the model does not use, is an error rather than a silent default. Values
+  are finite and positive. `side` and `model` ignore case and surrounding spaces.
+- Element sides not listed are elastic. A Maxwell row has no empty Kelvin columns to fill (a table of
+  Maxwell rows may leave out the Kelvin columns), and adding a Burgers region adds rows, not columns to
+  every element.
+- An element side listed twice, an element out of range or not an integer, an unknown model or side, or
+  an unknown column is an error. Errors name the file lines (or the table rows).
 
 **Density file** (gravity, plane strain), the same layout with `element,side,rho`. It is separate because
 gravity also applies to elastic problems. Sides not listed are empty (density 0), which is what a free
 surface needs on its outside; an ocean is a listed outside density.
 
-**Python input** mirrors the files: `Mesh(..., rheology=table, density=table)` with a DataFrame or dict in
-the same long format. Internally both expand to per-element, per-side arrays, so assembly does not change.
+**Python input** mirrors the files: `Mesh(..., rheology=table, density=table)` with a path, a DataFrame or
+a dict of columns in the same long format. Both expand to per-element, per-side arrays, `mesh.rheology`
+(`eta_M` to `eta_minus`/`eta_plus`, `mu_K` to `mu_K_minus`/`mu_K_plus`, `eta_K` to
+`eta_K_minus`/`eta_K_plus`, infinite where off) and `mesh.density` (`rho_minus`, `rho_plus`, zero where
+void), so assembly and `ViscoelasticOperator` do not change. A dict keyed by those array names is also
+accepted (an advanced form, used by the tests); it must also describe Maxwell or Burgers bodies (a Kelvin
+element needs both `mu_K` and `eta_K`, and a finite `eta`). `mesh.rheology_table()` and
+`mesh.density_table()` write the long tables back, like `connectivity_table`. The mesh file no longer
+reads per-element `eta_*` columns: given, they are an error that points to the companion files. No solver
+uses the density yet.
 
 **Domain-level settings are not mesh data:** $\nu$ (uniform, for now) and the gravity specification are
 arguments of the operator.
 
-**Checks** (warnings with cause and fix, never rewrites):
+**Checks** (warnings with cause and fix, never rewrites; not built yet, with the domains of section 6.2):
 
 - the elements bounding one region give it different properties (uses the region logic of `modulus_at`);
 - a fault with different properties on its two sides (it is then also an interface);
@@ -885,7 +898,7 @@ relaxation map $\mathbf R$ is a sparse selection with the weights above.
 bemcs/viscoelastic.py   ViscoelasticOperator (antiplane, done), StateSpace (done)
     to add: plane strain, gravity (M_g, fault term, physical fault traction), gauge rows,
             .reduce(), stresses at observation points, bemcs.operator() and named blocks
-bemAssembly: assemble(..., _row_type="t") gives C (done); companion rheology and density files;
+bemAssembly: assemble(..., _row_type="t") gives C (done); companion rheology and density files (done);
              pressure-layer kernels (H, dH/dn); displacement at surface collocation points; log single layer
 bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as mode sums
 ```
@@ -894,8 +907,11 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
 
 1. ~~Antiplane: interface rows, faults in viscous regions, Maxwell and Burgers, prescribed tractions on
    viscous boundaries, the state-space operator.~~ Done (`tests/test_viscoelastic.py`).
-2. **Companion files** for rheology (and density), replacing the per-element rheology columns of the mesh
-   file (branch only, never released). Antiplane tests re-run from files.
+2. ~~**Companion files** for rheology (and density), replacing the per-element rheology columns of the mesh
+   file (branch only, never released). Antiplane tests re-run from files.~~ Done
+   (`tests/test_mesh_properties.py`: every validation error, expansion, writers, and a layered Burgers /
+   Maxwell case from files giving the same `A`, `G` and displacements as the in-memory input). The checks
+   of section 6.1 move to stage 3.
 3. **Domains** (section 6.2), for elastic and viscoelastic, both geometries: chains, loops and regions,
    `mesh.domain()`, automatic gauge rows for traction-only regions and cavities, the compatibility check.
    Tests D1 to D4.

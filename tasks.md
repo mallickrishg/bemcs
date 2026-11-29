@@ -1394,7 +1394,8 @@ Rate-form, boundary-only Maxwell / Burgers: `dy/dt = A y + G v + g_r` with the t
 fault collocation points (and Kelvin-filtered tractions per viscous side) as states. The elastic matrix `M` is reused.
 
 ### 9.1 Stage 1: antiplane (done)
-- `Mesh(rheology=...)` / CSV columns `eta_minus`, `eta_plus`, `mu_K_*`, `eta_K_*` (default inf = off).
+- `Mesh(rheology=...)` per-element arrays `eta_minus`, `eta_plus`, `mu_K_*`, `eta_K_*` (default inf = off); since 9.2
+  item 1 the documented input is the long-format companion file.
   `assemble(..., _row_type="t")` (internal) gives the traction operator at every collocation point.
 - `bemcs.ViscoelasticOperator` (`bemcs/viscoelastic.py`): `A`, `G`, `initial_state` (elastic response to slip and an
   optional background), `rhs`, `modes`, `relax` (closed form, with constant rates `v` / `g_r`), `integral`, `evolve`
@@ -1434,8 +1435,15 @@ fault collocation points (and Kelvin-filtered tractions per viscous side) as sta
 Decisions (2026-11-29): plane strain includes gravity (buoyancy on density surfaces, free surface and faults; radial
 g(r) and self-gravity for circular domains); the operator is linear (bemcs) and the fault law is the user's RHS;
 examples and docs wait until the whole VE + gravity framework is built.
-1. Companion files: `rheology.csv` (element, side, model, eta_M, mu_K, eta_K; long format, rows = mesh rows) and
-   `density.csv` (element, side, rho); replace the per-element `eta_*` mesh columns. The elastic mesh file is unchanged.
+1. ~~Companion files: `rheology.csv` (element, side, model, eta_M, mu_K, eta_K; long format, rows = mesh rows) and
+   `density.csv` (element, side, rho); replace the per-element `eta_*` mesh columns. The elastic mesh file is unchanged.~~
+   Done (2026-11-29): `Mesh(rheology=, density=)` and `Mesh.from_csv(..., rheology=, density=)` take a path, DataFrame or
+   dict of columns (`rheology_from_table`, `density_from_table` in `bemAssembly`), expanded to `mesh.rheology`
+   (RHEOLOGY_KEYS) and `mesh.density` (`rho_minus`, `rho_plus`); errors for missing / unused values, duplicates,
+   out-of-range or non-integer elements, unknown model / side / column, non-positive values, with file lines. The
+   per-element dict stays as an advanced input (now also rejects a half Kelvin element or Kelvin without eta).
+   `eta_*` mesh columns are an error. Writers `rheology_table()`, `density_table()`. Tests `tests/test_mesh_properties.py`.
+   The consistency checks of note 6.1 (region properties, `'h'` on an eta / rho jump, ...) move to stage 2 (domains).
 2. Domains (note section 6.2): chains, loops, regions, material/void sides, `mesh.domain()`; automatic gauge rows for
    traction-only regions and cavities; net force / torque compatibility warning. Elastic and VE, both geometries.
    Checked 2026-11-29 (hole in an infinite medium, slip-only wall): a net force fails silently in both geometries

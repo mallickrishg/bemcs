@@ -89,9 +89,12 @@ def test_rheology_input_and_errors(tmp_path):
         bemcs.ViscoelasticOperator(mesh, geometry="planestrain", nu=0.25)
     path = os.path.join(tmp_path, "mesh.csv")
     with open(path, "w") as f:
-        f.write("x1,z1,x2,z2,label,BC_type,value,mu_minus,mu_plus,eta_minus\n")
-        f.write("-1,0,0,0,f,h,0,1,3,5\n0,0,1,0,f,h,0,1,3,7\n")
-    mesh = bemcs.Mesh.from_csv(path, basis={"force": "trapezoid"})
+        f.write("x1,z1,x2,z2,label,BC_type,value,mu_minus,mu_plus\n")
+        f.write("-1,0,0,0,f,h,0,1,3\n0,0,1,0,f,h,0,1,3\n")
+    rh = os.path.join(tmp_path, "rheology.csv")
+    with open(rh, "w") as f:
+        f.write("element,side,model,eta_M,mu_K,eta_K\n0,minus,maxwell,5,,\n1,minus,maxwell,7,,\n")
+    mesh = bemcs.Mesh.from_csv(path, basis={"force": "trapezoid"}, rheology=rh)
     np.testing.assert_allclose(mesh.rheology["eta_minus"], [5.0, 7.0])
     assert np.isinf(mesh.rheology["mu_K_plus"]).all()
 

@@ -68,7 +68,7 @@ class ViscoelasticOperator:
     ----------
     mesh : Mesh
         With `bc_type`, `mu_minus`/`mu_plus` and `rheology` (`Mesh(rheology=...)` or the
-        eta_* columns of the mesh file). Rows "s", "u", "t"/"t_local" and "h"; slip hats or the
+        companion rheology file of `Mesh.from_csv`). Rows "s", "u", "t"/"t_local" and "h"; slip hats or the
         general quadratic form; trapezoid force. Every prescribed row is an input (its rate); a zero
         rate is the homogeneous condition there (fixed slip, fixed displacement, fixed traction).
     geometry : "antiplane"
@@ -94,8 +94,8 @@ class ViscoelasticOperator:
         if side not in (-1, 1):
             raise ValueError("side must be -1 or +1")
         if mesh.rheology is None:
-            raise ValueError("the mesh has no rheology: Mesh(..., rheology={'eta_minus': ...}) or the eta_* "
-                             "columns of the mesh file")
+            raise ValueError("the mesh has no rheology: Mesh(..., rheology=table) or Mesh.from_csv(..., "
+                             "rheology='rheology.csv'), columns element, side, model, eta_M, mu_K, eta_K")
         self.mesh, self.geometry, self.side = mesh, geometry, side
         self.mu0 = _ba._reference_mu(mu, None)
         kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba)

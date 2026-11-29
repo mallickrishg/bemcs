@@ -2585,21 +2585,175 @@ def _merge_connectivity_bcs(conn, conn_bc, n_els, bc_type, bc_value, labels):
 
 
 RHEOLOGY_KEYS = ("eta_minus", "eta_plus", "mu_K_minus", "mu_K_plus", "eta_K_minus", "eta_K_plus")
+DENSITY_KEYS = ("rho_minus", "rho_plus")
+_SIDES = ("minus", "plus")
+# rheology models of the long-format table and the values each one uses (eta_M -> eta_<side>,
+# mu_K -> mu_K_<side>, eta_K -> eta_K_<side> of the per-element arrays)
+RHEOLOGY_MODELS = {"maxwell": ("eta_M",), "burgers": ("eta_M", "mu_K", "eta_K")}
+_RHEOLOGY_VALUES = {"eta_M": "eta", "mu_K": "mu_K", "eta_K": "eta_K"}
+
+
+def _read_side_table(table, what, n_els, columns):
+    """A long-format property table (path, DataFrame or dict of columns) keyed to mesh rows:
+    columns element, side and `columns`. Returns (DataFrame, element (int), side (0 minus / 1 plus),
+    `where`, a function naming table rows in error messages)."""
+    if isinstance(table, (str, os.PathLike)):
+        name = os.fspath(table)
+        d = pd.read_csv(table, skipinitialspace=True)
+
+        def where(rows):  # file lines (the header is line 1)
+            rows = np.asarray(rows)
+            return f"{name}: line(s) {(rows[:10] + 2).tolist()}" + (" ..." if len(rows) > 10 else "")
+    else:
+        d = table.copy() if isinstance(table, pd.DataFrame) else pd.DataFrame(dict(table))
+        d = d.reset_index(drop=True)
+
+        def where(rows):
+            rows = np.asarray(rows)
+            return f"{what} table: row(s) {rows[:10].tolist()}" + (" ..." if len(rows) > 10 else "")
+    d.columns = [str(c).strip() for c in d.columns]
+    required = ("element", "side") + tuple(c for c in columns if c in ("model",))
+    missing = [c for c in required if c not in d.columns]
+    if missing:
+        raise ValueError(f"{what} table: missing column(s) {missing} (columns: element, side, "
+                         f"{', '.join(columns)})")
+    unknown = sorted(set(d.columns) - {"element", "side", *columns})
+    if unknown:
+        raise ValueError(f"{what} table: unknown column(s) {unknown} (columns: element, side, "
+                         f"{', '.join(columns)})")
+    for c in columns:
+        if c not in d.columns:
+            d[c] = np.nan
+    el = pd.to_numeric(d["element"], errors="coerce").to_numpy(float)
+    bad = np.flatnonzero(~np.isfinite(el) | (el != np.round(el)))
+    if len(bad):
+        raise ValueError(f"{where(bad)}: element must be an integer (the 0-based row of the mesh file)")
+    el = el.astype(int)
+    bad = np.flatnonzero((el < 0) | (el >= n_els))
+    if len(bad):
+        raise ValueError(f"{where(bad)}: element {el[bad][:10].tolist()} out of range (the mesh has "
+                         f"{n_els} elements, rows 0 to {n_els - 1})")
+    side_str = d["side"].astype(str).str.strip().str.lower().to_numpy()
+    bad = np.flatnonzero(~np.isin(side_str, _SIDES))
+    if len(bad):
+        raise ValueError(f"{where(bad)}: side must be 'minus' or 'plus', got "
+                         f"{sorted(set(d['side'].astype(str)[bad]))}")
+    side = (side_str == "plus").astype(int)
+    key = el * 2 + side
+    _, first, counts = np.unique(key, return_index=True, return_counts=True)
+    if (counts > 1).any():
+        dup = np.flatnonzero(np.isin(key, key[first[counts > 1]]))
+        raise ValueError(f"{where(dup)}: element side listed more than once "
+                         f"({sorted({(int(el[i]), _SIDES[side[i]]) for i in dup})[:10]})")
+    return d, el, side, where
+
+
+def _positive_values(d, c, rows, where, what, allow_zero=False):
+    v = pd.to_numeric(d[c], errors="coerce").to_numpy(float)[rows]
+    ok = np.isfinite(v) & ((v >= 0) if allow_zero else (v > 0))
+    bad = rows[~ok]
+    if len(bad):
+        raise ValueError(f"{where(bad)}: {c} must be finite and {'non-negative' if allow_zero else 'positive'}"
+                         f" ({what})")
+    return v
+
+
+def rheology_from_table(table, n_els):
+    """Per-element rheology arrays (RHEOLOGY_KEYS) from a long-format table: one row per viscous element
+    side, columns element, side, model, eta_M, mu_K, eta_K (see `Mesh`). Sides not listed are elastic."""
+    d, el, side, where = _read_side_table(table, "rheology", n_els, ("model", "eta_M", "mu_K", "eta_K"))
+    model = d["model"].astype(str).str.strip().str.lower().to_numpy()
+    bad = np.flatnonzero(~np.isin(model, list(RHEOLOGY_MODELS)))
+    if len(bad):
+        raise ValueError(f"{where(bad)}: unknown model {sorted(set(d['model'].astype(str)[bad]))} "
+                         f"(models: {', '.join(RHEOLOGY_MODELS)})")
+    out = {k: np.full(n_els, np.inf) for k in RHEOLOGY_KEYS}
+    given = {c: pd.to_numeric(d[c], errors="coerce").notna().to_numpy() for c in _RHEOLOGY_VALUES}
+    for m, needs in RHEOLOGY_MODELS.items():
+        rows = np.flatnonzero(model == m)
+        if not len(rows):
+            continue
+        for c in _RHEOLOGY_VALUES:
+            if c in needs:
+                missing = rows[~given[c][rows]]
+                if len(missing):
+                    raise ValueError(f"{where(missing)}: model {m!r} needs {c} (missing or not a number)")
+                v = _positive_values(d, c, rows, where, f"model {m!r}")
+                for s in (0, 1):
+                    r = side[rows] == s
+                    out[f"{_RHEOLOGY_VALUES[c]}_{_SIDES[s]}"][el[rows][r]] = v[r]
+            else:
+                extra = rows[given[c][rows]]
+                if len(extra):
+                    raise ValueError(f"{where(extra)}: model {m!r} does not use {c} (leave it empty)")
+    return out
+
+
+def density_from_table(table, n_els):
+    """Per-element densities (DENSITY_KEYS) from a long-format table: columns element, side, rho (see
+    `Mesh`). Sides not listed are void (density 0)."""
+    d, el, side, where = _read_side_table(table, "density", n_els, ("rho",))
+    rows = np.arange(len(d))
+    v = _positive_values(d, "rho", rows, where, "density; sides not listed are void", allow_zero=True)
+    out = {k: np.zeros(n_els) for k in DENSITY_KEYS}
+    for s in (0, 1):
+        out[DENSITY_KEYS[s]][el[side == s]] = v[side == s]
+    return out
+
+
+def _is_long_table(table):
+    return isinstance(table, (str, os.PathLike, pd.DataFrame)) or "element" in dict(table)
 
 
 def _check_rheology(rheology, n_els):
-    """Validated per-element rheology arrays (all of RHEOLOGY_KEYS, default inf), or None."""
+    """Validated per-element rheology arrays (all of RHEOLOGY_KEYS, default inf), or None. `rheology` is
+    a long-format table (`rheology_from_table`) or a dict of per-element arrays keyed by RHEOLOGY_KEYS."""
     if rheology is None:
         return None
+    if _is_long_table(rheology):
+        return rheology_from_table(rheology, n_els)
     rheology = dict(rheology)
     unknown = set(rheology) - set(RHEOLOGY_KEYS)
     if unknown:
-        raise ValueError(f"rheology keys must be among {RHEOLOGY_KEYS}, got {sorted(unknown)}")
+        raise ValueError(f"rheology keys must be among {RHEOLOGY_KEYS} (per-element arrays), got "
+                         f"{sorted(unknown)}; or give a long-format table with columns element, side, model, "
+                         "eta_M, mu_K, eta_K")
     out = {}
     for k in RHEOLOGY_KEYS:
         v = np.broadcast_to(np.asarray(rheology.get(k, np.inf), dtype=float), (n_els,)).copy()
         if not (v > 0).all():
             raise ValueError(f"rheology {k} must be positive (inf switches the element off)")
+        out[k] = v
+    for s in _SIDES:
+        eta, mu_k, eta_k = (np.isfinite(out[f"{p}_{s}"]) for p in ("eta", "mu_K", "eta_K"))
+        bad = np.flatnonzero(mu_k != eta_k)
+        if len(bad):
+            raise ValueError(f"rheology: element(s) {bad[:10].tolist()} have only one of mu_K_{s} / eta_K_{s} "
+                             "(a Kelvin element needs both)")
+        bad = np.flatnonzero(mu_k & ~eta)
+        if len(bad):
+            raise ValueError(f"rheology: element(s) {bad[:10].tolist()} have a Kelvin element but no eta_{s} "
+                             "(only Maxwell and Burgers bodies are offered)")
+    return out
+
+
+def _check_density(density, n_els):
+    """Validated per-element densities (DENSITY_KEYS, default 0), or None. `density` is a long-format
+    table (`density_from_table`) or a dict of per-element arrays keyed by DENSITY_KEYS."""
+    if density is None:
+        return None
+    if _is_long_table(density):
+        return density_from_table(density, n_els)
+    density = dict(density)
+    unknown = set(density) - set(DENSITY_KEYS)
+    if unknown:
+        raise ValueError(f"density keys must be among {DENSITY_KEYS} (per-element arrays), got "
+                         f"{sorted(unknown)}; or give a long-format table with columns element, side, rho")
+    out = {}
+    for k in DENSITY_KEYS:
+        v = np.broadcast_to(np.asarray(density.get(k, 0.0), dtype=float), (n_els,)).copy()
+        if not (np.isfinite(v) & (v >= 0)).all():
+            raise ValueError(f"density {k} must be finite and non-negative")
         out[k] = v
     return out
 
@@ -2667,19 +2821,36 @@ class Mesh:
         both sides, and make it match the adjacent interface side. The reference
         mu of the kernels is arbitrary (1 is fine). Check with `plot_mesh`: every
         closed polygon of "t" and "h" elements should enclose one uniform modulus.
-    rheology : dict, optional
+    rheology : path, DataFrame or dict, optional
         Linear viscoelastic parameters per element side, used by `ViscoelasticOperator`
-        (not by `solve`): keys `eta_minus`, `eta_plus` (Maxwell viscosity), `mu_K_minus`,
-        `mu_K_plus` and `eta_K_minus`, `eta_K_plus` (Kelvin element of a Burgers body). Each is a
-        scalar or an (n_els,) array on the -n / +n side, defaulting to infinity, which
-        switches the element off: an infinite eta is elastic, an infinite eta_K or mu_K
-        means no Kelvin element. Maxwell: eta only. Burgers: eta, eta_K and mu_K.
-        Slip elements need the parameters of the material on each side too (a fault in a
-        viscous region has the same eta on both sides).
+        (not by `solve`). A long-format table (CSV path, DataFrame, or dict of columns), one
+        row per viscous element side:
+
+            element,side,model,eta_M,mu_K,eta_K
+            12,minus,maxwell,1e19,,
+            12,plus,burgers,1e19,3e10,1e17
+
+        `element` is the 0-based row of the mesh file (as in the connectivity files), `side`
+        is "minus" or "plus" (the -n / +n side of the element as stored), `model` is
+        "maxwell" (eta_M) or "burgers" (eta_M, and the Kelvin element mu_K, eta_K). A
+        required value missing, a value the model does not use, an element side listed
+        twice, an element out of range, or an unknown model or side is an error. Sides not
+        listed are elastic. Slip elements need the parameters of the material on each side
+        too (a fault in a viscous region has the same eta on both sides).
+        Stored as `mesh.rheology`, per-element arrays on each side (RHEOLOGY_KEYS: eta_minus,
+        eta_plus from eta_M; mu_K_minus, ...; eta_K_minus, ...), infinite where off.
+        `rheology_table` writes the table back. (A dict keyed by RHEOLOGY_KEYS, scalars or
+        (n_els,) arrays with inf for off, is also accepted.)
+    density : path, DataFrame or dict, optional
+        Density per element side, the same long format with columns element, side, rho.
+        Sides not listed are void (density 0). Stored as `mesh.density` (DENSITY_KEYS:
+        rho_minus, rho_plus); `density_table` writes it back. Not used by any solver yet
+        (gravity, viscoelastic_theory.md section 4). (A dict keyed by DENSITY_KEYS is also
+        accepted.)
     """
 
     def __init__(self, els, labels=None, basis=None, connectivity=None, bc_type=None,
-                 bc_value=None, mu_minus=None, mu_plus=None, rheology=None):
+                 bc_value=None, mu_minus=None, mu_plus=None, rheology=None, density=None):
         n_els = len(els.x_centers)
         if bc_type is not None:
             bc_type = np.asarray(bc_type).astype(str)
@@ -2825,10 +2996,12 @@ class Mesh:
         self.bc_type, self.bc_value = bc_type, bc_value
         self.mu_minus, self.mu_plus = mus
         self.rheology = _check_rheology(rheology, n_els)
+        self.density = _check_density(density, n_els)
         self._cache = {}  # per-type subsets and basis transforms (build a new Mesh after editing els)
 
     @classmethod
-    def from_csv(cls, path, *, basis=None, connectivity=None, reorder=False, length_scale=1.0):
+    def from_csv(cls, path, *, basis=None, connectivity=None, rheology=None, density=None, reorder=False,
+                 length_scale=1.0):
         """Mesh from a CSV file, one row per element.
 
         Columns: x1, z1, x2, z2, mu_minus, mu_plus, and the boundary conditions as
@@ -2847,8 +3020,11 @@ class Mesh:
         column ("s" slip, "f" force) gives the source type explicitly, e.g. for a force
         element that is in no trapezoid (it then carries no force).
 
-        Optional columns eta_minus, eta_plus, mu_K_minus, mu_K_plus, eta_K_minus, eta_K_plus
-        give the viscoelastic `rheology` (missing ones are infinite, i.e. off).
+        Viscoelastic properties and densities are not mesh columns: they go in the companion
+        files `rheology` (element, side, model, eta_M, mu_K, eta_K) and `density` (element,
+        side, rho), keyed to the rows of this file (see `Mesh`). With reorder=True an element
+        whose end points are swapped keeps its row, and its minus / plus sides (of mu_minus /
+        mu_plus and of the companion files) refer to the reordered element.
 
         Coordinates are divided by length_scale (e.g. 1e3 for metres -> km).
         """
@@ -2864,6 +3040,13 @@ class Mesh:
             missing |= {"BC_type", "value"} - set(d.columns)
         if missing:
             raise ValueError(f"{path}: missing columns {sorted(missing)}")
+        old = [c for c in d.columns if c in RHEOLOGY_KEYS or c in DENSITY_KEYS or c == "rho"]
+        if old:
+            raise ValueError(
+                f"{path}: column(s) {old} are not read from the mesh file. Viscoelastic properties and "
+                "densities go in companion files keyed to the mesh rows: Mesh.from_csv(mesh, "
+                "rheology='rheology.csv', density='density.csv'), with columns element, side, model, eta_M, "
+                "mu_K, eta_K and element, side, rho (mesh.rheology_table() / density_table() write them)")
         els = _core.initialize_els()
         els.x1, els.y1 = d["x1"].to_numpy(float) / length_scale, d["z1"].to_numpy(float) / length_scale
         els.x2, els.y2 = d["x2"].to_numpy(float) / length_scale, d["z2"].to_numpy(float) / length_scale
@@ -2879,11 +3062,10 @@ class Mesh:
             if "value2" in d.columns:
                 value = np.stack((value, d["value2"].to_numpy(float)), axis=1)
         labels = d["label"].astype(str).str.strip().to_numpy() if "label" in d.columns else None
-        rheology = {k: d[k].to_numpy(float) for k in RHEOLOGY_KEYS if k in d.columns} or None
         return cls(
             els, labels=labels, basis=basis, connectivity=connectivity, bc_type=bc_type,
             bc_value=value, mu_minus=d["mu_minus"].to_numpy(float), mu_plus=d["mu_plus"].to_numpy(float),
-            rheology=rheology,
+            rheology=rheology, density=density,
         )
 
     @property
@@ -2961,6 +3143,34 @@ class Mesh:
                 for j in range(2):
                     t[f"BC_type_{j + 1}"], t[f"value_{j + 1}"] = self.bc_type[c, j], value[c, j]
         return t
+
+    def rheology_table(self):
+        """The rheology as a long-format table (pandas DataFrame), ready for `to_csv(path,
+        index=False)` and `from_csv(..., rheology=path)`: one row per viscous element side,
+        columns element, side, model, eta_M, mu_K, eta_K (empty where the model does not use
+        them)."""
+        rows = []
+        if self.rheology is not None:
+            rh = self.rheology
+            for e in range(self.n_els):
+                for s in _SIDES:
+                    if np.isfinite(rh[f"eta_{s}"][e]):
+                        burgers = np.isfinite(rh[f"mu_K_{s}"][e])
+                        rows.append((e, s, "burgers" if burgers else "maxwell", rh[f"eta_{s}"][e],
+                                     rh[f"mu_K_{s}"][e] if burgers else np.nan,
+                                     rh[f"eta_K_{s}"][e] if burgers else np.nan))
+        return pd.DataFrame(rows, columns=["element", "side", "model", "eta_M", "mu_K", "eta_K"])
+
+    def density_table(self):
+        """The densities as a long-format table (pandas DataFrame), columns element, side, rho:
+        one row per element side with non-zero density (sides not listed are void)."""
+        rows = []
+        if self.density is not None:
+            for e in range(self.n_els):
+                for s, k in zip(_SIDES, DENSITY_KEYS):
+                    if self.density[k][e] != 0:
+                        rows.append((e, s, self.density[k][e]))
+        return pd.DataFrame(rows, columns=["element", "side", "rho"])
 
     def split_force_trapezoids(self, points=None, tol=1e-9):
         """Force trapezoids (global element indices) with the stride restarted at
