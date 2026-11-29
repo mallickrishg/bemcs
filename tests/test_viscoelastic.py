@@ -85,8 +85,8 @@ def test_rheology_input_and_errors(tmp_path):
         bemcs.Mesh(m0.els, rheology={"eta_minus": -1.0}, **kw)
     with pytest.raises(ValueError, match="no rheology"):
         bemcs.ViscoelasticOperator(bemcs.Mesh(m0.els, **kw), geometry="antiplane")
-    with pytest.raises(NotImplementedError, match="plane strain"):
-        bemcs.ViscoelasticOperator(mesh, geometry="planestrain", nu=0.25)
+    with pytest.raises(ValueError, match="needs nu"):
+        bemcs.ViscoelasticOperator(mesh, geometry="planestrain")
     path = os.path.join(tmp_path, "mesh.csv")
     with open(path, "w") as f:
         f.write("x1,z1,x2,z2,label,BC_type,value,mu_minus,mu_plus\n")

@@ -106,3 +106,51 @@ def test_linear_pressure_in_a_disk():
         ex = np.where((r2 < 1)[:, None], ex_in, ex_out)
         errs.append(np.abs(u - ex).max())
     assert errs[1] < 2e-4 and errs[1] < errs[0] / 3.5
+
+
+# ----------------------------------------------------------------------------
+# Dirichlet-to-Neumann map of a viscous zone
+# ----------------------------------------------------------------------------
+
+
+def _node_average(n, closed):
+    """Ramp values of a field from its element-centre values (node = mean of its elements)."""
+    Q = np.zeros((2 * n, n))
+    for e in range(n):
+        nxt, prv = (e + 1) % n if closed else min(e + 1, n - 1), (e - 1) % n if closed else max(e - 1, 0)
+        Q[2 * e, [e, nxt]] += 0.5
+        Q[2 * e + 1, [e, prv]] += 0.5
+    return Q
+
+
+def test_dtn_of_a_disk():
+    """P = x and x^2 - y^2 in the unit disk (a boundary of logarithmic capacity 1, where the single layer is
+    degenerate without the zero-flux row): second order, 9.5e-3, 2.4e-3, 6.0e-4 for P = x."""
+    from bemcs.pressure_layer import dtn
+    errs = []
+    for n in (32, 64):
+        els = _disk(n)
+        xc, yc, nx, ny = els.x_centers, els.y_centers, els.x_normals, els.y_normals
+        d = 1e-9 * els.lengths
+        D = dtn(els, -np.ones(n), _node_average(n, True), np.repeat(np.eye(n), 2, axis=0), xc - d * nx, yc - d * ny,
+                closed=True)
+        errs.append((np.abs(D @ xc - nx).max(), np.abs(D @ (xc**2 - yc**2) - 2 * (xc * nx - yc * ny)).max()))
+    assert errs[1][0] < 3e-3 and errs[1][1] < 3e-2 and errs[1][0] < errs[0][0] / 3.5
+
+
+def test_dtn_of_an_open_boundary():
+    """P = Re 1/(z - i) below a truncated line: dP/dy on the line, second order (2.0e-2, 5.2e-3, 1.3e-3 for
+    h = 0.1, 0.05, 0.025)."""
+    from bemcs.pressure_layer import dtn
+    errs = []
+    for h in (0.1, 0.05):
+        xs = np.arange(-20.0, 20.0 + 1e-9, h)
+        n = len(xs) - 1
+        els = _els(xs[:-1], 0 * xs[:-1], xs[1:], 0 * xs[1:])
+        xc = els.x_centers
+        D = dtn(els, -np.ones(n), _node_average(n, False), np.repeat(np.eye(n), 2, axis=0), xc, np.full(n, -1e-9 * h),
+                closed=True)
+        q, qex = D @ (xc / (xc**2 + 1)), 2 * xc / (xc**2 + 1) ** 2
+        mid = np.abs(xc) < 3
+        errs.append(np.abs(q[mid] - qex[mid]).max() / np.abs(qex).max())
+    assert errs[1] < 8e-3 and errs[1] < errs[0] / 3.5

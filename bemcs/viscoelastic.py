@@ -131,6 +131,12 @@ class ViscoelasticOperator:
         Their rigid motion is held at zero, so displacements of a free body are defined up to it.
     """
 
+    def __new__(cls, mesh=None, *, geometry="antiplane", **kw):
+        if cls is ViscoelasticOperator and geometry == "planestrain":
+            from .viscoelastic_ps import PlaneStrainViscoelasticOperator
+            return super().__new__(PlaneStrainViscoelasticOperator)
+        return super().__new__(cls)
+
     def __init__(self, mesh, *, geometry="antiplane", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
                  driven=None):
         if geometry != "antiplane":
@@ -282,7 +288,7 @@ class ViscoelasticOperator:
     def input_vector(self, values, resultants=None):
         """Inputs (the columns of G) from an array shaped like `mesh.bc_value` (n_els, 2), or (n_els,), followed
         by the resultants of the driven bodies (default: the given force / torque values)."""
-        v = np.asarray(values, float)
+        v = np.zeros((self.mesh.n_els, 2)) if values is None else np.asarray(values, float)
         if v.ndim == 1:
             v = np.stack((v, np.zeros_like(v)), axis=1)
         nb = self._n_bc

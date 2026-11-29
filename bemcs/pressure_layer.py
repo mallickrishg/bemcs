@@ -238,3 +238,61 @@ def element_kernels_pressure(x_obs, y_obs, els, *, mu, nu):
                 S[:, 2 * e + j, 1, k] = lam * th + 2 * mu * G[1, 1]
                 S[:, 2 * e + j, 2, k] = mu * (G[0, 1] + G[1, 0])
     return U, S
+
+
+# ----------------------------------------------------------------------------
+# scalar Laplace layers and the Dirichlet-to-Neumann map of a viscous zone
+# ----------------------------------------------------------------------------
+
+
+def laplace_element_integrals(x_obs, y_obs, els):
+    """Scalar single and double layer of the linear ramps on every element: SL[o, 2e + j] = integral of
+    ramp_j G, DL[o, 2e + j] = integral of ramp_j dG/dn' (element normal n'), G = -ln r / (2 pi)."""
+    xo, yo = np.asarray(x_obs, float).ravel(), np.asarray(y_obs, float).ravel()
+    n = len(els.x_centers)
+    SL, DL = np.zeros((xo.size, 2 * n)), np.zeros((xo.size, 2 * n))
+    for e in range(n):
+        cs, sn = np.cos(els.angles[e]), np.sin(els.angles[e])
+        w = els.half_lengths[e]
+        dx, dy = xo - els.x_centers[e], yo - els.y_centers[e]
+        x, y = cs * dx + sn * dy, -sn * dx + cs * dy
+        tiny = 1e-14 * w
+        y = np.where(np.abs(y) < tiny, np.where(y < 0, -tiny, tiny), y)
+
+        def prim(t):  # integrals in t = x - s of ln r, t ln r, 1/r^2 * y, t/r^2
+            r2 = t * t + y * y
+            lnr = 0.5 * np.log(r2)
+            at = np.arctan(t / y)
+            return t * lnr - t + y * at, r2 / 2 * lnr - t * t / 4, at, lnr  # A, B, y*D, E
+        hi, lo = prim(x + w), prim(x - w)
+        A, B, yD, E = (h - l for h, l in zip(hi, lo))
+        for j, (ca, cb) in enumerate(((0.5, 0.5 / w), (0.5, -0.5 / w))):  # density ca + cb s = (ca + cb x) - cb t
+            al, be = ca + cb * x, cb
+            SL[:, 2 * e + j] = -(al * A - be * B) / (2 * np.pi)
+            DL[:, 2 * e + j] = (al * yD - be * y * E) / (2 * np.pi)  # dG/dn' = r_y / (2 pi r^2)
+    return SL, DL
+
+
+def dtn(els, sides, Qp, Qq, x_in, y_in, closed=False):
+    """Dirichlet-to-Neumann map of a harmonic field P in a zone bounded by elements `els` (the zone on side
+    `sides[e]` of element e: -1 or +1). Qp (2 n_els, n_pts) gives the ramp values of P on the elements from
+    its values at n_pts points; Qq (2 n_els, n_pts) the ramp values of q = dP/dn_out from n_pts unknowns,
+    and it must be injective (piecewise constant per element, or trapezoids: an averaging of point values
+    to nodes cannot see a checkerboard, which makes the first-kind equation singular). (x_in, y_in) are the
+    points moved just inside the zone. Green's identity at the inner points, P = int G q - int P dG/dn_out
+    (n_out out of the zone), gives the unknowns: returns D (n_pts, n_pts), q = D P.
+
+    A bounded (`closed`) zone adds the compatibility row: the integral of q over its boundary is zero. It also
+    removes the degenerate single layer of a boundary of logarithmic capacity 1 (a unit circle), where a
+    constant density has no potential inside. An unbounded zone is truncated at the ends of its boundary."""
+    SL, DL = laplace_element_integrals(x_in, y_in, els)
+    s = np.repeat(-np.asarray(sides, float), 2)  # n_out = -side * n
+    A = SL @ Qq
+    Bm = np.eye(Qp.shape[1]) + (DL * s[None, :]) @ Qp
+    if closed:
+        wq = np.repeat(np.asarray(els.lengths, float) / 2, 2) @ Qq  # integral of q
+        scale = np.abs(A).max() / max(np.abs(wq).max(), 1e-300)
+        A = np.vstack([A, scale * wq])
+        Bm = np.vstack([Bm, np.zeros((1, Bm.shape[1]))])
+        return np.linalg.lstsq(A, Bm, rcond=None)[0]
+    return np.linalg.solve(A, Bm)

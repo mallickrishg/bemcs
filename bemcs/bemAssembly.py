@@ -4264,7 +4264,8 @@ def _fault_term_kernels(mesh, xo, yo, *, geometry, mu, nu, g, use_numba=None):
 
 
 def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
-             proximity_tol=0.1, background=None, kink_offset=0.5, _stacklevel=3, _row_type=None, gravity=None):
+             proximity_tol=0.1, background=None, kink_offset=0.5, _stacklevel=3, _row_type=None, gravity=None,
+             _robin=True):
     """Linear system A x = b for a mesh with boundary conditions (see `solve`).
 
     Returns (A, b, rows) with rows a dict of per-row arrays: element, component,
@@ -4418,7 +4419,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                     mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
                     gn = (nx[i] if c == 0 else ny[i]) if nodal else (R[0, c] * nx[i] + R[1, c] * ny[i])
                     row = row - mu / mu_opp * g * drho[e] * gn * flat(U, i, 1)
-            if gravity is not None and t in ("t", "t_local") and robin[e] != 0:
+            if gravity is not None and _robin and t in ("t", "t_local") and robin[e] != 0:
                 # true traction of the modified stress plus chi n = the physical traction (note 4.2)
                 dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
                 row = row + robin[e] * g * dirn * flat(Ur, i, 1)
@@ -4437,7 +4438,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                     rhs -= mu_side[i] / mu * t_bg[i, c]
                 elif t == "t_local":
                     rhs -= mu_side[i] / mu * tl_bg[i, c]
-                if gravity is not None and t in ("t", "t_local") and robin[e] != 0:
+                if gravity is not None and _robin and t in ("t", "t_local") and robin[e] != 0:
                     dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
                     rhs -= robin[e] * g * dirn * uy_bg_r[i]
                 if gravity is not None and t == "h" and pe == 2 and drho[e] != 0:
@@ -4459,7 +4460,10 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             rows["y"].append(rec["y"][i])
             rows["_point"].append(i)
     rows["_sample"] = {"x": xo, "y": yo, "nx": nx, "ny": ny, "sx": sx, "sy": sy, "mu_side": mu_side,
-                       "nodal": rec["nodal"] if len(colloc) else np.zeros(0), "side": side, "mu": mu}
+                       "nodal": rec["nodal"] if len(colloc) else np.zeros(0), "side": side, "mu": mu,
+                       "L": L, "owner": colloc}
+    if gravity is not None:
+        rows["_sample"].update({"robin_x": rx, "robin_y": ry, "gravity": gravity})
     if "slip" in mesh.kinds and mesh.basis["slip"] == "quadratic" and _row_type is None:
         Ac, info = mesh.continuity_operator(geometry=geometry)
         A.extend(Ac)
