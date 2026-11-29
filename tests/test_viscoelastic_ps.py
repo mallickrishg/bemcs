@@ -87,3 +87,66 @@ def test_plane_strain_needs_nu():
                       rheology={"eta_minus": 1.0})
     with pytest.raises(ValueError, match="needs nu"):
         bemcs.ViscoelasticOperator(mesh, geometry="planestrain")
+
+
+# ----------------------------------------------------------------------------
+# gravity: a Maxwell tank (G2) and an elastic plate over a Maxwell layer (G4)
+# ----------------------------------------------------------------------------
+# A closed tank (roller walls, clamped bottom, free loaded top) fits a cos kx mode exactly; the reference is
+# the Fourier propagator of the layers with the correspondence principle (Maxwell shear modulus, fixed bulk
+# modulus), inverted with Talbot. The surface sinks toward the isostatic value -q / (rho g).
+
+W_T, D_T, RHO, G_ = 4.0, 3.0, 1.0, 1.0
+
+
+def _tank_reference(times, H, nu=0.25, mu=1.0, eta=1.0, g=G_):
+    k = np.pi / W_T
+    K = mu * 2 * (1 + nu) / (3 * (1 - 2 * nu))
+
+    def M(mut):
+        lam = K - 2 * mut / 3
+        c = lam + 2 * mut
+        return mp.matrix([[0, k, 1 / mut, 0], [-lam * k / c, 0, 0, 1 / c],
+                          [k * (c * k - lam * lam * k / c), 0, 0, k * lam / c], [0, 0, -k, 0]])
+
+    def V0(mut_lower):
+        Y = mp.expm(M(mut_lower) * (D_T - H)) * mp.matrix([[0, 0], [0, 0], [1, 0], [0, 1]])
+        if H > 0:
+            Y = mp.expm(M(mp.mpf(mu)) * H) * Y
+        A = mp.matrix([[Y[2, 0], Y[2, 1]], [Y[3, 0] + RHO * g * Y[1, 0], Y[3, 1] + RHO * g * Y[1, 1]]])
+        return (Y * mp.lu_solve(A, mp.matrix([0, -1])))[1]
+    with mp.workdps(20):
+        return np.array([float(mp.invertlaplace(lambda s: V0(mu * s / (s + mu / eta)) / s, t, method="talbot"))
+                         for t in times]), k
+
+
+def _viscous_tank(h, H):
+    """The tank of test_gravity, uniform density 1, Maxwell (eta = 1) below depth H (the whole tank for H = 0)."""
+    from test_gravity import _tank
+    mesh0, _ = _tank(W_T, D_T, max(H, 0.5), RHO, RHO, h)
+    lab = np.asarray(mesh0.labels)
+    keep = np.ones(mesh0.n_els, bool) if H > 0 else lab == "s"
+    from meshes import _els
+    e0 = mesh0.els
+    els = _els(*(np.asarray(v)[keep] for v in (e0.x1, e0.y1, e0.x2, e0.y2)))
+    lab, inter = lab[keep], lab[keep] == "f"
+    below = np.ones(len(lab), bool) if H == 0 else els.y_centers < -H - 1e-9
+    return bemcs.Mesh(els, labels=lab, bc_type=mesh0.bc_type[keep], bc_value=mesh0.bc_value[keep], mu_minus=1.0,
+                      mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"} if inter.any() else {"slip": "hat"},
+                      rheology={"eta_minus": np.where(inter | below, 1.0, np.inf),
+                                "eta_plus": np.where(below & ~inter, 1.0, np.inf)},
+                      density={"rho_minus": np.full(len(lab), RHO), "rho_plus": np.where(inter, RHO, 0.0)})
+
+
+@pytest.mark.parametrize("H, h, tol", [(0.0, 0.1, 6e-3), (0.5, 0.1, 3e-3)])
+def test_tank_with_gravity_relaxes_toward_isostasy(H, h, tol):
+    """G2 (H = 0, the whole tank Maxwell): 0.6 % at h = 0.2, 0.4 % at h = 0.1. G4 (an elastic layer of thickness
+    0.5 over Maxwell): 0.1 %. A small positive eigenvalue sits at the corners of the viscous zone (G2 1.6e-3 then
+    1.0e-3, G4 7.7e-3 then 5.2e-3 for h = 0.1, 0.05): a slow spurious growth that falls with h."""
+    times = [0.5, 2.0, 8.0]
+    ref, k = _tank_reference(times, H)
+    mesh = _viscous_tank(h, H)
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=0.25, gravity={"g": G_})
+    xo, yo = np.array([0.5]), np.array([-1e-6])
+    u = ve.elastic_displacement(xo, yo)[:, 1] + ve.displacement_change(ve.initial_state(), times, xo, yo)[:, 0, 1]
+    np.testing.assert_allclose(u, ref * np.cos(k * 0.5), rtol=tol)

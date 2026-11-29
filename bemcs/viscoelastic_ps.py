@@ -109,7 +109,9 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         visc = {s: np.isfinite(rh["eta_" + k]) for s, k in ((-1, "minus"), (1, "plus"))}
         labels = np.asarray(mesh.labels)
         bc = mesh.bc_type
-        is_t = np.isin(bc, ("t", "t_local")).all(axis=1)
+        # boundary slip elements (traction and displacement conditions, no prescribed slip): a free surface, a
+        # wall; their material side carries the states. Prescribed-slip elements on viscous material are faults.
+        is_t = (labels == "s") & np.isin(bc, ("t", "t_local", "u", "u_local")).all(axis=1)
         faults = np.flatnonzero((labels == "s") & ~is_t & (visc[-1] | visc[1]))
         if len(faults):
             raise NotImplementedError(f"slip element(s) {faults[:10].tolist()} have a viscous side: faults inside "
@@ -161,12 +163,10 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             t = typ[rr[0]]
             if t == "h":
                 sides = [s for s in (-1, 1) if visc[s][e]]
-            elif t in ("t", "t_local") and is_t[e]:
+            elif is_t[e]:
                 m = _material_side(mesh, e, side)
                 sides = [m] if visc[m][e] else []
-            elif t in ("t", "t_local", "u", "u_local") and (visc[-1][e] or visc[1][e]) and labels[e] == "s":
-                raise NotImplementedError(f"element {e}: mixed or displacement conditions on a viscous boundary "
-                                          "are not implemented in plane strain")
+                t = "b"  # a boundary point: tractions and/or displacements prescribed per component
             else:
                 sides = []
             if sides:
@@ -209,7 +209,17 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         # pressure layer: zones of viscous material, their DtN maps, and the layer densities per unit P_k
         Ddbl, Dsgl, src_els = self._pressure_layer_densities(mesh, rows, pts, entries, visc, is_t, side, dr)
         sub_src = _ba._subset_els(mesh.els, np.asarray(src_els, int))
-        Upl, Spl = _pl.element_kernels_pressure(smp["x"], smp["y"], sub_src, mu=self.mu0, nu=nu)
+        # the layer's line force mu0 [P] n makes the reference traction jump across a viscous free surface: its
+        # rows (sampled on the element, where slip alone leaves the traction continuous) read the layer on the
+        # material side
+        px, py = np.array(smp["x"], float), np.array(smp["y"], float)
+        zone_slip = {int(e) for e in src_els if labels[e] == "s"}
+        for i, e in enumerate(smp["owner"]):
+            if int(e) in zone_slip:
+                off = _material_side(mesh, int(e), side) * dr * smp["L"][i]
+                px[i] += off * smp["nx"][i]
+                py[i] += off * smp["ny"][i]
+        Upl, Spl = _pl.element_kernels_pressure(px, py, sub_src, mu=self.mu0, nu=nu)
         Ue = np.einsum("osc,sk->ock", Upl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Upl[..., 1], Dsgl)
         Se = np.einsum("osc,sk->ock", Spl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Spl[..., 1], Dsgl)
         Ur = None
@@ -243,9 +253,11 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                     k = by_point_side.get((p, side))
                     if k is not None:  # + mu0 kappa P_side n,  P = pi / mu
                         Rr[r, 2 * n_r + k] += self.mu0 * kappa / mu_k[k] * (proj @ n_vec)
-                else:  # traction row on the material side m: rho - pi n
+                else:  # a traction component on the material side m: rho - pi n (displacement rows: nothing)
+                    if typ[r] not in ("t", "t_local"):
+                        continue
                     k = [kk for (pp, s), kk in by_point_side.items() if pp == p][0]
-                    if t == "t":
+                    if typ[r] == "t":
                         proj = np.eye(2)[c]
                     else:
                         proj = np.array([smp["sx"][i], smp["sy"][i]]) if c == 0 else n_vec
