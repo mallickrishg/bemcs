@@ -3970,18 +3970,22 @@ def _warn_pinned_force_nodes(mesh, stacklevel=3):
         for ramp, p in ((1, ends[0]), (0, ends[1])):
             other = ends[1] if ramp == 1 else ends[0]
             at.setdefault(p, []).append((2 * e + ramp, is_break(other)))
-    # an uncovered interior node next to a break (next to a tapered tip it is harmless)
+    # an uncovered interior node next to a break (next to a tapered tip it is harmless), or anywhere on a
+    # closed loop (an odd loop without breaks: the stride-2 patches cannot wrap)
+    closed_els = {int(e) for chain, closed in _chains(sub) if closed for e in chain}
     pinned = [p for p, rows in at.items() if len(rows) == 2 and not covered[[r for r, _ in rows]].any()
-              and any(b for _, b in rows)]
+              and (any(b for _, b in rows) or all(r // 2 in closed_els for r, _ in rows))]
     if pinned:
         shown = ", ".join(f"({x:.4g}, {y:.4g})" for x, y in pinned[:5])
         more = f", ... ({len(pinned)} nodes)" if len(pinned) > 5 else ""
         warnings.warn(
             f"the force trapezoids leave interior node(s) {shown}{more} uncovered: the force density is "
             "pinned to zero there. This happens in a segment between two break points (junctions, fault "
-            "crossings, open ends) with an even number of elements. Use an odd number of elements between "
-            "break points (refine by a factor 3 to keep it odd), a force connectivity that covers every "
-            "interior node, or the nodal force basis.",
+            "crossings, open ends) with an even number of elements, and on a closed loop (no break points) "
+            "with an odd number of elements. Use an odd number of elements between break points (refine by a "
+            "factor 3 to keep it odd), an even number on a closed loop, a force connectivity that covers every "
+            "interior node, or the nodal force basis. A pinned node on a smooth interface costs several "
+            "per cent (a soft core in a disk: 4 to 7 %).",
             PinnedForceWarning,
             stacklevel=stacklevel,
         )
@@ -4137,24 +4141,171 @@ def _warn_close_collocation(mesh, rec, tol, stacklevel=3):
 # ----------------------------------------------------------------------------
 
 
+G_SI = 6.674e-11  # gravitational constant, SI units
+
+
 def _check_gravity(gravity, geometry, mesh):
-    """Validated gravity dict, or None. Flat gravity: {"g": g}, acceleration g > 0 along -y."""
+    r"""Validated gravity dict, or None (note 4.1, 5.6).
+
+    - Flat: {"g": g}, acceleration g > 0 along -y.
+    - Circular: {"center": (xc, yc), "g": g, "self_gravity": False, "G": 6.674e-11}, acceleration towards the
+      centre. `g` is a number (uniform), a callable g(r), or "self": the field of the mesh densities,
+      g(r) = 2 G m(r) / r with m(r) the mass per unit length inside radius r (circular layering about the
+      centre). `self_gravity` adds the potential of the Eulerian surface mass of the density surfaces. `G`
+      (gravitational constant, in the units of the mesh) is needed for "self" and for self-gravity.
+
+    The returned dict carries "kind" ("flat" or "radial") and, for radial, "gfun" (the profile); it passes
+    through unchanged when checked again."""
     if gravity is None:
         return None
     if geometry != "planestrain":
         raise ValueError("gravity applies to plane strain only (antiplane motion has no vertical component)")
-    gravity = dict(gravity)
-    unknown = set(gravity) - {"g"}
-    if unknown:
-        raise ValueError(f"gravity keys: 'g' (flat gravity along -y), got {sorted(unknown)}; circular gravity is "
-                         "stage 8 of viscoelastic_theory.md")
-    g = float(gravity.get("g", np.nan))
-    if not (np.isfinite(g) and g > 0):
-        raise ValueError("gravity needs 'g' > 0 (the acceleration, along -y)")
     if mesh.density is None:
         raise ValueError("gravity needs the densities: Mesh(..., density=table) or Mesh.from_csv(..., "
                          "density='density.csv'), columns element, side, rho")
-    return {"g": g}
+    gravity = dict(gravity)
+    if "kind" in gravity:  # already checked
+        return gravity
+    if "center" not in gravity:
+        unknown = set(gravity) - {"g"}
+        if unknown:
+            raise ValueError(f"flat gravity takes 'g' only (along -y), got {sorted(unknown)}; circular gravity needs "
+                             "'center' (and optionally 'self_gravity', 'G')")
+        g = gravity.get("g", np.nan)
+        g = float(g) if not isinstance(g, str) and not callable(g) else np.nan
+        if not (np.isfinite(g) and g > 0):
+            raise ValueError("flat gravity needs 'g' > 0 (the acceleration, along -y)")
+        return {"kind": "flat", "g": g}
+    unknown = set(gravity) - {"center", "g", "self_gravity", "G"}
+    if unknown:
+        raise ValueError(f"circular gravity keys: 'center', 'g', 'self_gravity', 'G'; got {sorted(unknown)}")
+    xc, yc = (float(v) for v in gravity["center"])
+    g = gravity.get("g", "self")
+    self_gravity = bool(gravity.get("self_gravity", False))
+    G = float(gravity.get("G", G_SI))
+    if not (np.isfinite(G) and G > 0):
+        raise ValueError("'G' (the gravitational constant) must be > 0")
+    if isinstance(g, str):
+        if g != "self":
+            raise ValueError(f"'g' is a number, a callable g(r) or \"self\", got {g!r}")
+        gfun = _self_gravity_profile(mesh, xc, yc, G)
+    elif callable(g):
+        gfun = g
+    else:
+        g0 = float(g)
+        if not (np.isfinite(g0) and g0 > 0):
+            raise ValueError("circular gravity needs 'g' > 0 (towards the centre), a callable or \"self\"")
+        gfun = lambda r, g0=g0: np.full(np.shape(r), g0)  # noqa: E731
+    return {"kind": "radial", "center": (xc, yc), "g": g, "gfun": gfun, "self_gravity": self_gravity, "G": G}
+
+
+def _self_gravity_profile(mesh, xc, yc, G, n_r=2000, n_rays=8):
+    """g(r) = 2 G m(r) / r of the mesh densities about (xc, yc): the density is sampled along rays (averaged
+    over them), m(r) = integral of 2 pi r rho, constant beyond the mesh."""
+    els = mesh.els
+    rmax = float(np.max(np.hypot(np.r_[els.x1, els.x2] - xc, np.r_[els.y1, els.y2] - yc)))
+    r = np.linspace(0.0, rmax, n_r + 1)
+    rm = 0.5 * (r[1:] + r[:-1])
+    th = (np.arange(n_rays) + 0.5) * 2 * np.pi / n_rays
+    rho = mesh.density_at((xc + rm[:, None] * np.cos(th)).ravel(),
+                          (yc + rm[:, None] * np.sin(th)).ravel()).reshape(len(rm), n_rays).mean(axis=1)
+    m = np.r_[0.0, np.cumsum(2 * np.pi * rm * rho * np.diff(r))]
+
+    def gfun(rr):
+        rr = np.asarray(rr, float)
+        mm = np.interp(rr, r, m)  # m(rmax) beyond the mesh
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(rr > 0, 2 * G * mm / np.where(rr > 0, rr, 1.0), 0.0)
+    return gfun
+
+
+def _gravity_field(gravity, x, y):
+    """(g, ex, ey) at points: the acceleration magnitude and the unit vector e (up, or radial out): gravity
+    is -g e."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    if gravity["kind"] == "flat":
+        return np.full(x.shape, gravity["g"]), np.zeros(x.shape), np.ones(x.shape)
+    xc, yc = gravity["center"]
+    dx, dy = x - xc, y - yc
+    r = np.hypot(dx, dy)
+    rs = np.where(r > 0, r, 1.0)
+    return np.asarray(gravity["gfun"](r), float) * np.ones(x.shape), dx / rs, dy / rs
+
+
+def _self_gravity_setup(mesh, gravity, dr=1e-9):
+    r"""Geometry of the self-gravity potential (note 4.4), or None when it is off.
+
+    phi_1(x) = 2 G \oint sigma_m ln|x - xi| ds with the Eulerian surface mass sigma_m = -[rho u_n] on the
+    density surfaces: elements whose sides differ in density. A fault inside uniform density carries none, even
+    when it opens: its gravity law (no sigma' jump, note 4.2) treats the gap as filled with the surrounding
+    material at its hydrostatic pressure. sigma_m is sampled at the element centres on both faces (offset dr L) and carried on linear ramps
+    (trapezoids) whose node values are the mean of the centre values of the elements of the same surface
+    (the same pair of densities) meeting there, so the layer has no jumps at nodes. The neglected volume
+    density change -rho div u (note 4.6) enters only through its total, which mass conservation sets to minus
+    the total surface mass: a point mass at the centre, so phi_1 has no logarithmic tail (and no dependence on
+    the length unit).
+
+    Returns a dict: "elements", the centre points "xm", "ym", "xp", "yp" (- and + faces), "rho_m", "rho_p",
+    "nx", "ny", "Q" (ramp node values from centre values) and "phi(x, y)" giving the (n_obs, n_d) map from the
+    centre values of sigma_m to phi_1."""
+    if gravity is None or gravity["kind"] != "radial" or not gravity["self_gravity"]:
+        return None
+    rm, rp = np.asarray(mesh.density["rho_minus"], float), np.asarray(mesh.density["rho_plus"], float)
+    d = np.flatnonzero(~np.isclose(rm, rp, rtol=1e-12, atol=0))
+    if not len(d):
+        return None
+    els = mesh.els
+    xc, yc = np.asarray(els.x_centers, float)[d], np.asarray(els.y_centers, float)[d]
+    nx, ny = np.asarray(els.x_normals, float)[d], np.asarray(els.y_normals, float)[d]
+    off = dr * np.asarray(els.lengths, float)[d]
+    key = {}
+    for k, e in enumerate(d):
+        grp = (round(min(rm[e], rp[e]), 12), round(max(rm[e], rp[e]), 12))
+        for p in ((els.x2[e], els.y2[e]), (els.x1[e], els.y1[e])):
+            key.setdefault((round(float(p[0]), 10), round(float(p[1]), 10), grp), []).append(k)
+    Q = np.zeros((2 * len(d), len(d)))
+    for k, e in enumerate(d):
+        grp = (round(min(rm[e], rp[e]), 12), round(max(rm[e], rp[e]), 12))
+        for j, p in enumerate(((els.x2[e], els.y2[e]), (els.x1[e], els.y1[e]))):
+            nb = key[(round(float(p[0]), 10), round(float(p[1]), 10), grp)]
+            Q[2 * k + j, nb] += 1.0 / len(nb)
+    sub = _subset_els(els, d)
+    G = gravity["G"]
+    cx, cy = gravity["center"]
+    mass = np.repeat(0.5 * np.asarray(els.lengths, float)[d], 2) @ Q  # total surface mass per centre value
+
+    def phi(x, y):
+        from .pressure_layer import laplace_element_integrals
+        x, y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
+        SL, _ = laplace_element_integrals(x, y, sub)  # integral of ramp * (-ln r / 2 pi)
+        r = np.maximum(np.hypot(x - cx, y - cy), 1e-300)
+        # the volume density change -rho div u is neglected with its weight (note 4.6), except its total, minus
+        # the surface mass: placed at the centre, so the anomaly is zero and phi_1 has no logarithmic tail
+        return -4 * np.pi * G * SL @ Q - 2 * G * np.log(r)[:, None] * mass[None, :]
+    return {"elements": d, "xm": xc - off * nx, "ym": yc - off * ny, "xp": xc + off * nx, "yp": yc + off * ny,
+            "rho_m": rm[d], "rho_p": rp[d], "nx": nx, "ny": ny, "Q": Q, "phi": phi}
+
+
+def _surface_mass(sg, Um, Up):
+    """Centre values of sigma_m = -(rho_+ u_n+ - rho_- u_n-) from displacement kernels on the two faces,
+    shaped (n_d, n_src, 2, ...) with the displacement component on axis 2: returns (n_d, n_src * ...)."""
+    n = Um.shape[0]
+
+    def un(K):
+        return sg["nx"][:, None] * K[:, :, 0].reshape(n, -1) + sg["ny"][:, None] * K[:, :, 1].reshape(n, -1)
+    return -(sg["rho_p"][:, None] * un(Up) - sg["rho_m"][:, None] * un(Um))
+
+
+def _chi_rows(field, U, phi=None, sigma=None):
+    """g u_e + phi_1 per point (the modified-stress offset chi divided by the density), from displacement
+    kernels U shaped (n_pts, n_src, 2, ...); field = (g, ex, ey) at the points, phi the (n_pts, n_d) map of
+    `_self_gravity_setup` at those points and sigma the surface mass rows of the same sources."""
+    g, ex, ey = field
+    n = U.shape[0]
+    out = g[:, None] * (ex[:, None] * U[:, :, 0].reshape(n, -1) + ey[:, None] * U[:, :, 1].reshape(n, -1))
+    if phi is not None and sigma is not None:
+        out = out + phi @ sigma
+    return out
 
 
 class GravityGeometryWarning(UserWarning):
@@ -4166,8 +4317,10 @@ class GravityGeometryWarning(UserWarning):
     density boundaries level, or support steep ones with a normal displacement condition."""
 
 
-def _warn_gravity_geometry(mesh, stacklevel):
-    """GravityGeometryWarning for bare density-interface tips and steep free density boundaries."""
+def _warn_gravity_geometry(mesh, gravity, stacklevel):
+    """GravityGeometryWarning for bare density-interface tips, density boundaries that are not level (flat) or
+    not circular about the centre (radial) and free, a centre outside material, and self-gravity on an
+    unbounded material region."""
     _, robin, _, drho = _gravity_roles(mesh)
     els = mesh.els
     dom = mesh.domain(geometry="planestrain")
@@ -4185,8 +4338,37 @@ def _warn_gravity_geometry(mesh, stacklevel):
     steep_cut = np.cos(np.deg2rad(30.0))
     normal_free = np.array([(bc[1] == "t_local") or (bc[0] == "t" and bc[1] == "t") or bc[1] == "t"
                             for bc in mesh.bc_type])
-    steep = np.flatnonzero((np.abs(np.asarray(els.y_normals)) < steep_cut)
-                           & ((drho != 0) | ((robin != 0) & normal_free)))
+    _, ex, ey = _gravity_field(gravity, els.x_centers, els.y_centers)
+    cos_ne = np.abs(ex * np.asarray(els.x_normals) + ey * np.asarray(els.y_normals))
+    steep = np.flatnonzero((cos_ne < steep_cut) & ((drho != 0) | ((robin != 0) & normal_free)))
+    radial = gravity["kind"] == "radial"
+    if radial:
+        xc, yc = gravity["center"]
+        if mesh.density_at(np.array([xc]), np.array([yc]))[0] <= 0:
+            warnings.warn(f"the gravity centre ({xc:.4g}, {yc:.4g}) is not inside material: a radial background "
+                          "field is hydrostatic only for a body layered in circles about its centre, which should "
+                          "lie inside a bounded material region.", GravityGeometryWarning, stacklevel=stacklevel + 1)
+        if isinstance(gravity["g"], str):  # "self": the profile assumes circular layering
+            off = np.flatnonzero((cos_ne < np.cos(np.deg2rad(10.0))) & ((drho != 0) | (robin != 0))
+                                 & ~np.isin(np.arange(mesh.n_els), steep))
+            if len(off):
+                warnings.warn(f"g='self' assumes density boundaries that are circles about the centre; element(s) "
+                              f"{off[:10].tolist()} deviate from that by more than 10 degrees, so the profile g(r) "
+                              "of the mesh densities is not their field. Give g(r) explicitly or centre the circles.",
+                              GravityGeometryWarning, stacklevel=stacklevel + 1)
+        if gravity["self_gravity"]:
+            dom = mesh.domain(geometry="planestrain")
+            unb = {r.index for r in dom.regions if not r.bounded}
+            dens = False
+            for (e, sd), r in dom.region_of.items():
+                if r in unb and (mesh.density["rho_minus"][e] if sd < 0 else mesh.density["rho_plus"][e]) > 0:
+                    dens = True
+                    break
+            if dens:
+                warnings.warn("self-gravity on an unbounded material region: the truncated mesh does not conserve "
+                              "the anomalous mass, so the logarithmic potential has a spurious far-field part "
+                              "(note 4.3). Close the body, or switch self-gravity off.", GravityGeometryWarning,
+                              stacklevel=stacklevel + 1)
     rm, rp = mesh.density["rho_minus"], mesh.density["rho_plus"]
     is_s = np.asarray(mesh.labels) == "s"
     has_s = np.isin(mesh.bc_type, ("s",)).any(axis=1)
@@ -4201,20 +4383,24 @@ def _warn_gravity_geometry(mesh, stacklevel):
     one_sided = np.flatnonzero(is_s & has_s & ((rm > 0) != (rp > 0)))
     if len(one_sided):
         warnings.warn(f"prescribed-slip element(s) {one_sided[:10].tolist()} have density on one side only: gravity "
-                      "adds no term there (the fault term needs material on both sides).", GravityGeometryWarning,
+                      "adds no term there (a slip element is either inside uniform material, with no term, or a traction boundary).",
+                      GravityGeometryWarning,
                       stacklevel=stacklevel + 1)
     if tips:
         shown = ", ".join(f"element {e} at ({p[0]:.4g}, {p[1]:.4g})" for e, p in tips[:4])
-        warnings.warn(f"density interface(s) end at a bare tip: {shown}{' ...' if len(tips) > 4 else ''}. Flat gravity "
-                      "assumes a hydrostatic background with level density boundaries; a bare end implies a vertical "
-                      "density step there, which is not hydrostatic, and the truncated solution can drift near it. "
+        warnings.warn(f"density interface(s) end at a bare tip: {shown}{' ...' if len(tips) > 4 else ''}. Gravity "
+                      "assumes a hydrostatic background with level (or, radial, circular) density boundaries; a bare "
+                      "end implies a density step along the gravity direction there, which is not hydrostatic, and "
+                      "the truncated solution can drift near it. "
                       "Close the interface on other elements (walls, the surface).", GravityGeometryWarning,
                       stacklevel=stacklevel + 1)
     if len(steep):
-        warnings.warn(f"density boundary element(s) {steep[:10].tolist()}{' ...' if len(steep) > 10 else ''} are steeper "
-                      "than 30 degrees with a free normal traction. Flat gravity assumes a hydrostatic background with "
-                      "level density boundaries; a steep free one cannot carry the background pressure difference. "
-                      "Keep density boundaries level, or support steep ones with a normal displacement condition.",
+        what = "circles about the centre" if radial else "level"
+        warnings.warn(f"density boundary element(s) {steep[:10].tolist()}{' ...' if len(steep) > 10 else ''} are more "
+                      f"than 30 degrees from {what}, with a free normal traction. Gravity assumes a hydrostatic "
+                      f"background with density boundaries normal to gravity ({what}); such a free boundary cannot "
+                      "carry the background pressure difference. Keep density boundaries normal to gravity, or "
+                      "support these with a normal displacement condition.",
                       GravityGeometryWarning, stacklevel=stacklevel + 1)
 
 
@@ -4225,13 +4411,18 @@ def _same_region_both_sides(mesh):
 
 
 def _gravity_roles(mesh):
-    """Per element: the fault-term density, the Robin coefficient and the side whose displacement it uses for
-    traction slip elements (0: on the element, the mean of the two faces), and the density jump of force
-    elements. The fault term (and the crack Robin term) belongs to slip elements inside material: prescribed-
-    slip faults, and traction or displacement elements with equal non-zero density whose two sides face the
-    same region (a crack in a body). A boundary between regions with equal densities on both sides gets
-    neither: it has no density contrast (`_warn_gravity_geometry` flags it, since its outside is usually
-    meant to be void or an ocean)."""
+    """Per element: the density of slip elements inside uniform material (prescribed-slip faults, and traction
+    or displacement elements with equal non-zero density whose two sides face the same region: a crack in a
+    body), the Robin coefficient and the side whose displacement it uses for traction elements between
+    different densities, and the density jump of force elements.
+
+    Slip elements inside uniform material carry no gravity term (note 4.2): the faces of a fault meet material
+    from a depth that differs by the slip, whose prestress difference rho g s_e cancels the jump of
+    rho g u_e, so sigma' is continuous. A crack is treated the same way (filled at the hydrostatic pressure of
+    its surroundings). Their density is still returned (used to classify elements). A boundary between
+    regions with equal densities on both sides gets nothing: it has no
+    density contrast (`_warn_gravity_geometry` flags it, since its outside is usually meant to be void or an
+    ocean)."""
     rm, rp = mesh.density["rho_minus"], mesh.density["rho_plus"]
     n = mesh.n_els
     fault_rho = np.zeros(n)
@@ -4248,49 +4439,12 @@ def _gravity_roles(mesh):
         raise NotImplementedError(
             f"slip element(s) {bad[:10].tolist()} have different densities on their two sides: a fault on a density "
             "interface needs the gravity term of the interface as well, which is not implemented")
-    t_eq = is_s & is_t & interior
-    robin[t_eq] = rm[t_eq]  # a crack in uniform density: the mean of the faces, on the element
     t_jump = is_s & is_t & ~equal
     m_side = np.where(rm >= rp, -1, 1)
     robin[t_jump] = np.abs(rm - rp)[t_jump]  # material side minus the other (void, ocean)
     robin_side[t_jump] = m_side[t_jump]
     drho = np.where(np.asarray(mesh.labels) == "f", rp - rm, 0.0)
     return fault_rho, robin, robin_side, drho
-
-
-def _fault_term_kernels(mesh, xo, yo, *, geometry, mu, nu, g, use_numba=None, side=-1):
-    """Kernels of the gravity fault term, added to the slip columns: a force layer of density
-    (mu / mu_opp) g rho [u_y] n (mu_opp: the modulus of the side not sampled) on every slip element inside
-    material with equal density rho on both sides (`_gravity_roles`), which carries the
-    jump of the modified stress, [sigma'.n] = -rho g [u_y] n (note 4.2). Its density sits on linear element
-    ramps whose node values are the slip at the element ends, so it is continuous and vanishes with the slip
-    at tips. Returns (U_add, S_add) shaped like `get_kernels` (zero for force columns), or None."""
-    fault_rho, _, _, _ = _gravity_roles(mesh)
-    if not (fault_rho > 0).any() or "slip" not in mesh.kinds:
-        return None
-    sub, idx, _ = mesh.subset("slip")
-    on = np.flatnonzero(fault_rho[idx] > 0)  # local slip indices carrying the term
-    els = mesh.els
-    fe = idx[on]
-    tmp = Mesh(_subset_els(els, fe), labels="force", basis={"force": "linear"})
-    Uf, Sf, _ = get_kernels(xo, yo, tmp, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
-    T = mesh.transform("slip", geometry=geometry)  # (3 n_s, 2, n_src, 2)
-    W = _core.slip_functions(np.array([1.0, -1.0]), 1.0)  # slip at the element end x2 (ramp 0) and x1 (ramp 1)
-    n_src = T.shape[2]
-    P = np.zeros((2 * len(fe), 2, n_src, 2))
-    for j, (le, e) in enumerate(zip(on, fe)):
-        mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]  # the modulus of the side not sampled
-        coef = mu / mu_opp * g * fault_rho[e]
-        ydir = (els.y_shears[e], els.y_normals[e])  # vertical part of the local (t, n) slip components
-        for r in range(2):
-            node = np.tensordot(W[r], T[3 * le:3 * le + 3], axes=([0], [0]))  # (2, n_src, 2)
-            P[2 * j + r, 1] = coef * (ydir[0] * node[0] + ydir[1] * node[1])
-    n_total = sum(mesh.n_src(k) for k in mesh.kinds)
-    U_add = np.zeros((Uf.shape[0], n_total) + Uf.shape[2:])
-    S_add = np.zeros((Sf.shape[0], n_total) + Sf.shape[2:])
-    U_add[:, :n_src] = np.einsum("ofcm,fmsd->oscd", Uf, P)
-    S_add[:, :n_src] = np.einsum("ofcm,fmsd->oscd", Sf, P)
-    return U_add, S_add
 
 
 def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
@@ -4305,7 +4459,8 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     this type, e.g. "t" gives the true-traction operator at every collocation point (no
     continuity rows); the points are sampled as for the mesh's own boundary conditions.
 
-    `gravity` (plane strain, `solve`): flat gravity {"g": g} along -y, with the densities of the mesh.
+    `gravity` (plane strain, `solve`): flat {"g": g} along -y, or circular {"center": ..., "g": ...,
+    "self_gravity": ...} (`_check_gravity`), with the densities of the mesh.
     """
     use_numba = _check_numba(use_numba)
     mu = _reference_mu(mu, background)
@@ -4382,20 +4537,32 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
     gravity = _check_gravity(gravity, geometry, mesh)
     if gravity is not None:
-        g = gravity["g"]
         _, robin, robin_side, drho = _gravity_roles(mesh)
-        add = _fault_term_kernels(mesh, xo, yo, geometry=geometry, mu=mu, nu=nu, g=g, use_numba=use_numba, side=side)
-        if add is not None:
-            U, S = U + add[0], S + add[1]
-        # Robin rows read the vertical displacement on the material side (on the element for a crack)
+        # Robin rows read the vertical (radial) displacement on the material side
         rs = robin_side[colloc] if len(colloc) else np.zeros(0, int)
         roff = np.where(rs != 0, dr * L, 0.0) if len(colloc) else np.zeros(0)
         rx, ry = (rec["x"] + rs * roff * nx, rec["y"] + rs * roff * ny) if len(colloc) else (xo, yo)
         Ur, _, _ = get_kernels(rx, ry, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
-        if add is not None:
-            Ur = Ur + _fault_term_kernels(mesh, rx, ry, geometry=geometry, mu=mu, nu=nu, g=g, use_numba=use_numba,
-                                          side=side)[0]
-        uy_bg_r = np.asarray(background(rx, ry)["uy"], float) * np.ones(len(rx)) if background is not None else None
+        sg = _self_gravity_setup(mesh, gravity, dr)
+        phi_h = phi_r = sigma = None
+        if sg is not None:  # the surface mass of every source column, from the displacement on both faces
+            Uc = []
+            for px_, py_ in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"])):
+                Uk, _, _ = get_kernels(px_, py_, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+                Uc.append(Uk)
+            sigma = _surface_mass(sg, *Uc)
+            phi_h, phi_r = sg["phi"](xo, yo), sg["phi"](rx, ry)
+        field_h, field_r = _gravity_field(gravity, xo, yo), _gravity_field(gravity, rx, ry)
+        chi_h = _chi_rows(field_h, U, phi_h, sigma)  # g u_e + phi_1 at the sampled points (interface rows)
+        chi_r = _chi_rows(field_r, Ur, phi_r, sigma)  # and at the Robin points
+        if background is not None:
+            def _bg_u(px_, py_):
+                f = background(px_, py_)
+                return np.stack([np.asarray(f["ux"], float) * np.ones(len(px_)),
+                                 np.asarray(f["uy"], float) * np.ones(len(px_))], axis=1)[:, None, :]
+            sig_bg = _surface_mass(sg, _bg_u(sg["xm"], sg["ym"]), _bg_u(sg["xp"], sg["yp"])) if sg is not None else None
+            chi_bg_h = _chi_rows(field_h, _bg_u(xo, yo), phi_h, sig_bg)[:, 0]
+            chi_bg_r = _chi_rows(field_r, _bg_u(rx, ry), phi_r, sig_bg)[:, 0]
     Tg = traction_kernels(S, nx, ny)  # reference traction, global
     Tl = traction_kernels(S, nx, ny, sx, sy) if pe == 2 else Tg
     mu_side = np.where(side < 0, mesh.mu_minus, mesh.mu_plus)[colloc]
@@ -4446,14 +4613,14 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                     t_local_c = R[0, c] * flat(Tg, i, 0) + R[1, c] * flat(Tg, i, 1)  # (R^T T)_c
                     row = ops[i][c] - kappa * t_local_c
                 if gravity is not None and pe == 2 and drho[e] != 0:
-                    # a density jump adds the line force (mu / mu_opp) g [rho] u_y n (reference units)
+                    # a density jump adds the line force (mu / mu_opp) [rho] (g u_e + phi_1) n (reference units)
                     mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
                     gn = (nx[i] if c == 0 else ny[i]) if nodal else (R[0, c] * nx[i] + R[1, c] * ny[i])
-                    row = row - mu / mu_opp * g * drho[e] * gn * flat(U, i, 1)
+                    row = row - mu / mu_opp * drho[e] * gn * chi_h[i]
             if gravity is not None and _robin and t in ("t", "t_local") and robin[e] != 0:
                 # true traction of the modified stress plus chi n = the physical traction (note 4.2)
                 dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
-                row = row + robin[e] * g * dirn * flat(Ur, i, 1)
+                row = row + robin[e] * dirn * chi_r[i]
             A.append(row)
             rhs = 0.0 if t == "h" else mesh.bc_value[e, c] if mesh.bc_value is not None else 0.0
             if background is not None:
@@ -4471,12 +4638,12 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                     rhs -= mu_side[i] / mu * tl_bg[i, c]
                 if gravity is not None and _robin and t in ("t", "t_local") and robin[e] != 0:
                     dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
-                    rhs -= robin[e] * g * dirn * uy_bg_r[i]
+                    rhs -= robin[e] * dirn * chi_bg_r[i]
                 if gravity is not None and t == "h" and pe == 2 and drho[e] != 0:
                     mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
                     gn = (nx[i] if c == 0 else ny[i]) if nodal else (R[0, c] * nx[i] + R[1, c] * ny[i])
-                    rhs += mu / mu_opp * g * drho[e] * gn * u_bg[i, 1]
-                elif t == "h":
+                    rhs += mu / mu_opp * drho[e] * gn * chi_bg_h[i]
+                if t == "h":
                     if pe == 1:
                         rhs -= kappa * t_bg[i, 0]
                     elif nodal:
@@ -4494,7 +4661,8 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                        "nodal": rec["nodal"] if len(colloc) else np.zeros(0), "side": side, "mu": mu,
                        "L": L, "owner": colloc}
     if gravity is not None:
-        rows["_sample"].update({"robin_x": rx, "robin_y": ry, "gravity": gravity})
+        rows["_sample"].update({"robin_x": rx, "robin_y": ry, "gravity": gravity, "field_h": field_h,
+                                "field_r": field_r, "selfgrav": sg, "phi_h": phi_h, "phi_r": phi_r})
     if "slip" in mesh.kinds and mesh.basis["slip"] == "quadratic" and _row_type is None:
         Ac, info = mesh.continuity_operator(geometry=geometry)
         A.extend(Ac)
@@ -4536,6 +4704,18 @@ def row_field_values(mesh, rows, field, *, geometry, row_type=None):
         tg = np.stack((tx, ty), axis=1)
         tl = np.stack((tx * sx + ty * sy, tx * nx + ty * ny), axis=1)
     ratio = smp["mu_side"] / smp["mu"]
+    grav = smp.get("gravity") if pe == 2 else None
+    if grav is not None:  # the gravity terms of the rows: chi / rho = g u_e + phi_1 of the field
+        _, robin, _, drho = _gravity_roles(mesh)
+
+        def u_at(px_, py_):
+            f_ = field(px_, py_)
+            return np.stack([np.asarray(f_["ux"], float) * np.ones(len(px_)),
+                             np.asarray(f_["uy"], float) * np.ones(len(px_))], axis=1)[:, None, :]
+        sg = smp.get("selfgrav")
+        sig = _surface_mass(sg, u_at(sg["xm"], sg["ym"]), u_at(sg["xp"], sg["yp"])) if sg is not None else None
+        chi_h = _chi_rows(smp["field_h"], u[:, None, :], smp["phi_h"], sig)[:, 0]
+        chi_r = _chi_rows(smp["field_r"], u_at(smp["robin_x"], smp["robin_y"]), smp["phi_r"], sig)[:, 0]
     for r in np.flatnonzero(ok):
         i, c, e = int(pt[r]), int(rows["component"][r]), int(rows["element"][r])
         t = rows["type"][r] if row_type is None else row_type
@@ -4556,6 +4736,17 @@ def row_field_values(mesh, rows, field, *, geometry, row_type=None):
             else:
                 R = mesh.els.rot_mats[e]
                 v[r] = -kappa * (R[0, c] * tg[i, 0] + R[1, c] * tg[i, 1])
+            if grav is not None and drho[e] != 0:  # as in `assemble`
+                mu_opp = mesh.mu_plus[e] if smp["side"] < 0 else mesh.mu_minus[e]
+                if smp["nodal"][i] >= 0:
+                    gn = nx[i] if c == 0 else ny[i]
+                else:
+                    R = mesh.els.rot_mats[e]
+                    gn = R[0, c] * nx[i] + R[1, c] * ny[i]
+                v[r] -= smp["mu"] / mu_opp * drho[e] * gn * chi_h[i]
+        if grav is not None and t in ("t", "t_local") and robin[e] != 0 and row_type is None:
+            dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
+            v[r] += robin[e] * dirn * chi_r[i]
     return v
 
 
@@ -4743,7 +4934,9 @@ def gauge_border(mesh, *, geometry, rows, side=-1, nu=None, gravity=None):
     With flat gravity, a rigid motion that moves a density boundary of the body vertically (a Robin
     traction row or a density interface on its boundary) is resisted by buoyancy and is no null mode:
     only the modes with no vertical displacement on those elements are gauged (the horizontal
-    translation, for a body with a density contrast all round).
+    translation, for a body with a density contrast all round). Radial gravity without self-gravity
+    resists the radial motion the same way (both translations; the rotation about the centre stays
+    null); with self-gravity a translation carries its own potential and every rigid mode is gauged.
 
     A free region whose boundary rows are all displacement rows is the far side of those rows (the
     inside of a rigid core whose outside is held): its "rigid motion" is fictitious, and the load that
@@ -4757,6 +4950,7 @@ def gauge_border(mesh, *, geometry, rows, side=-1, nu=None, gravity=None):
     free = [b for b in dom.bodies if b.n_modes]
     if not free:
         return None
+    gravity = _check_gravity(gravity, geometry, mesh) if geometry == "planestrain" else None
     from .domain import _rigid_modes
     els = mesh.els
     pe = 1 if geometry == "antiplane" else 2
@@ -4783,12 +4977,14 @@ def gauge_border(mesh, *, geometry, rows, side=-1, nu=None, gravity=None):
         r_idx = np.flatnonzero(np.isin(rel, el) & np.isin(typ, ("t", "t_local", "u", "u_local")))
         rmr = _rigid_modes(geometry, rows["x"][r_idx], rows["y"][r_idx], cx, cy, b.scale)
         modes_b = b.modes
-        if gravity is not None and pe == 2:
+        if gravity is not None and pe == 2 and not (gravity["kind"] == "radial" and gravity["self_gravity"]):
             _, robin, _, drho = _gravity_roles(mesh)
             buoyant = el[(robin[el] != 0) | (drho[el] != 0)]
             if len(buoyant):
                 rmb = _rigid_modes(geometry, els.x_centers[buoyant], els.y_centers[buoyant], cx, cy, b.scale)
-                cons = np.einsum("kr,erd->ekd", modes_b, rmb)[:, :, 1]  # vertical displacement per mode
+                _, ex, ey = _gravity_field(gravity, els.x_centers[buoyant], els.y_centers[buoyant])
+                du = np.einsum("kr,erd->ekd", modes_b, rmb)
+                cons = ex[:, None] * du[:, :, 0] + ey[:, None] * du[:, :, 1]  # vertical (radial) displacement per mode
                 _, sv, vt = np.linalg.svd(cons, full_matrices=True)
                 rank = int(np.sum(sv > 1e-9 * max(sv.max(), 1.0)))
                 modes_b = vt[rank:] @ modes_b
@@ -5209,10 +5405,13 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         stress sigma' = tau - rho g u_y I, which obeys the ordinary equations; the rows apply the
         physical traction: on a traction boundary between different densities (a free surface,
         an ocean floor) the condition becomes tau.n = sigma'.n + (rho_material - rho_other) g u_y n
-        (u on the denser side); a density interface ("h") carries the line force g [rho] u_y n; a
-        slip element with equal density on both sides carries the fault term, a force layer
-        rho g [u_y] n. Prescribed tractions are physical tractions. Pass the same gravity to
-        `evaluate_fields`, which returns physical stresses.
+        (u on the denser side); a density interface ("h") carries the line force g [rho] u_y n. A
+        slip element inside uniform density carries no term: its faces meet material from a depth
+        that differs by the slip, whose prestress difference rho g s_y cancels the jump of
+        rho g u_y, so sigma' is continuous (note 4.2). Circular gravity {"center": ..., "g": ...,
+        "self_gravity": ...} uses the radial displacement and g(r) (`_check_gravity`). Prescribed
+        tractions are physical tractions. Pass the same gravity to `evaluate_fields`, which returns
+        physical stresses.
     (A, b, rows) : if return_system=True, also the linear system.
     layout : if return_info=True, also the `CoefficientLayout` (what each entry of x
         means; `layout.split(x)` gives the slip and force blocks).
@@ -5226,8 +5425,9 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     """
     mu_ref = _reference_mu(mu, background)
     _check_material(geometry, mu_ref, nu)
-    if _check_gravity(gravity, geometry, mesh) is not None:
-        _warn_gravity_geometry(mesh, stacklevel=2)
+    gravity = _check_gravity(gravity, geometry, mesh)
+    if gravity is not None:
+        _warn_gravity_geometry(mesh, gravity, stacklevel=2)
     # closed traction-only loops with a net load: point sources inside carry it (completion_sources)
     sources = completion_sources(mesh, geometry=geometry, mu=mu_ref, nu=nu, side=side) \
         if mesh.mu_minus is not None else []
@@ -5330,7 +5530,8 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
 
     background : the field passed to `solve`, added to give total fields.
     gravity : the gravity passed to `solve` (plane strain). The stresses are then the physical
-        incremental stresses tau = sigma' + rho g u_y I, with rho from `mesh.density_at`.
+        incremental stresses tau = sigma' + rho (g u_e + phi_1) I, with rho from `mesh.density_at`, u_e
+        the vertical (radial) displacement and phi_1 the self-gravity potential.
     """
     shape = np.shape(x_obs)
     xo, yo = _obs(x_obs, y_obs)
@@ -5338,9 +5539,13 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
     U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
     gravity = _check_gravity(gravity, geometry, mesh)
     if gravity is not None:
-        add = _fault_term_kernels(mesh, xo, yo, geometry=geometry, mu=mu, nu=nu, g=gravity["g"], use_numba=use_numba)
-        if add is not None:
-            U, S = U + add[0], S + add[1]
+        sg = _self_gravity_setup(mesh, gravity)
+        if sg is not None:
+            Uc = []
+            for px_, py_ in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"])):
+                Uk, _, _ = get_kernels(px_, py_, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+                Uc.append(Uk)
+            sigma_rows = _surface_mass(sg, *Uc)
     x = np.asarray(x, dtype=float).ravel()
     x, reactions = _split_reactions(mesh, x, geometry)
     if reactions:
@@ -5369,8 +5574,17 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
     for k, name in enumerate(names_s):
         v = kernel_matrix(S[:, :, k : k + 1]) @ x + (bg[name] if bg is not None else 0.0)
         out[name] = (scale * v).reshape(shape)
-    if gravity is not None:  # physical stress: tau = sigma' + chi I, chi = rho g u_y
-        chi = mesh.density_at(xo, yo).reshape(shape) * gravity["g"] * out["uy"]
+    if gravity is not None:  # physical stress: tau = sigma' + chi I, chi = rho (g u_e + phi_1)
+        gg, ex, ey = _gravity_field(gravity, xo, yo)
+        ue = gg * (ex * out["ux"].ravel() + ey * out["uy"].ravel())
+        if sg is not None:
+            sigma = sigma_rows @ x
+            if background is not None:
+                fm, fp = background(sg["xm"], sg["ym"]), background(sg["xp"], sg["yp"])
+                sigma = sigma - (sg["rho_p"] * (sg["nx"] * fp["ux"] + sg["ny"] * fp["uy"])
+                                 - sg["rho_m"] * (sg["nx"] * fm["ux"] + sg["ny"] * fm["uy"]))
+            ue = ue + sg["phi"](xo, yo) @ sigma
+        chi = mesh.density_at(xo, yo).reshape(shape) * ue.reshape(shape)
         out["sxx"], out["syy"] = out["sxx"] + chi, out["syy"] + chi
     return out
 

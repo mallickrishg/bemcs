@@ -186,9 +186,10 @@ def test_uniform_density_tank():
 
 
 @pytest.mark.parametrize("angle", [0.0, 30.0])
-def test_physical_traction_is_continuous_across_a_fault(angle):
-    """A fault with shear and opening slip in a uniform-density tank: sigma' jumps by -rho g [u_y] n (the fault
-    term), so the physical traction tau.n is continuous (7e-5 against a jump of 0.5)."""
+def test_physical_traction_jumps_by_the_prestress_difference_across_a_fault(angle):
+    """A fault with shear and opening slip in a uniform-density tank: the faces meet material whose prestress
+    differs by rho g s_y, so at equal reference points tau.n jumps by rho g [u_y] n and sigma' is continuous
+    (note 4.2): no gravity term on the fault."""
     mesh0, _ = _tank(*TANK, 1.0, 1.0, 1.0, 0.05)
     keep = mesh0.labels == "s"
     e0 = mesh0.els
@@ -217,8 +218,8 @@ def test_physical_traction_is_continuous_across_a_fault(angle):
         return np.column_stack([f["sxx"] * nrm[0] + f["sxy"] * nrm[1], f["sxy"] * nrm[0] + f["syy"] * nrm[1]]), f["uy"]
 
     (tp, up), (tm, um) = at(1), at(-1)
-    assert np.abs(up - um).min() > 0.2  # rho g [u_y]: the size of the sigma' jump
-    assert np.abs(tp - tm).max() < 5e-4
+    assert np.abs(up - um).min() > 0.2  # rho g [u_y]: the size of the tau jump
+    np.testing.assert_allclose(tp - tm, (up - um)[:, None] * nrm[None, :], atol=5e-4)
 
 
 # ----------------------------------------------------------------------------
@@ -232,7 +233,7 @@ def test_gravity_input_errors():
         bemcs.solve(mesh, geometry="antiplane", mu=1.0, gravity=G)
     with pytest.raises(ValueError, match="'g' > 0"):
         bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=NU, gravity={"g": -1.0})
-    with pytest.raises(ValueError, match="gravity keys"):
+    with pytest.raises(ValueError, match="takes .g. only"):
         bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=NU, gravity={"g": 1.0, "centre": (0, 0)})
     bare = bemcs.Mesh(mesh.els, bc_type=mesh.bc_type, bc_value=mesh.bc_value, mu_minus=1.0, mu_plus=1.0,
                       basis={"slip": "hat"})
@@ -285,7 +286,7 @@ def test_gravity_keeps_only_the_horizontal_translation_of_a_free_body():
     val = np.column_stack([np.cos(2 * phi) * els.x_normals, np.cos(2 * phi) * els.y_normals])
     disk = bemcs.Mesh(els, bc_type=["t"] * n, bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat"},
                       density={"element": list(range(n)), "side": ["minus"] * n, "rho": [1.0] * n})
-    with pytest.warns(bemcs.GravityGeometryWarning, match="steeper"):
+    with pytest.warns(bemcs.GravityGeometryWarning, match="more than 30 degrees"):
         _, (A, b, rows) = _quiet_warn_only(bemcs.solve, disk, geometry="planestrain", mu=1.0, nu=NU, gravity=G,
                                            return_system=True)
     border = ba.gauge_border(disk, geometry="planestrain", rows=rows, gravity=G, nu=NU)

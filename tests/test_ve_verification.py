@@ -318,7 +318,9 @@ def _mode(k, layers, q=1.0, rho_w=0.0, g=1.0, jumps=None, N=40):
     mu U'' - (lam + 2mu) k^2 U - (lam + mu) k V' = 0, (lam + 2mu) V'' - mu k^2 V + (lam + mu) k U' = 0. Top:
     sigma'_xy = 0, sigma'_yy + (rho - rho_w) g u_y = -q (physical traction = the load). Between layers: u
     continuous (or the jump `jumps[i]` = (sx, sy), above minus below), sigma'_xy continuous, the physical
-    tau_yy = sigma'_yy + rho g u_y continuous. Returns y -> (U, V, S, T, tau) amplitudes."""
+    tau_yy = sigma'_yy + rho g u_y continuous (across a jump, in uniform density: tau_yy jumps by rho g s_y,
+    the prestress difference of the facing material, so sigma'_yy is continuous). Returns y -> (U, V, S, T, tau)
+    amplitudes."""
     jumps = jumps or {}
     D1, xc = _cheb(N)
     n, nL = N + 1, len(layers)
@@ -361,7 +363,11 @@ def _mode(k, layers, q=1.0, rho_w=0.0, g=1.0, jumps=None, N=40):
         A[a[5][-1]], b[a[5][-1]] = row(j, N, "U") - row(j + 1, 0, "U"), sx
         A[a[6][-1]], b[a[6][-1]] = row(j, N, "V") - row(j + 1, 0, "V"), sy
         A[c_[5][0]], b[c_[5][0]] = row(j, N, "S") - row(j + 1, 0, "S"), 0.0
-        A[c_[6][0]], b[c_[6][0]] = row(j, N, "tau") - row(j + 1, 0, "tau"), 0.0
+        # a fault (a jump) in uniform density: the faces meet material whose prestress differs by rho g s_y, so
+        # tau jumps by rho g s_y and sigma'_yy is continuous (note 4.2); welded layers: tau continuous
+        if j in jumps:
+            assert a[4] == c_[4], "a fault between different densities is not covered"
+        A[c_[6][0]], b[c_[6][0]] = row(j, N, "tau") - row(j + 1, 0, "tau"), a[4] * g * sy
     o = ops[-1]
     A[o[5][-1]], A[o[6][-1]] = row(nL - 1, N, "U"), row(nL - 1, N, "V")
     b[o[5][-1]] = b[o[6][-1]] = 0.0
@@ -420,11 +426,12 @@ def test_gravity_tank_against_the_collocation_reference(name, inter, mus, rhos, 
         assert np.abs(f["syy"] - tau * np.cos(K_T * xo)).max() < 2 * tol, yv
 
 
-def test_gravity_fault_term_on_an_opening_fault():
+def test_gravity_on_an_opening_fault():
     """A horizontal fault wall to wall at depth 1 in uniform density opens by a (1 - cos 2kx) (zero at the walls):
-    modes 0 and 2k of the collocation reference with the jump law [tau.n] = 0, i.e. [sigma'_yy] = -rho g s_y.
-    Gravity changes the surface uplift of mode 0 from a to 0.83 a; the BEM matches to 3.2e-3 a (h = 0.1) and
-    2.1e-3 a (h = 0.05), and tau_yy to 7.5e-4 on both faces."""
+    modes 0 and 2k of the collocation reference with the contact law (tau_yy jumps by rho g s_y, so sigma'_yy is
+    continuous; note 4.2). Gravity acts at the free surface only: the surface uplift of mode 0 is 0.5 a (a
+    without gravity). The BEM matches to 2.5e-3 a (h = 0.1) and 1.5e-3 a (h = 0.05), and tau_yy to 5.6e-4 and
+    3.5e-4 on both faces."""
     a, Hf = 0.1, 1.0
     mesh = _tank(W_T, D_T, 0.1, fault=(Hf, lambda x: a * (1 - np.cos(2 * K_T * x))))
     kw = dict(geometry="planestrain", mu=1.0, nu=NU, gravity={"g": 1.0})
@@ -432,13 +439,13 @@ def test_gravity_fault_term_on_an_opening_fault():
     xo = np.array([0.5, 1.3, 2.0, 3.1])
     refs = [(_mode(kk, [(Hf, 1.0, NU, 1.0), (D_T - Hf, 1.0, NU, 1.0)], q=0.0, jumps={0: (0.0, amp)}), kk)
             for kk, amp in ((0.0, a), (2 * K_T, -a))]
-    assert abs(refs[0][0](-1e-9)[1] - 0.8333333 * a) < 1e-6  # the buoyancy effect is large
+    assert abs(refs[0][0](-1e-9)[1] - 0.5 * a) < 1e-6  # the buoyancy effect is large
     for yv in (-1e-7, -0.6, -Hf + 1e-7, -Hf - 1e-7, -2.0):
         f = _quiet(bemcs.evaluate_fields, mesh, x, xo, np.full_like(xo, yv), **kw)
         V = sum(r(yv)[1] * np.cos(kk * xo) for r, kk in refs)
         tau = sum(r(yv)[4] * np.cos(kk * xo) for r, kk in refs)
-        assert np.abs(f["uy"] - V).max() < 4e-3 * a, yv
-        assert np.abs(f["syy"] - tau).max() < 1.5e-3, yv
+        assert np.abs(f["uy"] - V).max() < 3e-3 * a, yv
+        assert np.abs(f["syy"] - tau).max() < 1e-3, yv
 
 
 # ----------------------------------------------------------------------------

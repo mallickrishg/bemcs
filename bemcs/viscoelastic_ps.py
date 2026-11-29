@@ -26,7 +26,7 @@ from . import pressure_layer as _pl
 from .viscoelastic import TruncatedPlateWarning, ViscoelasticOperator, _factor, _rates
 
 
-def _rows_from_kernels(mesh, rows, U, S, Ur=None, row_type=None, robin=True):
+def _rows_from_kernels(mesh, rows, U, S, Ur=None, row_type=None, robin=True, Uc=None):
     """Row quantities of `assemble` (plane strain) for given source kernels at the sampled points:
     U (n_pts, n_src, 2) displacement, S (n_pts, n_src, 3) reference stress (sxx, syy, sxy), Ur the
     displacement at the Robin points. Returns (n_rows, n_src); slip and continuity rows are zero."""
@@ -38,6 +38,12 @@ def _rows_from_kernels(mesh, rows, U, S, Ur=None, row_type=None, robin=True):
     grav = smp.get("gravity")
     if grav is not None:
         _, robin_c, _, drho = _ba._gravity_roles(mesh)
+        sg = smp["selfgrav"]
+        if sg is not None and Uc is None and row_type is None:
+            raise ValueError("self-gravity rows need the displacement of the sources on the density surfaces (Uc)")
+        sigma = _ba._surface_mass(sg, *Uc) if sg is not None and Uc is not None else None
+        chi_h = _ba._chi_rows(smp["field_h"], U, smp["phi_h"], sigma)  # g u_e + phi_1 (interface rows)
+        chi_r = _ba._chi_rows(smp["field_r"], Ur, smp["phi_r"], sigma) if Ur is not None else None
     out = np.zeros((len(rows["type"]), U.shape[1]))
     for r, (t0, e, c, i) in enumerate(zip(rows["type"], rows["element"], rows["component"], rows["_point"])):
         if i < 0:
@@ -64,12 +70,12 @@ def _rows_from_kernels(mesh, rows, U, S, Ur=None, row_type=None, robin=True):
                 gn = R[0, c] * nx[i] + R[1, c] * ny[i]
             if grav is not None and drho[e] != 0:
                 mu_opp = mesh.mu_plus[e] if smp["side"] < 0 else mesh.mu_minus[e]
-                v = v - smp["mu"] / mu_opp * grav["g"] * drho[e] * gn * U[i, :, 1]
+                v = v - smp["mu"] / mu_opp * drho[e] * gn * chi_h[i]
         else:  # "s": the slip rows do not see a field
             continue
         if grav is not None and robin and t in ("t", "t_local") and robin_c[e] != 0 and Ur is not None:
             dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
-            v = v + robin_c[e] * grav["g"] * dirn * Ur[i, :, 1]
+            v = v + robin_c[e] * dirn * chi_r[i]
         out[r] = v
     return out
 
@@ -203,9 +209,9 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         n_K = len(kel)
         kel_of = {k: j for j, k in enumerate(kel)}
         # traction slots: one traction vector per point, sampled on `side` (for a fault, just off its `side` face:
-        # the fault term and the layers make the reference traction jump there). A fault point also carries the
-        # jump J = t_+ - t_- of the true traction (the gravity fault term), with dJ/dt from the elastic response
-        # only (slip, line forces, the fault term): the other face's traction is t -/+ J. (Independent tractions on
+        # the layers make the reference traction jump there). A fault point also carries the jump J = t_+ - t_- of
+        # the true traction (non-zero where the moduli differ across the fault), with dJ/dt from the elastic
+        # response only (slip, line forces): the other face's traction is t -/+ J. (Independent tractions on
         # the two faces drift by the interpolation error of the pressure layer's jump, which the fault line force
         # then amplifies.)
         slots, slot_of = [], {}
@@ -262,19 +268,32 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             Ur_raw, _ = _pl.element_kernels_pressure(smp["robin_x"], smp["robin_y"], sub_src, mu=self.mu0, nu=nu)
             Ur = np.einsum("osc,sk->ock", Ur_raw[..., 0], Ddbl) + np.einsum("osc,sk->ock", Ur_raw[..., 1], Dsgl)
         Ue_, Se_ = Ue.transpose(0, 2, 1), Se.transpose(0, 2, 1)
-        A_pl = _rows_from_kernels(mesh, rows, Ue_, Se_, None if Ur is None else Ur.transpose(0, 2, 1))  # per P_k
+        sg = smp.get("selfgrav")
+        Uc_pl = None
+        if sg is not None:  # the layer's displacement on the density surfaces (self-gravity)
+            Uc_pl = []
+            for qx, qy in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"])):
+                Uq, _ = _pl.element_kernels_pressure(qx, qy, sub_src, mu=self.mu0, nu=nu)
+                Uq = np.einsum("osc,sk->ock", Uq[..., 0], Ddbl) + np.einsum("osc,sk->ock", Uq[..., 1], Dsgl)
+                Uc_pl.append(Uq.transpose(0, 2, 1))
+        A_pl = _rows_from_kernels(mesh, rows, Ue_, Se_, None if Ur is None else Ur.transpose(0, 2, 1),
+                                  Uc=Uc_pl)  # per P_k
         CT_pl = _rows_from_kernels(mesh, rows, Ue_, Se_, row_type="t", robin=False)
         self._pl = (Ddbl, Dsgl, sub_src)
 
         # the viscous line force on faults, mu0 (rho_-/mu_- - rho_+/mu_+): zero when the traction is continuous,
-        # non-zero when it jumps (the gravity fault term), on linear ramps along the fault (per rho component)
+        # non-zero when it jumps, on linear ramps along the fault (per rho component)
         self._fl = self._fault_layer(mesh, pts, entries, mu_k, n_r)
         A_fl = np.zeros((n_rows, 2 * n_r))
         if self._fl is not None:
             Uf, Sf = self._fault_layer_kernels(px, py)
             Urf = self._fault_layer_kernels(smp["robin_x"], smp["robin_y"])[0] if self.gravity is not None else None
+            Uc_fl = None
+            if sg is not None:
+                Uc_fl = [self._fault_layer_kernels(qx, qy)[0].transpose(0, 2, 1)
+                         for qx, qy in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"]))]
             A_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf.transpose(0, 2, 1),
-                                      None if Urf is None else Urf.transpose(0, 2, 1))
+                                      None if Urf is None else Urf.transpose(0, 2, 1), Uc=Uc_fl)
             CT_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf.transpose(0, 2, 1), row_type="t",
                                        robin=False)
 
@@ -452,11 +471,6 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         mesh = self.mesh
         U, S, _ = _ba.get_kernels(x, y, mesh, geometry="planestrain", mu=self.mu0, nu=self.nu,
                                   use_numba=self._kw["use_numba"])
-        if self.gravity is not None:
-            add = _ba._fault_term_kernels(mesh, x, y, geometry="planestrain", mu=self.mu0, nu=self.nu,
-                                         g=self.gravity["g"], use_numba=self._kw["use_numba"], side=self.side)
-            if add is not None:
-                S = S + add[1]
         sxx = _ba.kernel_matrix(S[:, :, 0:1])
         syy = _ba.kernel_matrix(S[:, :, 1:2])
         P = (1 + self.nu) / 3 * (sxx + syy)
@@ -518,11 +532,6 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         ny = np.array([smp["ny"][i] for i in point_idx])
         U, S, _ = _ba.get_kernels(x, y, mesh, geometry="planestrain", mu=self.mu0, nu=self.nu,
                                   use_numba=self._kw["use_numba"])
-        if self.gravity is not None:
-            add = _ba._fault_term_kernels(mesh, x, y, geometry="planestrain", mu=self.mu0, nu=self.nu,
-                                         g=self.gravity["g"], use_numba=self._kw["use_numba"], side=self.side)
-            if add is not None:
-                S = S + add[1]
         sxx, syy, sxy = (_ba.kernel_matrix(S[:, :, k:k + 1]) for k in range(3))
         if self._reactions:
             ext = [_ba._point_source_fields("planestrain", s_["x"], s_["y"], s_["amplitude"], x, y, self.mu0, self.nu)

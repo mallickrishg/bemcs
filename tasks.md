@@ -1533,7 +1533,33 @@ Decision (2026-11-29, user): corner / dip-change defects of the viscous pressure
    them (document in the user docs, as for elastic corners); no Laplace-transform route, no nu = 1/2 route. Per-region nu
    (domain decomposition with u, t continuity only across nu-changing boundaries, equivalent forces elsewhere) is an open
    idea, note section 8 item 14; mbem (brendanjmeade/mbem, docs/viscoelastic.md) is the reference for a Laplace route.
-7. Circular domains: radial g(r), self-gravity (log single layer = antiplane force kernel), gravity checks.
+7. ~~Circular domains: radial g(r), self-gravity (log single layer = antiplane force kernel), gravity checks.~~ Done
+   (2026-11-29, note 4.4a, `tests/test_circular_gravity.py`).
+   - Input: `gravity={"center", "g" (number, g(r) or "self"), "self_gravity", "G"}`.
+   - Rows: u_y becomes u_e = u . r_hat with g(r) everywhere, including the fault-term nodes. Self-gravity is the
+     potential of sigma_m = -[rho u_n] on trapezoids, with the net surface mass compensated at the centre.
+   - Gauge and warnings: radial gravity gauges the rotation only, self-gravity all three modes; warnings for
+     non-circular density boundaries, a centre outside material, and self-gravity on an unbounded region.
+   - Results: G5 to 4e-6, G6 3.4e-3 (first order), G7 2.1e-2 / 1.1e-2 (first order), G9 second order, G8 traction
+     continuity, the operator's elastic state of a faulted Maxwell disk equal to the solve.
+   - Found:
+     - Pre-existing: a closed force chain with an odd number of elements gets a pinned (zero-force) node from the
+       stride-2 trapezoid layout (4-7 % error in a disk with a soft core); it was silent, and now warns.
+     - The gravity fault term was wrong (note 4.2, question 15): a buried fault in a relaxed fluid drifted linearly.
+       Faces in contact meet material whose prestress differs by rho g s_g, so tau jumps by that and sigma' is
+       continuous. Removed (kernels, crack Robin term, opening-fault surface mass); tests changed to the contact law;
+       G8 relaxed isostasy now passes (surface keeps degree 0, or 0 and 1 with self-gravity).
+     - Fixed while revisiting earlier stages:
+       - `assemble` dropped the background traction of density-interface 'h' rows when gravity was on (an elif);
+       - reaction and driven source columns (`row_field_values`) had no gravity terms;
+       - an odd closed trapezoid loop now raises PinnedForceWarning;
+       - D4's gravity part is tested (gauge counts in the operator; creep without gravity, settling with it).
+     - Measured (note 8, questions 16 and 17):
+       - without gravity a localized load on a truncated Maxwell half-space creeps at a rate that grows like ln L;
+       - a plate over a truncated viscous half-space with gravity has a growing eigenvalue at the far truncation
+         ends once the plate is long (pre-existing, open).
+     - Small positive eigenvalue in the ring over a Maxwell core, falling with h.
+   - Open: question 17 (truncated plate with gravity), which traction a fault law should read (contact or face).
 8. `bemcs.operator` (one entry point for elastic and VE), named input/state blocks, stresses at observation points,
    `reduce`, time-dependent Green's functions.
 9. Examples (setup, solve, plots) and the docs page.

@@ -516,18 +516,19 @@ relations of (a).
 
 **(d) Faults in antiplane** have none of this: no pressure, no normal traction (section 2.4).
 
-**(e) With gravity the fault traction jumps,** by the fault term $-\rho g[u_y]\mathbf n$ of section 4.2. The
-two faces then relax differently, and the jump of their viscous strain is an extra line force on the fault,
+**(e) Where the face tractions differ** (moduli that differ across the fault), the two faces relax
+differently, and the jump of their viscous strain is an extra line force on the fault,
 $\mu_0(\boldsymbol\rho_-/\mu_- - \boldsymbol\rho_+/\mu_+)$: the jump of $\mathcal V\cdot\mathbf n$ without its pressure
-part, which the pressure layer carries. It is zero when the traction is continuous. Without it, the
-correspondence error of a fault with gravity is 90 to 110 %.
+part, which the pressure layer carries. It is zero when the traction is continuous. Gravity adds no jump on
+a fault in uniform density (section 4.2, revised in stage 8). The former fault term $-\rho g[u_y]\mathbf n$ did
+add one, and then this line force was essential: without it the correspondence error was 90 to 110 %.
 
 **Built (stage 7)** (`bemcs/viscoelastic_ps.py`, `tests/test_viscoelastic_faults.py`).
 
 - **States.** Prescribed-slip elements with a viscous side are fault points. Each carries a traction
-  vector, sampled just off its `side` face (the fault term and the layers make the reference traction jump
-  there), a pressure and Kelvin states per viscous face, and the jump $J = \mathbf t_+ - \mathbf t_-$. The
-  rate of $J$ comes from the elastic response alone (slip, line forces, the fault term), and the other
+  vector, sampled just off its `side` face (the layers make the reference traction jump there), a pressure
+  and Kelvin states per viscous face, and the jump $J = \mathbf t_+ - \mathbf t_-$. The rate of $J$ comes
+  from the elastic response alone (slip, line forces), and the other
   face's traction is $\mathbf t\mp J$. Independent face tractions drift by the interpolation error of the
   pressure layer's jump, which the fault line force then amplifies; the jump state avoids that.
 - **Pressure layer on faults.** Both faces are boundary pieces of the zone. Zones are grouped by region,
@@ -626,12 +627,23 @@ with $[\cdot]$ the jump from the $-n$ to the $+n$ side and $\phi_1$ continuous.
   a Winkler-type (Robin) condition. An ocean outside uses $\rho_0 - \rho_w$.
 - **Density interface** (welded, $\mathbf u$ continuous): $-[\rho_0](gu_g + \phi_1)\mathbf n$. The force follows
   the vertical (radial) displacement $u_g$, not the normal displacement, and acts along the normal.
-- **Fault** in uniform density: $-\rho_0 g[u_g]\mathbf n = -\rho_0 g s_g\mathbf n$, with $s_g$ the vertical
-  (radial) component of slip. Material points facing each other across the fault came from depths that
-  differ by $s_g$, so their prestresses differ by $\rho_0 g s_g$. This term is known from the slip.
-- **Uniform density does not switch gravity off:** the free surface and the faults remain.
-- **Physical traction.** $\tau\cdot\mathbf n = \sigma'\cdot\mathbf n + \chi\mathbf n$, continuous across a fault.
-  This is what a fault law uses.
+- **Fault** in uniform density: no term, $[\sigma'\cdot\mathbf n] = 0$ (revised in stage 8, open question 15).
+  - **Contact.** Faces in contact meet at the same Eulerian point, not at the same reference point: the facing
+    material came from a reference point that differs by the slip $\mathbf s$.
+  - **Jump of $\tau$.** Continuity of the total stress at the contact gives, at equal reference points,
+    $[\tau\cdot\mathbf n] = (\mathbf s\cdot\nabla\sigma_0)\cdot\mathbf n = \rho_0 g s_g\mathbf n$: the prestress
+    difference of the facing material.
+  - **Cancellation.** That equals $[\chi]\mathbf n = \rho_0 g[u_g]\mathbf n$ ($\phi_1$ is continuous), so
+    $\sigma'$ is continuous.
+  - **Opening.** An opening fault is treated alike: its gap is filled with the surrounding material at its
+    hydrostatic pressure, with no mass anomaly and no self-gravity source.
+  - **Former term.** The original version of this section took $[\tau\cdot\mathbf n] = 0$ at equal reference
+    points and applied the term $-\rho_0 g s_g\mathbf n$. With it, a buried fault in a relaxed fluid had no
+    static state (isotropic $\sigma'$ cannot jump inside one fluid region) and drifted linearly in time.
+- **Uniform density does not switch gravity off:** the free surface remains.
+- **Physical traction.** $\tau\cdot\mathbf n = \sigma'\cdot\mathbf n + \chi\mathbf n$. Across a fault it jumps by
+  $\rho_0 g s_g\mathbf n$ at equal reference points and is continuous at the contact. A fault law reads it
+  on one face, which differs from the other face by that prestress offset.
 
 Sign check: a horizontal free surface raised by $u_g > 0$ feels the traction $-\rho_0 g u_g\hat{\mathbf e}$,
 downward.
@@ -686,6 +698,69 @@ $$
 - **Cylinder, not sphere.** In 2-D, gravity goes as $1/r$ outside the mass and the potential is
   logarithmic, so degree-$n$ responses are Earth-like in kind but are not Earth's Love numbers.
 
+### 4.4a Built (stage 8)
+
+`solve`, `evaluate_fields` and `ViscoelasticOperator` take
+`gravity={"center": (xc, yc), "g": g, "self_gravity": False, "G": 6.674e-11}` (`_check_gravity`):
+
+- **Field.** `g` is a number, a callable $g(r)$, or `"self"`: $g(r) = 2Gm(r)/r$ of the mesh densities. $m(r)$ is
+  integrated from `Mesh.density_at` sampled on 8 rays. `G` is in the units of the mesh.
+- **Rows.** Every flat-gravity term carries over with $u_y \to u_e = \mathbf u\cdot\hat{\mathbf r}$ and $g \to g(r)$
+  at the sampled point. The Robin rows and the interface line force use $\chi/\rho = gu_e + \phi_1$
+  (`_chi_rows`). The same terms reach reaction and driven sources (`row_field_values`).
+- **Self-gravity** (`_self_gravity_setup`):
+  - **Surface mass.** $\sigma_m = -(\rho_+u_{n+} - \rho_-u_{n-})$ is sampled at element centres on both faces of
+    every density surface (faults in uniform density carry none, section 4.2).
+  - **Layer.** It is carried on trapezoids, with node values averaged over elements of the same density pair,
+    and its potential is $-4\pi G$ times the scalar single layer of `pressure_layer.laplace_element_integrals`.
+  - **Net mass.** The volume change $-\rho_0\nabla\cdot\mathbf u$ is neglected with its weight (section 4.6).
+    Mass conservation fixes its total, so minus the total surface mass is placed at the centre. Without it, a
+    degree-0 load leaves a net surface mass whose potential $2GM\ln r$ depends on the length unit.
+  - **Viscoelastic operator.** The pressure layer and the fault line force enter $\sigma_m$ through their own
+    displacement on the density surfaces.
+- **Gauge.** Radial gravity without self-gravity gauges only the modes with no radial motion of the density
+  boundaries (the rotation about the centre). With self-gravity, all rigid modes are gauged.
+- **Warnings** (`GravityGeometryWarning`):
+  - density boundaries more than 30° from circles about the centre;
+  - for `"self"`, more than 10°;
+  - a centre outside material;
+  - self-gravity on an unbounded material region.
+
+Tests (`tests/test_circular_gravity.py`):
+
+- **G9.**
+  - Degree-$n$ surface mass against $-(2\pi GR/n)(r/R)^{\pm n}\cos n\theta$: second order, 2.5e-3 at $N = 128$.
+  - Uniform surface mass: zero potential outside.
+  - Degree-1 translation: $\chi$ cancels to 1e-3, so the translation is a null mode.
+- **G5.** Ratio to the no-gravity solve against $k_n/(k_n + \rho g(1-1/n))$, Michell $k_n$: 2e-4 at $N = 256$
+  ($n = 2$), 4e-6 ($n = 4$).
+- **Physical stress.** $\tau_{rr}$ at the surface equals the load.
+- **G6.** Maxwell disk, correspondence and Talbot: first order, 3.4e-3 at $N = 128$.
+- **G7.** Elastic ring over a Maxwell core: first order, 3.6e-2, 2.1e-2, 1.1e-2 for $N = 64, 128, 256$, largest
+  in the relaxed state. Its reference is a layered Michell solution, whose interface conditions were checked
+  against an elastic solve with a soft core.
+- **G8.**
+  - In a self-gravitating disk, $\tau\cdot\mathbf n$ jumps across a fault by $\rho g[u_r]\mathbf n$ ($\sigma'$
+    continuous).
+  - A buried fault in a Maxwell disk relaxes to isostasy: the relaxed surface $u_r$ keeps only degree 0
+    (radial gravity) or degrees 0 and 1 (self-gravity). Higher degrees fall from 1.5e-2 to below 1e-5.
+- **D4.** Gauge counts of note 6.2 in the operator. A free Maxwell disk under a degree-2 load creeps
+  linearly in time without gravity (steady flow, zero eigenvalues) and settles with radial gravity.
+- **Consistency.** The operator's elastic state of a faulted Maxwell disk equals the solve.
+
+Found:
+
+- **Odd closed trapezoid chains.** A closed chain of force elements with an odd number of elements gets one
+  node where two stride-2 trapezoids meet with zero force. A free disk with a soft core was 4 to 7 % off with
+  no warning (tasks.md).
+- **Positive eigenvalue in a ring over a Maxwell core.** One small positive eigenvalue, also without gravity,
+  falling roughly like $h$ (9e-4 to 2.7e-4 for $N = 64$ to 512).
+- **Buried fault in a relaxed fluid.** It drifted linearly at late times. The cause was the fault term,
+  now removed (section 4.2, open question 15).
+- **Background traction on density interfaces.** With gravity on, `assemble` dropped the background
+  traction term of `'h'` rows on density jumps (an `elif`), a stage-4 bug, now fixed. Reaction and driven
+  source columns (`row_field_values`) had no gravity terms; they now do.
+
 ### 4.5 In the operator
 
 - **Elastic-gravitational matrix.** The jump $\mathbf J = (g[\rho_0u_g] + [\rho_0]\phi_1)\mathbf n$ is linear in
@@ -694,8 +769,6 @@ $$
   on trapezoids; section 3.7).
   It enters the rows of density surfaces: as a Robin term in free-surface `'t'` rows, and as an extra
   line force in `'h'` rows. So $\mathbf M$ becomes $\mathbf M_g$, assembled and factored once.
-- **The fault term** $-\rho_0 g s_g\mathbf n$ depends on slip, so in rate form it is part of the slip-rate
-  input columns of $\mathbf B$.
 - **No new states.** In rate form the rows contain $\dot u_g$, which the same solve gives. $\mathbf A$ and
   $\mathbf B$ are those of sections 2.3 and 3.5 with $\mathbf M_g$ in place of $\mathbf M$.
 - **Initial state** is the elastic-gravitational response.
@@ -715,17 +788,13 @@ points along $-y$.
   fictitious.
 - **Density interfaces:** the line force $(\mu_0/\mu_{opp})g[\rho]u_y\mathbf n$ in the `'h'` rows, where
   $\mu_{opp}$ is the modulus of the side that is not sampled.
-- **Faults and cracks in uniform density:** the fault term is a force layer of density
-  $(\mu_0/\mu)\rho g[u_y]$ along $\mathbf n$, added to the slip kernels. It sits on linear element ramps whose
-  node values are the slip at the element ends (section 3.7), so it enters every row type and
-  `evaluate_fields` alike. For a crack in uniform density the Robin term uses the mean of the two faces.
-  A fault on a density jump raises `NotImplementedError`.
-- **Boundaries with equal densities.** The fault term (and the crack Robin term) belongs only to slip
-  elements inside material: prescribed-slip faults, and traction or displacement elements whose two sides
-  face the same region (a crack). A boundary between regions with the same density on both sides has no
-  density contrast and gets neither, with a `GravityGeometryWarning`, since its outside is usually meant to
-  be void. Before this fix it silently got the fault term (a 15 % change in a viscous tank). A
-  prescribed-slip element with density on one side only also warns.
+- **Faults and cracks in uniform density:** no gravity term (section 4.2, revised in stage 8). Until
+  stage 8 a fault term $(\mu_0/\mu)\rho g[u_y]$ along $\mathbf n$ was added to the slip kernels, and a crack
+  had a Robin term on the mean of its faces; both are removed. A fault on a density jump raises
+  `NotImplementedError`.
+- **Boundaries with equal densities.** A boundary between regions with the same density on both sides
+  has no density contrast and gets no term, with a `GravityGeometryWarning`, since its outside is usually
+  meant to be void. A prescribed-slip element with density on one side only also warns.
 - **Free bodies:** buoyancy resists the rigid motions that move a density boundary vertically, so only the
   others are gauged (the horizontal translation, for a body with a density contrast all round).
 
@@ -745,8 +814,9 @@ the governing equation across level interfaces only, which is the same restricti
   against a Fourier propagator: first order in $h$, 8.6e-3 at $h = 0.05$ for a light layer. This is the
   same error as in the tank with a modulus contrast and no density jump, located where the interface meets
   the walls.
-- The fault term: $\tau\cdot\mathbf n$ is continuous across horizontal and inclined faults with shear and
-  opening slip, to 7e-5 against a $\sigma'$ jump of 0.5.
+- Faults: at equal reference points $\tau\cdot\mathbf n$ jumps by $\rho g[u_y]\mathbf n$ across horizontal and
+  inclined faults with shear and opening slip ($\sigma'$ continuous). An opening fault wall to wall in a tank
+  matches a collocation reference with that contact law (`tests/test_ve_verification.py`).
 - A closed light lens under the surface tends to the two-layer reference as $1/L$ (0.017, 0.009 and 0.005
   for $L = 30$, 60 and 120), a truncation effect absent for uniform density.
 
@@ -1208,7 +1278,8 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
 7. ~~**Faults inside viscous regions** (section 3.6), with the gravity fault term.~~ Done (section 3.6 (e) and
    "Built"; `tests/test_viscoelastic_faults.py`). Open: opening slip at corners and in open regions, cracks,
    references that need two values of $\nu$.
-8. **Circular domains:** radial $g(r)$, self-gravity, the gravity checks of section 6.2. Tests G5 to G9.
+8. ~~**Circular domains:** radial $g(r)$, self-gravity, the gravity checks of section 6.2. Tests G5 to G9.~~
+   Done (section 4.4a), including G8's relaxed isostasy once the fault term was removed (question 15).
 9. **Operator interface and outputs:** `bemcs.operator`, named blocks, stresses at observation points,
    `reduce`, time-dependent Green's functions.
 10. **Examples and docs**, only after stages 2 to 9: setup, solve, plots (no verification sections).
@@ -1269,6 +1340,48 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
       reference medium and keeps the equivalent forces for $\mu$, $\eta$, gravity and the pressure layer inside
       it; across a shared boundary, displacement continuity and traction equilibrium couple the two sides,
       each with its own layers. Every source and row then belongs to a subdomain.
+
+15. ~~**Is the gravity fault term right?**~~ No. Removed in stage 8: faults in uniform density carry no
+    gravity term, and a buried fault then relaxes (6e-3 change per decade at late times, from linear
+    drift of order 1). The finding as recorded: a buried fault in a self-gravitating Maxwell disk
+    drifts linearly at late times, and the operator has zero eigenvalues that the slip excites. Without
+    gravity it relaxes.
+    - **No relaxed state.** A relaxed fluid region has isotropic $\sigma'$, uniform in a connected region. A
+      buried fault inside it cannot carry the jump $[\sigma'\cdot\mathbf n] = -\rho_0 g s_g\mathbf n$ of section 4.2.
+    - **The contact argument.** Faces in contact meet at the same Eulerian point, not at the same reference point.
+      Their reference points differ by the slip, so continuity of the total stress at the contact gives
+      $[\tau\cdot\mathbf n] = (\mathbf s\cdot\nabla\sigma_0)\cdot\mathbf n = \rho_0 g s_g\mathbf n$ at the same
+      reference point. That cancels $[\chi]$, so $[\sigma'\cdot\mathbf n] = 0$. Gravity would then act only on
+      density surfaces, and a uniform fluid could relax to hydrostatic equilibrium.
+    - **Literature.** Dahlen and Tromp's linearized condition for a slipping boundary has the same
+      prestress-times-slip term.
+    - **What changed.**
+      - The fault term went: kernels, crack Robin term, and the opening-fault surface mass of self-gravity.
+      - The fault line force $\mu_0(\rho_-/\mu_- - \rho_+/\mu_+)$ (section 3.6) stays, but it is zero unless the
+        moduli differ across the fault.
+      - The test of continuous $\tau\cdot\mathbf n$ became a test of its jump $\rho g[u_g]\mathbf n$.
+      - The collocation reference for an opening fault now uses the contact law.
+      - The gravity variants of the full-space correspondence tests now equal the gravity-free ones (no density
+        surface), which is checked directly.
+    - **Still open.** The traction a fault law should read: the stress at the contact, with or without the
+      $\rho_0 g s_g$ offset.
+16. **No restoring force without gravity.** A viscous region that relaxes under a load that is not
+    self-equilibrated has nothing to stop it without gravity: it creeps forever, through zero eigenvalues
+    (linear in time, not exponential). A free Maxwell disk under a degree-2 load gives 3.4, 34, 340 at
+    $t = 10$, 100, 1000.
+    - **Truncated half-space.** For a Maxwell half-space with a localized surface load, the creep rate is the
+      sum of $q(k)/(2\eta k)$ over the wavenumbers the mesh holds. It grows like $\ln L$ with the half-width $L$:
+      1.20, 1.43, 1.64, 1.88, 2.10 for $L = 10$ to 160, about $\hat q(0)/(2\pi\eta)\ln L$.
+    - **Consequence.** The late-time response without gravity measures the mesh extent, not the physics. With
+      gravity the same meshes settle to isostasy, independent of $L$. The truncated half-space itself has no
+      growing eigenvalue, with or without gravity.
+17. **Plate over a truncated viscous half-space, with gravity (pre-existing, open).** An elastic lid (closed
+    region) over a Maxwell half-space whose exposed surface is truncated at $\pm L_2$ has a growing eigenvalue
+    with gravity once the plate is long.
+    - Measured: none for half-widths $(L_p, L_2) = (10, 20)$ and $(10, 40)$; 0.14 for $(20, 40)$; 0.45 for $(40, 80)$.
+      Without gravity the largest eigenvalue is at most 3.5e-3.
+    - The mode sits at the far truncation ends of the exposed viscous surface (`TruncatedPlateWarning` region).
+    - It is the same before stage 8. A closed tank has only the small corner eigenvalue (G4).
 
 ---
 
@@ -1356,15 +1469,15 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 - **G4, elastic plate over a Maxwell half-space with gravity** (~~surface load~~, in a closed tank; dip slip open), dip slip and surface load: 2-D Fourier
   propagator, correspondence principle, Talbot inversion; convergence in $L$ (expected faster than
   without gravity).
-- **G5, uniform elastic disk ($\nu < 1/2$), degree-$n$ surface load:** $u_r = q/(k_n + \rho g(R)(1-1/n))$, with
+- ~~**G5, uniform elastic disk ($\nu < 1/2$), degree-$n$ surface load:**~~ $u_r = q/(k_n + \rho g(R)(1-1/n))$, with
   $k_n$ from the Michell solution; without self-gravity the factor is 1. Degree 1 is a rigid translation
   (removed by the gauge rows).
-- **G6, Maxwell disk:** correspondence and Talbot; relaxed limit $q/(\rho g(1-1/n))$ for $n\ge2$.
-- **G7, elastic ring over a Maxwell core:** radial layered solution ($r^{\pm n}$), Talbot; relaxed end
+- ~~**G6, Maxwell disk:**~~ correspondence and Talbot; relaxed limit $q/(\rho g(1-1/n))$ for $n\ge2$.
+- ~~**G7, elastic ring over a Maxwell core:**~~ radial layered solution ($r^{\pm n}$), Talbot; relaxed end
   member, the ring floating on a fluid core, as a one-step solve.
-- **G8, fault term:** a dip-slip fault in a relaxed viscous region reaches isostatic offsets; the physical
+- ~~**G8, faults with gravity**~~ (no fault term, section 4.2; built in a disk): a dip-slip fault in a relaxed viscous region reaches isostatic offsets; the physical
   fault traction is the same on both faces.
-- **G9, log single layer:** the potential of a uniformly charged circle fixes the kernel factor and sign;
+- ~~**G9, log single layer:**~~ the potential of a uniformly charged circle fixes the kernel factor and sign;
   the total anomaly mass of a closed mesh is zero.
 
 ### 9.7 Domains

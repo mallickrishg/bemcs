@@ -1,12 +1,13 @@
 """Faults inside viscous regions in plane strain (viscoelastic_theory.md section 3.6, stage 7).
 
 A fault in a viscous region carries the pressure layer on both faces ([P] = P_+ - P_-, and [dP/dn] from a DtN map
-whose zone boundary includes both faces), its face tractions relax, and with gravity the traction jumps across it
-(the fault term), which adds the viscous line force mu0 (rho_-/mu_- - rho_+/mu_+).
+whose zone boundary includes both faces), and its face tractions relax. Gravity acts on density surfaces only (no
+term on a fault in uniform density, note 4.2). The viscous line force mu0 (rho_-/mu_- - rho_+/mu_+) carries a jump of
+the face tractions (where the moduli differ across a fault).
 
 - correspondence: in a uniform viscous medium the uniform-nu solver gives the exact Laplace-domain reference,
   `solve` with mu~(s) and nu~(s) at fixed K; the operator's resolvent converges to it for planar, opening and curved
-  faults, in a full space, in a closed tank and in a clamped disk, with and without gravity;
+  faults, in a full space, in a closed tank (with and without gravity) and in a clamped disk;
 - the fault-face law of note 3.6 (a): after the slip stops the pressure jump decays as exp(-g_nu alpha t) (Maxwell)
   and as the 2 by 2 Kelvin system (Burgers), which the operator reproduces without being told;
 - side independence; the warning for an open (truncated) viscous region.
@@ -99,30 +100,37 @@ def _laplace_errors(mesh, xo, yo, gravity=None, s_values=(0.3, 0.05)):
 # ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind, gravity, tol", [
-    ("planar", False, 3.5e-2), ("opening", False, 6.5e-2), ("curved", False, 2.5e-2),
-    ("planar", True, 2.5e-2), ("opening", True, 4.5e-2),
-])
-def test_fault_in_a_full_space_matches_the_correspondence_solution(kind, gravity, tol):
-    """A fault in a uniform Maxwell full space (with gravity: density on both sides, so only the fault term acts):
-    t = 0 exact, first order in h (h = 0.1, 0.05; s = 0.3, 0.05): planar 3.9e-2, 6.0e-2 then 2.0e-2, 3.1e-2;
-    opening 7.2e-2, 1.0e-1 then 4.2e-2, 5.9e-2; curved 2.9e-2, 4.1e-2 then 1.5e-2, 2.1e-2; with gravity planar
-    3.4e-2, 5.5e-2 then 1.5e-2, 1.7e-2 and opening 6.5e-2, 4.5e-2 then 3.8e-2, 1.4e-2. With gravity the viscous
-    line force on the fault is essential: without it the error is 90 to 110 %."""
-    (e1, z1), (e2, z2) = (_laplace_errors(_full_space(kind, h, gravity), *XO_FULL, gravity) for h in (0.1, 0.05))
+@pytest.mark.parametrize("kind, tol", [("planar", 3.5e-2), ("opening", 6.5e-2), ("curved", 2.5e-2)])
+def test_fault_in_a_full_space_matches_the_correspondence_solution(kind, tol):
+    """A fault in a uniform Maxwell full space: t = 0 exact, first order in h (h = 0.1, 0.05; s = 0.3, 0.05):
+    planar 3.9e-2, 6.0e-2 then 2.0e-2, 3.1e-2; opening 7.2e-2, 1.0e-1 then 4.2e-2, 5.9e-2; curved 2.9e-2, 4.1e-2
+    then 1.5e-2, 2.1e-2."""
+    (e1, z1), (e2, z2) = (_laplace_errors(_full_space(kind, h), *XO_FULL) for h in (0.1, 0.05))
     assert z1 < 1e-12 and z2 < 1e-12
     assert e2.max() < tol and e2.max() < 0.7 * e1.max()
 
 
+@pytest.mark.parametrize("kind", ["planar", "opening"])
+def test_gravity_does_not_act_on_a_fault_in_uniform_density(kind):
+    """Note 4.2: a fault inside uniform density carries no gravity term (the facing material's prestress
+    difference rho g s_y cancels the jump of rho g u_y). In a full space, with no density surface, the operator
+    with gravity is the operator without it."""
+    mesh = _full_space(kind, 0.1, gravity=True)
+    a = V._quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU, gravity={"g": 1.0})
+    b = V._quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU)
+    np.testing.assert_allclose(a.A, b.A, atol=1e-10 * np.abs(b.A).max())
+    np.testing.assert_allclose(a.elastic_displacement(*XO_FULL), b.elastic_displacement(*XO_FULL), atol=1e-12)
+
+
 @pytest.mark.parametrize("kind, gravity, tol", [
-    ("planar", False, 6e-2), ("curved", False, 4e-2),
-    ("planar", True, 1.5e-2), ("opening", True, 3e-2), ("curved", True, 3e-2),
+    ("planar", False, 6e-2), ("curved", False, 4e-2), ("planar", True, 8e-2), ("curved", True, 5e-2),
 ])
 def test_fault_in_a_closed_viscous_tank(kind, gravity, tol):
     """The fully Maxwell tank with a fault inside (h = 0.2, 0.1): planar 9.3e-2, 1.1e-1 then 4.7e-2, 5.6e-2;
-    curved 6.3e-2, 8.4e-2 then 2.4e-2, 3.2e-2; with gravity planar 3.2e-2 then 1.2e-2, opening 6.5e-2 then
-    2.6e-2, curved 7.1e-2 then 2.8e-2. Opening slip without gravity does not converge here (6.7e-2, 8.9e-2,
-    5.9e-2 at s = 0.3): a net volume makes the confined pressure large at the tank's corners, where dP/dn has the
+    curved 6.3e-2, 8.4e-2 then 2.4e-2, 3.2e-2; with gravity (at the free surface only) planar 9.8e-2, 1.5e-1 then
+    4.9e-2, 7.4e-2 (2.5e-2, 3.8e-2 at h = 0.05), curved 7.8e-2, 1.1e-1 then 3.1e-2, 4.4e-2. Opening slip does not
+    converge here at these h (without gravity 6.7e-2, 8.9e-2, 5.9e-2 at s = 0.3; with gravity 2.2e-1, 2.0e-1,
+    1.2e-1 at s = 0.05): a net volume makes the confined pressure large at the tank's corners, where dP/dn has the
     known O(1) corner error (note 3.5a); in the clamped disk (no corners) it converges."""
     (e1, _), (e2, _) = (_laplace_errors(_tank_fault(h, kind, gravity), *V.PS_OBS, gravity) for h in (0.2, 0.1))
     assert e2.max() < tol and e2.max() < 0.7 * e1.max()

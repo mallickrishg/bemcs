@@ -117,3 +117,20 @@ def test_even_segments_between_breaks_warn_about_pinned_force():
     with warnings.catch_warnings():
         warnings.simplefilter("error", bemcs.PinnedForceWarning)
         bemcs.solve(_mesh([1.0, 4.0], [2.0, 8.0], [H1], 0.1), geometry="antiplane", mu=1.0)  # 5: odd
+
+
+@pytest.mark.parametrize("n, pinned", [(37, True), (38, False)])
+def test_odd_closed_interface_loop_warns_about_pinned_force(n, pinned):
+    """A closed force loop (an inclusion) with an odd number of elements: the stride-2 trapezoids cannot wrap, and
+    the node where the last and first patches meet carries no force (a soft core in a disk was 4 to 7 % off with
+    no warning). An even loop is covered."""
+    from meshes import _els
+    th = -np.linspace(0, 2 * np.pi, n + 1)[:-1]
+    x, y = np.cos(th), np.sin(th)
+    mesh = bemcs.Mesh(_els(x, y, np.roll(x, -1), np.roll(y, -1)), labels="force", bc_type=[["h", "h"]] * n,
+                      mu_minus=0.3, mu_plus=1.0, basis={"force": "trapezoid"})
+    bg = lambda xx, yy: {"ux": 0.1 * yy, "uy": 0 * xx, "sxx": 0 * xx, "syy": 0 * xx, "sxy": 0.1 + 0 * xx}  # noqa: E731
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=0.25, background=bg)
+    assert any(issubclass(x.category, bemcs.PinnedForceWarning) for x in w) == pinned
