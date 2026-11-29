@@ -86,7 +86,7 @@ They are the rates at which viscous flow removes deviatoric stress. For Maxwell,
 and $\pi = \alpha p$. The filtered states obey
 
 $$
-\dot{\mathbf t}_K = \frac{\mathbf t - \mathbf t_K}{\tau_K},\qquad
+\dot{\mathbf t_K} = \frac{\mathbf t - \mathbf t_K}{\tau_K},\qquad
 \dot p_K = \frac{p - p_K}{\tau_K}.
 $$
 
@@ -146,13 +146,14 @@ side. So **each side of an interface carries its own Kelvin traction** $t_{K\pm}
 
 ### 2.2 Rate-form rows
 
-Let $\dot S$ be the rate of the reference-medium stress sampled on side $\sigma\in\{-,+\}$ (from slip, from
-force, and from loading). The true traction rate and the force rate are
+Let $\dot S$ be the rate of the reference-medium stress (from slip, from force, and from loading), and
+$\dot T_\sigma$ its traction $\dot S\cdot\mathbf n$ sampled on side $\sigma$ (one of $-$, $+$). The true traction
+rate and the force rate are
 
 $$
-\dot t = \frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_\sigma - \rho_\sigma,
+\dot t = \frac{\mu_\sigma}{\mu_0}\dot T_\sigma - \rho_\sigma,
 \qquad
-\dot F = \kappa_\sigma(\dot S\cdot n)_\sigma + \frac{\mu_0}{\mu_\mp}\big(\rho_- - \rho_+\big),
+\dot F = \kappa_\sigma\dot T_\sigma + \frac{\mu_0}{\mu_\mp}\big(\rho_- - \rho_+\big),
 $$
 
 with $\kappa_\sigma$ = `interface_kappa` and the rate $\rho_\sigma$ built from the Kelvin state on side
@@ -160,13 +161,13 @@ $\sigma$. The interface (`'h'`) rows therefore keep the elastic left-hand side, 
 to the right-hand side:
 
 $$
-\dot F - \kappa_\sigma(\dot S\cdot n)_\sigma = \frac{\mu_0}{\mu_\mp}\big(\rho_- - \rho_+\big).
+\dot F - \kappa_\sigma\dot T_\sigma = \frac{\mu_0}{\mu_\mp}\big(\rho_- - \rho_+\big).
 $$
 
 The row is independent of the sampled side. Traction (`'t'`) rows on viscoelastic sides become
 
 $$
-\frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_\sigma = \dot t_{\mathrm{given}} + \rho_\sigma .
+\frac{\mu_\sigma}{\mu_0}\dot T_\sigma = \dot t_{\mathrm{given}} + \rho_\sigma .
 $$
 
 A traction-free surface has $\dot t_{\mathrm{given}}=0$ and $t=0$, so it has no relaxation term. Slip
@@ -181,15 +182,15 @@ viscoelastic side. Write $\mathbf r = \boldsymbol\Lambda\mathbf y$ for the relax
 
 - $\mathbf M$: the elastic system matrix, factored once;
 - $\mathbf R$: maps relaxation rates to the right-hand sides of the rows above;
-- $\mathbf C$: samples $(\mu_\sigma/\mu_0)\dot S\cdot n$ at the state points;
+- $\mathbf C$: samples $(\mu_\sigma/\mu_0)\dot T_\sigma$ at the state points;
 - $\mathbf S$: the selection that removes the relaxation from the sampling side;
 - $\mathbf K$: the Kelvin filter, $(\mathbf t - \mathbf t_K)/\tau_K$.
 
 The unknown rates are $\dot{\mathbf{x}}=\mathbf{M}^{-1}(\dot{\mathbf b}+\mathbf{R}\mathbf{r})$, and so
 
 $$
-\dot{\mathbf y} = \big[(\boldsymbol\Gamma - \mathbf S)\boldsymbol\Lambda + \mathbf K\big]\mathbf y
-  + \mathbf C\mathbf M^{-1}\dot{\mathbf b}, \qquad \boldsymbol\Gamma = \mathbf C\mathbf M^{-1}\mathbf R
+\dot{\mathbf y} = \big[(\boldsymbol\Gamma - \mathbf S)\boldsymbol\Lambda + \mathbf K\big]\mathbf y +
+  \mathbf C\mathbf M^{-1}\dot{\mathbf b}, \qquad \boldsymbol\Gamma = \mathbf C\mathbf M^{-1}\mathbf R
 $$
 
 with $\dot{\mathbf b}$ the rates of all prescribed data. Call the bracket $\mathbf A$ and the forcing
@@ -236,7 +237,7 @@ Plane strain fixes the total $\varepsilon_{zz}=0$, so $\sigma_{zz}$ evolves, and
 tracked because $\sigma_{zz} = 3p - \sigma_{xx}-\sigma_{yy}$. The in-plane stress is
 
 $$
-\sigma_{ij} = 2\mu(\varepsilon_{ij}-\varepsilon^v_{ij}) + \lambda\theta\delta_{ij},\qquad i,j\in\{x,y\},
+\sigma_{ij} = 2\mu(\varepsilon_{ij}-\varepsilon^v_{ij}) + \lambda\theta\delta_{ij},\qquad i,j\in\lbrace x,y\rbrace,
 \qquad \theta = \varepsilon_{xx}+\varepsilon_{yy},
 $$
 
@@ -246,7 +247,7 @@ true pressure is the scaled reference pressure, $p = (\mu/\mu_0)p_{\mathrm{ref}}
 Write $\mathcal V_{ij} = 2\varepsilon^v_{ij}$ for the in-plane block. Its rate is
 
 $$
-\dot{\mathcal V}_{ij} = \frac{\rho_{ij} - \pi\delta_{ij}}{\mu},
+\dot{\mathcal V_{ij}} = \frac{\rho_{ij} - \pi\delta_{ij}}{\mu},
 $$
 
 with the relaxation rates of section 1, now with $\rho_{ij}$ built from the filtered stress
@@ -280,12 +281,12 @@ interior pressure is harmonic** (documented; the solver cannot check it).
 ### 3.3 The distributional gradient: no extra normal force, a local pressure law
 
 Extend $\mathcal{P}$ by zero outside viscous material. The force rate is then the full **distributional**
-gradient $\mu_0\nabla\mathcal{P}_{\mathrm{dist}}$. It contains the volume term in each region, and a line
+gradient $\mu_0\nabla\mathcal P_{\mathrm{dist}}$. It contains the volume term in each region, and a line
 force $\mu_0[\mathcal{P}]\mathbf n$ on every surface where $\mathcal{P}$ jumps: interfaces, faults inside
 the region, and free surfaces (where it jumps to zero). Writing the total force as
 
 $$
-\dot{\mathbf f}_{\mathrm{total}} = \dot F'\delta_I + \mu_0\nabla\mathcal{P}_{\mathrm{dist}},
+\dot{\mathbf f_{\mathrm{total}}} = \dot F'\delta_I + \mu_0\nabla\mathcal P_{\mathrm{dist}},
 $$
 
 the line-force unknowns of the solver are $\dot F'$ (the elastic-contrast and shear parts), and the
@@ -293,10 +294,10 @@ pressure part is **not** a separate normal line force. A $G_{ik}n_k$ term that a
 identity is applied region by region cancels against the pressure part of the line force, as follows.
 
 **Dilatation.** The dilatation of the reference medium obeys $(\lambda_0+2\mu_0)\nabla^2\dot\theta = -\nabla\cdot\dot{\mathbf f}$,
-and since $\nabla\cdot(\mu_0\nabla\mathcal{P}_{\mathrm{dist}}) = \mu_0\nabla^2\mathcal{P}_{\mathrm{dist}}$,
+and since $\nabla\cdot(\mu_0\nabla\mathcal P_{\mathrm{dist}}) = \mu_0\nabla^2\mathcal P_{\mathrm{dist}}$,
 
 $$
-\dot\theta = \dot\theta^{(\text{slip},\dot F')} - \frac{\mu_0}{\lambda_0+2\mu_0}\mathcal{P}_{\mathrm{dist}} .
+\dot\theta = \dot\theta^{(\text{slip},\dot F')} - \frac{\mu_0}{\lambda_0+2\mu_0}\mathcal P_{\mathrm{dist}} .
 $$
 
 The viscous pressure source acts on the dilatation **locally**. With $p = (\mu_\sigma/\mu_0)K_0\theta$, this gives
@@ -311,20 +312,20 @@ the existing kernels, and $\pi_\sigma$ is the relaxation rate on that side. The 
 needs no new kernels: it is the existing pressure kernel plus a local relaxation term.
 
 **Displacement.** A pure-gradient force in the reference medium gives the irrotational field
-$\dot{\mathbf u}^{\mathrm{vol}} = \nabla\Phi$, with $\nabla^2\Phi = -\frac{\mu_0}{\lambda_0+2\mu_0}\mathcal{P}_{\mathrm{dist}}$,
+$\dot{\mathbf u}^{\mathrm{vol}} = \nabla\Phi$, with $\nabla^2\Phi = -\frac{\mu_0}{\lambda_0+2\mu_0}\mathcal P_{\mathrm{dist}}$,
 that is, a Newtonian (logarithmic) potential of $\mathcal{P}$. Because $\mathcal{P}$ is harmonic in each
 region, Green's second identity turns it into integrals over the surfaces $\Gamma$ where $\mathcal{P}$ jumps:
 
 $$
-\dot u^{\mathrm{vol}}_i(\mathbf x) = \mu_0\sum_\Gamma\int_\Gamma
+\dot u_i^{\mathrm{vol}}(\mathbf x) = \mu_0\sum_\Gamma\int_\Gamma
 \Big([\mathcal{P}]\partial_{n'}H_i - H_i[\partial_{n'}\mathcal{P}]\Big) dS',
 \qquad
-H_i = \frac{1-2\nu}{8\pi\mu_0(1-\nu)}r_i\ln r,\quad r_i = x_i - x'_i,
+H_i = \frac{1-2\nu}{8\pi\mu_0(1-\nu)}r_i\ln r,\quad r_i = x_i - x_i',
 $$
 
 with $[\cdot]$ the jump from the $-n$ to the $+n$ side. A free surface is one-sided, with the outside
 value of $\mathcal{P}$ equal to zero. The coefficient equals $\mu_0/(4\pi(\lambda_0+2\mu_0))$, matching the
-potential form. The kernel obeys $\nabla'^2H_i = \partial G_{ik}/\partial x'_k$ in 2-D (using
+potential form. The kernel obeys $\nabla'^2H_i = \partial G_{ik}/\partial x_k'$ in 2-D (using
 $\nabla^2(x_i\ln r) = 2x_i/r^2$). Stresses follow from $\sigma_{ij} = 2\mu_0\partial_i\partial_j\Phi + \lambda_0\theta\delta_{ij}$,
 which has $1/r$ and (for the double layer) hypersingular terms, handled like the existing slip kernels.
 
@@ -340,17 +341,17 @@ Let $\mathbf t$ be the true traction vector (continuous across an interface), wi
 and $\pi_\sigma$ the relaxation rates on side $\sigma$. The true traction rate is
 
 $$
-\dot{\mathbf t} = \frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_\sigma - \boldsymbol\rho_\sigma + \pi_\sigma\mathbf n .
+\dot{\mathbf t} = \frac{\mu_\sigma}{\mu_0}\dot T_\sigma - \boldsymbol\rho_\sigma + \pi_\sigma\mathbf n .
 $$
 
 The interface rows for the line-force unknowns $\dot F'$ become
 
 $$
-\dot F' - \kappa_-(\dot S\cdot n)_- = \frac{\mu_0}{\mu_+}\big(\boldsymbol\rho_- - \boldsymbol\rho_+\big) + \mu_0\kappa_-\mathcal{P}_-\mathbf n,
+\dot F' - \kappa_-\dot T_- = \frac{\mu_0}{\mu_+}\big(\boldsymbol\rho_- - \boldsymbol\rho_+\big) + \mu_0\kappa_-\mathcal P_-\mathbf n,
 $$
 
 $$
-\dot F' - \kappa_+(\dot S\cdot n)_+ = \frac{\mu_0}{\mu_-}\big(\boldsymbol\rho_- - \boldsymbol\rho_+\big) + \mu_0\kappa_+\mathcal{P}_+\mathbf n,
+\dot F' - \kappa_+\dot T_+ = \frac{\mu_0}{\mu_-}\big(\boldsymbol\rho_- - \boldsymbol\rho_+\big) + \mu_0\kappa_+\mathcal P_+\mathbf n,
 $$
 
 which are equivalent (given the reference-traction jump $-(\dot F' + \mu_0[\mathcal{P}]\mathbf n)$ across the
@@ -358,7 +359,7 @@ line force). Here $\dot S$ contains slip, $\dot F'$, loading, **and the pressure
 of section 3.3. Traction rows become
 
 $$
-\frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_\sigma = \dot{\mathbf t}_{\mathrm{given}} + \boldsymbol\rho_\sigma - \pi_\sigma\mathbf n .
+\frac{\mu_\sigma}{\mu_0}\dot T_\sigma = \dot{\mathbf t_{\mathrm{given}}} + \boldsymbol\rho_\sigma - \pi_\sigma\mathbf n .
 $$
 
 ### 3.5 State equations
@@ -367,12 +368,12 @@ At each collocation point that touches viscous material, the states are the tota
 pressure, one Kelvin traction and one Kelvin pressure for each viscous side:
 
 $$
-\dot{\mathbf t} = \frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_\sigma - \boldsymbol\rho_\sigma + \pi_\sigma\mathbf n,\qquad
+\dot{\mathbf t} = \frac{\mu_\sigma}{\mu_0}\dot T_\sigma - \boldsymbol\rho_\sigma + \pi_\sigma\mathbf n,\qquad
 \dot p_\sigma = \frac{\mu_\sigma}{\mu_0}\hat p_\sigma - g_\nu\pi_\sigma,
 $$
 
 $$
-\dot{\mathbf t}_{K\sigma} = \frac{\mathbf t - \mathbf t_{K\sigma}}{\tau_{K\sigma}},\qquad
+\dot{\mathbf t_{K\sigma}} = \frac{\mathbf t - \mathbf t_{K\sigma}}{\tau_{K\sigma}},\qquad
 \dot p_{K\sigma} = \frac{p_\sigma - p_{K\sigma}}{\tau_{K\sigma}} .
 $$
 
@@ -416,15 +417,15 @@ the BEM reproduces it automatically, and it is a **test**. Three things follow.
 **(b) The fault-normal traction.** The normal component of the true traction relaxes toward the pressure:
 
 $$
-\dot t_n = \frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_{\sigma,n} - \rho_n + \pi_\sigma,
-\qquad \dot t_t = \frac{\mu_\sigma}{\mu_0}(\dot S\cdot n)_{\sigma,t} - \rho_t,
+\dot t_n = \frac{\mu_\sigma}{\mu_0}\dot T_{\sigma n} - \rho_n + \pi_\sigma,
+\qquad \dot t_t = \frac{\mu_\sigma}{\mu_0}\dot T_{\sigma t} - \rho_t,
 $$
 
 so the shear traction relaxes to zero but the normal traction relaxes toward the (side-dependent)
 pressure. On the two faces the traction must agree, which requires
 
 $$
-\frac{\mu}{\mu_0}[\dot S_n] = -[\pi],
+\frac{\mu}{\mu_0}[\dot T_n] = -[\pi],
 $$
 
 and this is exactly what the line force $-\mu_0[\mathcal{P}]$ gives, since $\pi = \mu\mathcal{P}$ and $\mu$ is
