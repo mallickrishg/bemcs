@@ -1459,11 +1459,26 @@ examples and docs wait until the whole VE + gravity framework is built.
    rotation mode, whose singular value falls like h). Fixed in `solve` (2026-11-29, `tests/test_cavity_completion.py`):
    `completion_sources` (point force / point rotation inside each closed traction-only loop with a net load, fields
    added by `evaluate_fields`), `NetLoadWarning`, `InconsistentSystemWarning` (least-squares residual > 5e-2 of the
-   data). `ViscoelasticOperator` only warns. Still to do in this stage: detect null modes from topology and replace
-   the least-squares fallback with gauge rows; the property checks of note 6.1; resultant rows (a body driven by a
-   constant force or torque: its rigid-motion rate is an unknown, its net load a prescribed input; same machinery as
-   gauge rows); a warning for plates over viscous regions that end at a truncation (relaxed plates transmit their
-   in-plane force without decay, note 5.7). Tests D1-D8.
+   data). `ViscoelasticOperator` only warns.
+   Done (2026-11-29, `bemcs/domain.py`, `tests/test_domain.py`): `mesh.domain(geometry=, side=)` - planar graph of the
+   segments (split at crossings and at nodes lying on elements), faces walked with the face on the left, pieces nested
+   by point in polygon -> regions (bounded/unbounded, material/void/unknown), bodies (regions glued by 'h' / 's'),
+   null modes per bounded body (1 antiplane, 3 plane strain, minus the rank of 'u' / 'u_local' constraints on the
+   sampled side). `gauge_border` borders the system (gauge row + uniform rigid-mode load column per mode) in `solve`
+   and `ViscoelasticOperator` (pinv fallback kept for other singular systems); its load multiplier is the
+   compatibility check (`InconsistentSystemWarning` above 5e-2). Free disk: cond 1e14 -> 80, stresses equal the
+   least-squares ones. Cut-out blocks (cracks crossing inside elements) are nearly free and not gauged (`Body.cut`;
+   gauging them broke `test_crossing_cracks`). `MeshPropertyWarning` (`property_issues`): sector consistency around
+   nodes (not per region: an open chain does not separate the plane), faults on a property jump without an
+   interface, traction boundaries with one-sided rheology, fault elements crossed near their centre by an eta jump.
+   Found: `relax` / `integral` relied on an eigendecomposition of A that is fragile (repeated eigenvalues; cond T
+   4e4 -> 2e14 for a round-off change in A); they now fall back to a block matrix exponential above cond 1e8, and
+   `asymptote` warns. A single relaxation column carries a net force on a free body, so A is gauge-dependent while
+   physical responses agree (7e-5 at n = 48, 5e-10 at n = 96).
+   Still to do in this stage: resultant rows (a body driven by a constant force or torque: its rigid-motion rate is an
+   unknown, its net load a prescribed input; same machinery as gauge rows); a warning for plates over viscous regions
+   that end at a truncation (note 5.7, open question 11). Tests D5-D8 (antiplane until stage 5); the gravity part of
+   D4 waits for stage 8.
 3. Plane strain elastic + flat gravity (Robin rows, fault term `rho g s_g`).
 4. Plane strain VE, incompressible (nu = 1/2): pressure states, no pressure layer expected.
 5. Compressible plane strain: pressure layer (`H` kernels); inclusion test needs `nu_i != nu_m`.

@@ -2805,7 +2805,8 @@ class Mesh:
         "u_local": displacement (local shear, normal; antiplane z, same as "u");
         "t" (alias "t_global"): traction (global x, y; antiplane sigma.n);
         "t_local": traction (local shear, normal);
-        "h": material interface (force elements; needs mu_minus != mu_plus).
+        "h": material interface (force elements): a jump in mu_minus / mu_plus, or, with equal
+        moduli, in the viscous parameters or the density (companion files).
         Local and global types may be mixed across the two columns, e.g.
         ["t_local", "u_local"] with values (0, 0) is a roller: no shear traction
         (column 0, along the element), no normal displacement (column 1). "u" /
@@ -3195,6 +3196,18 @@ class Mesh:
                 for j in range(2):
                     t[f"BC_type_{j + 1}"], t[f"value_{j + 1}"] = self.bc_type[c, j], value[c, j]
         return t
+
+    def domain(self, *, geometry, side=-1):
+        """Regions, bodies and rigid-body null modes (`bemcs.domain.analyze`); `print` it for a summary.
+        Cached per (geometry, side): build a new Mesh after editing it."""
+        key = ("domain", geometry, side)
+        if key not in self._cache:
+            from .domain import analyze, property_issues
+            self._cache[key] = analyze(self, geometry=geometry, side=side)
+            if not any(k[0] == "domain" for k in self._cache if k != key):  # once per mesh
+                for msg in property_issues(self, self._cache[key]):
+                    warnings.warn(msg, MeshPropertyWarning, stacklevel=2)
+        return self._cache[key]
 
     def rheology_table(self):
         """The rheology as a long-format table (pandas DataFrame), ready for `to_csv(path,
@@ -3835,6 +3848,13 @@ class HatConnectivityWarning(UserWarning):
     needs the 4-column row; see `hat_connectivity_issues`)."""
 
 
+class MeshPropertyWarning(UserWarning):
+    """The material properties of a mesh are inconsistent (`bemcs.domain.property_issues`): element sides
+    facing one material carry different values, a fault on a property jump has no interface on it, a
+    traction boundary carries different rheology on its two sides, or a fault element is crossed near its
+    centre by a viscosity contrast. The message names the elements and the fix; the mesh is not changed."""
+
+
 class ReorderedElementsWarning(UserWarning):
     """`Mesh.from_csv(reorder=True)` swapped the end points of some elements (x2 < x1), reversing
     their normals. Their minus / plus sides (mu_minus / mu_plus, rheology, density) were swapped
@@ -4444,6 +4464,85 @@ def _warn_net_load(sources, geometry, stacklevel):
             NetLoadWarning, stacklevel=stacklevel + 1)
 
 
+def gauge_border(mesh, *, geometry, rows, side=-1):
+    """Gauge rows and load columns for the rigid-body null modes of the free bodies of a mesh
+    (`Mesh.domain`), or None when there are none.
+
+    Each null mode of a free body is a rigid jump across the elements separating it from the rest
+    (`Body.boundary`). The gauge row sets its amplitude to zero: the length-weighted mean, over
+    those elements, of the slip at the element centres projected on the rigid motion. The load
+    column adds a uniform rigid-mode load to the boundary rows of those elements: its multiplier
+    absorbs the part of the data with no equilibrium solution (a net force or torque on the body),
+    so the bordered system [[A, C], [G, 0]] is square and regular. Returns (G (k, n_cols), C
+    (n_rows, k), info), with info a list of (body index, mode index) per row."""
+    dom = mesh.domain(geometry=geometry, side=side)
+    free = [b for b in dom.bodies if b.n_modes]
+    if not free:
+        return None
+    from .domain import _rigid_modes
+    els = mesh.els
+    pe = 1 if geometry == "antiplane" else 2
+    n_cols = mesh.n_columns(geometry=geometry)
+    if "slip" not in mesh.kinds:
+        return None
+    cols = mesh.columns("slip", geometry=geometry)
+    sub, idx, _ = mesh.subset("slip")
+    g2l = np.full(mesh.n_els, -1)
+    g2l[idx] = np.arange(len(idx))
+    T = mesh.transform("slip", geometry=geometry)
+    L = np.asarray(els.lengths)
+    typ, rel, comp = rows["type"], rows["element"], rows["component"]
+    G, C, info = [], [], []
+    for b in free:
+        el, sd = b.boundary, b.boundary_sides
+        if not len(el) or (g2l[el] < 0).any():
+            continue
+        sign = -sd  # +1 where the body is on the -n side (the element normal points out of the body)
+        cx, cy = b.centre
+        rm = _rigid_modes(geometry, els.x_centers[el], els.y_centers[el], cx, cy, b.scale)  # (e, r, dim)
+        on = {int(e): float(s) for e, s in zip(el, sign)}
+        r_idx = np.flatnonzero(np.isin(rel, el) & np.isin(typ, ("t", "t_local", "u", "u_local")))
+        rmr = _rigid_modes(geometry, rows["x"][r_idx], rows["y"][r_idx], cx, cy, b.scale)
+        for k, mode in enumerate(b.modes):
+            g = np.zeros(n_cols)
+            d = np.einsum("r,erd->ed", mode, rm)  # rigid displacement at the element centres
+            for j, e in enumerate(el):
+                s = 3 * g2l[e] + 1  # centre node of the element-basis slip
+                w = L[e] * sign[j]
+                if pe == 1:
+                    g[cols] += w * d[j, 0] * T[s]
+                else:
+                    u = (np.array([els.x_shears[e], els.y_shears[e]]), np.array([els.x_normals[e], els.y_normals[e]]))
+                    g[cols] += w * sum((d[j] @ u[l]) * T[s, l] for l in range(2)).ravel()
+            c = np.zeros(len(typ))
+            dr = np.einsum("r,erd->ed", mode, rmr)
+            for jj, i in enumerate(r_idx):
+                e = int(rel[i])
+                if pe == 1:
+                    direction = np.array([1.0])
+                elif typ[i].endswith("_local"):
+                    direction = (np.array([els.x_shears[e], els.y_shears[e]]) if comp[i] == 0
+                                 else np.array([els.x_normals[e], els.y_normals[e]]))
+                else:
+                    direction = np.eye(2)[comp[i]]
+                c[i] = on[e] * (dr[jj] @ direction)
+            if np.abs(g).max() > 0 and np.abs(c).max() > 0:
+                G.append(g / np.abs(g).max())
+                C.append(c / np.abs(c).max())
+                info.append((b.index, k))
+    if not G:
+        return None
+    return np.array(G), np.array(C).T, info
+
+
+def _bordered(A, border):
+    """[[A, C], [G, 0]] with G and C scaled like the rows of A."""
+    G, C, _ = border
+    s = float(np.median(np.abs(A).max(axis=1))) or 1.0
+    k = G.shape[0]
+    return np.block([[A, s * C], [s * G, np.zeros((k, k))]]), s
+
+
 def _linear_solve(A, b, solver, stacklevel=None, b_scale=None):
     """x for A x = b. "auto": LU with a condition-number estimate for square systems,
     least squares (minimum norm) when A is not square or is singular to working
@@ -4478,6 +4577,19 @@ def _linear_solve(A, b, solver, stacklevel=None, b_scale=None):
                 f"representation, and the result does not satisfy them.",
                 InconsistentSystemWarning, stacklevel=stacklevel + 1)
     return x
+
+
+def _warn_unbalanced(load, b, b_scale, info, stacklevel):
+    """Warn when the load columns of the gauge border absorb more than 5e-2 of the data."""
+    nb = max(np.linalg.norm(b), b_scale or 0.0)
+    rel = np.linalg.norm(load) / nb if nb > 0 else 0.0
+    if rel > 5e-2:
+        bodies = sorted({i for i, _ in info})
+        warnings.warn(
+            f"the data on the free body(ies) {bodies} (`mesh.domain`) are not in equilibrium: {rel:.1e} of the "
+            "boundary data has no solution (a net force or torque on a body whose boundary carries tractions "
+            "only) and was dropped as a uniform rigid-mode load. Make the loads self-equilibrated.",
+            InconsistentSystemWarning, stacklevel=stacklevel + 1)
 
 
 def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None, return_system=False,
@@ -4547,10 +4659,14 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         same background to `evaluate_fields` to get total fields.
     solver : {"auto", "lu", "lstsq"}
         "auto" (default): LU factorisation for square systems, with a condition
-        estimate; falls back to least squares (the minimum-norm solution) when the
-        system is singular to working precision (reciprocal condition < 1e-12), e.g.
-        a domain with traction conditions only (rigid-body null space). "lstsq"
-        always uses least squares (slower: SVD); "lu" never falls back.
+        estimate. Free bodies (bounded parts of the domain whose boundary carries
+        tractions only, `mesh.domain`) have rigid-body null modes: they are found from
+        the topology and the system is bordered with one gauge row (zero rigid motion)
+        and one load column per mode (`gauge_border`), so it stays regular; data with
+        no equilibrium on such a body warn (InconsistentSystemWarning). Any other
+        singular system falls back to least squares (the minimum-norm solution) when
+        its reciprocal condition is below 1e-12. "lstsq" always uses least squares
+        (slower: SVD; no gauge rows); "lu" never falls back.
 
     Returns
     -------
@@ -4563,9 +4679,9 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     layout : if return_info=True, also the `CoefficientLayout` (what each entry of x
         means; `layout.split(x)` gives the slip and force blocks).
 
-    The system is solved by LU when it is square and well posed, otherwise by least
-    squares, so rigid-body null spaces (e.g. a domain with traction conditions only)
-    give the minimum-norm solution (see `solver`).
+    The system is solved by LU when it is square and well posed (with gauge rows for
+    free bodies, see `solver`), otherwise by least squares. `return_system` returns the
+    system without the gauge border.
     """
     mu_ref = _reference_mu(mu, background)
     _check_material(geometry, mu_ref, nu)
@@ -4590,7 +4706,16 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         b_scale = float(np.linalg.norm(mesh.bc_value[rows["element"][data], rows["component"][data]]))
     else:
         b_scale = None
-    x = _linear_solve(A, b, solver, stacklevel=2, b_scale=b_scale)
+    border = gauge_border(mesh, geometry=geometry, rows=rows, side=side) \
+        if solver != "lstsq" and A.shape[0] == A.shape[1] else None
+    if border is None:
+        x = _linear_solve(A, b, solver, stacklevel=2, b_scale=b_scale)
+    else:
+        # free bodies: gauge rows fix their rigid motion, load columns absorb data with no equilibrium
+        Ab, s = _bordered(A, border)
+        xb = _linear_solve(Ab, np.r_[b, np.zeros(len(border[2]))], solver, stacklevel=2, b_scale=b_scale)
+        x, lam = xb[: A.shape[1]], xb[A.shape[1]:]
+        _warn_unbalanced(s * border[1] @ lam, b, b_scale, border[2], stacklevel=2)
     out = (x,)
     if return_system:
         out += ((A, b, rows),)

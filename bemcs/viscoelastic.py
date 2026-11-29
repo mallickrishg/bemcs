@@ -41,8 +41,23 @@ class StateSpace:
         return f"StateSpace(states {self.A.shape[0]}, inputs {self.B.shape[1]}, outputs {no})"
 
 
-def _factor(M):
-    """A function b -> M^-1 b: LU, or the minimum-norm solution for a singular M."""
+_MODES_COND = 1e8  # eigenvector condition number above which relax / integral use matrix exponentials
+
+
+def _factor(M, border=None):
+    """A function b -> M^-1 b: LU; with the gauge border of the free bodies (`gauge_border`), LU of the
+    bordered system (rigid motions of free bodies held at zero, unbalanced loads dropped); the
+    minimum-norm solution for a singular M with no border."""
+    if border is not None:
+        Mb, _ = _ba._bordered(M, border)
+        lu, piv = sla.lu_factor(Mb, check_finite=False)
+        n, k = M.shape[0], len(border[2])
+
+        def solve(b):
+            b = np.asarray(b, float)
+            pad = np.zeros((k,) + b.shape[1:])
+            return sla.lu_solve((lu, piv), np.concatenate([b, pad]), check_finite=False)[:n]
+        return solve
     lu, piv = sla.lu_factor(M, check_finite=False)
     rcond, _ = sla.lapack.dgecon(lu, np.abs(M).sum(axis=0).max(), norm="1")
     if rcond > 1e-12:
@@ -85,6 +100,8 @@ class ViscoelasticOperator:
         Kelvin-filtered tractions.
     fault, interface, traction : indices of those states.
     inputs : dict (row, element, component, type) of the prescribed rows, the columns of G.
+    border : the gauge rows of the free bodies (`gauge_border`; `mesh.domain` lists the bodies), or None.
+        Their rigid motion is held at zero, so displacements of a free body are defined up to it.
     """
 
     def __init__(self, mesh, *, geometry="antiplane", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None):
@@ -106,7 +123,8 @@ class ViscoelasticOperator:
         self._kw = kw
         typ, el = rows["type"], rows["element"]
         n = M.shape[0]
-        self._M_solve = _factor(M)
+        self.border = _ba.gauge_border(mesh, geometry=geometry, rows=rows, side=side)
+        self._M_solve = _factor(M, self.border)
         self.rows = rows
 
         # prescribed rows: the inputs (their rates). Zero rates: the homogeneous problem at those boundaries.
@@ -274,11 +292,30 @@ class ViscoelasticOperator:
         return xd
 
     def modes(self):
-        """Eigenvalues w, eigenvectors T and T^-1 of A (cached)."""
+        """Eigenvalues w, eigenvectors T and T^-1 of A (cached). A has many repeated eigenvalues (zero for
+        elastic points and held tractions, one Kelvin rate per Burgers side), so T can be ill-conditioned;
+        `relax` and `integral` then use matrix exponentials instead (`modes_reliable`)."""
         if self._modes is None:
             w, T = np.linalg.eig(self.A)
             self._modes = (w, T, np.linalg.inv(T))
+            self._modes_ok = np.linalg.cond(T) < _MODES_COND
         return self._modes
+
+    @property
+    def modes_reliable(self):
+        """True when the eigenvectors of A are well conditioned (condition number below 1e8)."""
+        self.modes()
+        return self._modes_ok
+
+    def _expm_integral(self, y0, t, forcing):
+        """State and its time integral at times t for dy/dt = A y + f, y(0) = y0 (block matrix exponential)."""
+        n = self.n_y
+        f = np.zeros(n) if forcing is None else np.asarray(forcing, float)
+        B = np.zeros((3 * n, 3 * n))
+        B[:n, :n], B[:n, 2 * n:], B[n:2 * n, :n] = self.A, np.eye(n), np.eye(n)
+        z0 = np.r_[np.asarray(y0, float), np.zeros(n), f]
+        Z = np.array([sla.expm(B * ti) @ z0 for ti in t])
+        return Z[:, :n], Z[:, n:2 * n]
 
     def relax(self, y0, t, v=None, g_r=None):
         """State at times t after y0 (closed form): T exp(Lambda t) T^-1 y0. With constant rates v (and
@@ -286,6 +323,11 @@ class ViscoelasticOperator:
         constant creep or a constant loading rate need no time stepping."""
         w, T, Ti = self.modes()
         t = np.atleast_1d(np.asarray(t, float))
+        if not self._modes_ok:
+            y = self._expm_integral(y0, t, None)[0]
+            if v is not None or g_r is not None:
+                y = y + self.integral(self.rhs(np.zeros(self.n_y), v, g_r), t)
+            return y
         c = Ti @ np.asarray(y0, complex)
         y = np.real((np.exp(np.outer(t, w)) * c[None]) @ T.T)
         if v is not None or g_r is not None:
@@ -297,6 +339,8 @@ class ViscoelasticOperator:
         constant `forcing` f (= G v + g_r) its response is added, (e^{wt} - 1 - wt)/w^2 per mode (t^2/2)."""
         w, T, Ti = self.modes()
         t = np.atleast_1d(np.asarray(t, float))
+        if not self._modes_ok:
+            return self._expm_integral(y0, t, forcing)[1]
         zero = np.abs(w)[None] < 1e-14 * max(1.0, np.abs(w).max())
         ws = np.where(w == 0, 1.0, w)[None]
         wt = np.outer(t, w)
@@ -313,6 +357,10 @@ class ViscoelasticOperator:
         of -c_k / lambda_k T_k. Raises if a zero mode carries relaxation (the integral would grow without
         bound, e.g. a viscous region with no free boundary to relax against)."""
         w, T, Ti = self.modes()
+        if not self._modes_ok:
+            warnings.warn("the eigenvectors of A are ill-conditioned (repeated eigenvalues), so the eigen-asymptote "
+                          "may be inaccurate: check it against relax / displacement_change at a late time.",
+                          RuntimeWarning, stacklevel=2)
         c = Ti @ np.asarray(y0, complex)
         scale = max(np.abs(w).max(), 1e-300)
         dec = w.real < -1e-12 * scale

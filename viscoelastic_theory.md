@@ -842,15 +842,26 @@ uses the density yet.
 **Domain-level settings are not mesh data:** $\nu$ (uniform, for now) and the gravity specification are
 arguments of the operator.
 
-**Checks** (warnings with cause and fix, never rewrites; not built yet, with the domains of section 6.2):
+**Checks** (`MeshPropertyWarning`, raised once per mesh by `mesh.domain()`, which `solve` and the
+operator call; the message names the elements and the fix, and the mesh is not changed;
+`bemcs.domain.property_issues`):
 
-- the elements bounding one region give it different properties (uses the region logic of `modulus_at`);
-- a fault with different properties on its two sides (it is then also an interface);
-- a rheology or density jump without an `'h'` label; `'h'` must accept $\mu_-=\mu_+$ when $\eta$ or $\rho$
-  jumps;
-- a viscous side facing outside a free surface;
-- a hat centre on an $\eta$-crossing;
-- in plane strain, a viscous region not closed by the mesh (the DtN map needs it).
+- ~~the elements bounding one material give it different properties~~. Built locally, not per region: an
+  open chain does not separate the plane, so a truncated half-space is one region holding rock and air.
+  Around every node shared by elements, the two sides that bound one angular sector face the same
+  material and must agree. Coincident elements (a crack on an interface) count as one ray. A sector
+  between two traction sides is skipped (outside a free surface, where the both-sides convention puts the
+  material's values). Moduli are compared only on `'h'` and `'t'` elements (as `modulus_at`), rheology on
+  all but `'u'` elements, densities everywhere.
+- ~~a fault with different properties on its two sides~~ and no force element on it (it is then also an
+  interface).
+- ~~a rheology jump on a traction boundary~~: it must carry its material's rheology on both sides, since
+  the operator reads the side it samples. (This also covers a viscous side facing outside a free
+  surface.) ~~`'h'` accepts equal moduli~~ when $\eta$ or $\rho$ jumps (it always did; documented now).
+- ~~a hat centre on an $\eta$-crossing~~: a fault element crossed within a quarter of its length from its
+  centre by an interface with a viscosity jump. Crossings farther from the centre are not flagged (the
+  layered tests have them and are accurate).
+- in plane strain, a viscous region not closed by the mesh (the DtN map needs it): with stage 5.
 
 ### 6.2 Domains: inferred, not declared
 
@@ -859,22 +870,31 @@ long open free-surface chain; a box, a disk and an annulus are closed loops; a c
 material outside. What changes between them is decided by **regions**: the connected parts of the plane
 left after removing the mesh, each bounded or unbounded, material or void, with its boundary conditions.
 
-**Inferred from the mesh** (`mesh.domain()`, a printed summary):
+**Inferred from the mesh** (`mesh.domain(geometry=, side=)`, `bemcs/domain.py`; `print` gives a summary):
 
-- **Chains and loops:** element connectivity through shared nodes gives open chains and closed loops
-  (junctions allowed). Loops must be simple; convexity is not needed (point-in-polygon, `inpolygon`, works
-  for any simple polygon).
-- **Regions:** the faces of the arrangement of loops, with nesting and orientation. An open chain does not
-  separate the plane, so a truncated half-space is one unbounded region with a cut, and its "upper side"
-  is void only through the property files.
-- **Material or void sides:** from the density and rheology files (sides not listed in the density file
-  are void) and, for elastic meshes, from the sides of the `'t'` elements. For an elastic mesh without
-  gravity the side does not change the solve: traction is continuous across a displacement discontinuity.
-- **Null modes,** from regions and boundary conditions. A region bounded only by traction (`'t'`) loops
-  has rigid modes: one in antiplane (a uniform displacement), three in plane strain (two translations, one
-  rotation). A `'u'` element anywhere on its boundary removes them. A closed loop with void inside (a
-  cavity) carries the same modes in the representation (a rigid motion of the fictitious inside), which
-  are harmless but must also be gauged.
+- ~~**Pieces, chains and loops.**~~ The element segments form a planar graph. It is split where an element
+  passes through another element's node or crosses it without a node. Each connected piece reports its
+  tips, junctions and closed loops (the cyclomatic number).
+- ~~**Regions.**~~ The faces of the graph, found by walking it with the face on the left; bounded faces run
+  counter-clockwise. A piece lying inside a face of another piece joins that face (point in polygon on the
+  face walk). An open chain does not separate the plane, so a truncated half-space is one unbounded region
+  with a cut. Every element side gets the region it faces.
+- ~~**Material or void sides**~~ (`Region.material`). Densities decide when given (sides not listed are
+  void). Otherwise a region is material if a non-traction element shows viscosity on that side, if it is
+  bounded by an `'h'` element, or if a `'u'` row samples it, and "unknown" otherwise. A traction side is no
+  evidence, because of the both-sides convention. For an elastic mesh without gravity the side does not
+  change the solve.
+- ~~**Bodies and null modes.**~~ A body is a set of regions glued by elements that transmit displacement
+  (`'h'`, and `'s'` with a prescribed jump); a traction element glues nothing. A bounded body has rigid
+  modes in the representation: one in antiplane, three in plane strain (two translations, a rotation
+  about the mean of its boundary). Displacement components (`'u'`, `'u_local'`) on the sampled side remove
+  the modes they constrain (a rank count, so a roller removes one). A `'u'` loop oriented with its −n side
+  outward pins the outside and leaves the inside free. A cavity carries the same modes (a rigid motion of
+  the fictitious inside), so material and void are gauged alike.
+- **Cut-out blocks** (`Body.cut`). Cracks crossing inside elements can cut out a block. Its sides are then
+  parts of elements that extend beyond it, and a rigid jump of the block is not in the slip space. The
+  block is nearly free: the system is regular, with large but consistent slip, and is not gauged. With
+  nodes at the crossings it is exactly free and gauged.
 
 **Declared by the user:** the geometry (`"antiplane"` or `"planestrain"`), $\nu$, the property files, and
 the gravity specification (none, flat, or radial with a centre, a profile and self-gravity). These are
@@ -914,8 +934,23 @@ physics, not topology.
   no equilibrium solution, and the source balances it. `ViscoelasticOperator` adds no sources and warns.
   The sources are balanced with element-length weights, which differ by about 2 % from the discrete left
   null vectors of the system, so a discretisation-level residual remains (about 1e-2 on a 64-element
-  circle); the least-squares fallback warns above 5e-2 (`InconsistentSystemWarning`). Gauge rows (domain
-  stage) will replace the least-squares fallback.
+  circle).
+- ~~**Gauge rows**~~ (`gauge_border`, in `solve` and `ViscoelasticOperator`). Each null mode of a free body
+  adds a gauge row and a load column. The gauge row sets the length-weighted mean rigid-mode slip at the
+  centres of the body's boundary elements to zero. The load column is a uniform rigid-mode load on the
+  boundary rows. The bordered matrix is square and regular: condition number about 80 on a 64-element free
+  disk, against 1e14 unbordered. Stresses equal the least-squares ones to round-off, and displacements
+  differ by a rigid motion. The load multiplier is the compatibility check: above 5e-2 of the data,
+  `InconsistentSystemWarning` says the data on the body are not in equilibrium. The least-squares
+  fallback remains for other singular systems and for `solver="lstsq"`.
+- **Operator matrix and gauge.** A single relaxation column (a unit force at one interface point) has a net
+  force that a free body cannot carry. So $\mathbf A$ itself depends on how that force is dropped (border
+  or pseudo-inverse), while the response of physical states agrees: 7e-5 at 48 elements, 5e-10 at 96 (free
+  elastic disk with a Maxwell inclusion and a fault).
+- **Repeated eigenvalues.** $\mathbf A$ has many repeated eigenvalues: zero at elastic points and held
+  tractions, and one Kelvin rate per Burgers side. A round-off change in $\mathbf A$ can push the
+  eigenvector condition number from 4e4 to 2e14. `relax` and `integral` then use a block matrix
+  exponential (eigenvector condition number above 1e8), and `asymptote` warns.
 - **Gravity in plane strain:**
   - flat gravity on a bounded region resists only vertical translation; the other modes stay gauged;
   - radial gravity without self-gravity resists both translations (unphysically for a free body), and
@@ -963,10 +998,13 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
    (`tests/test_mesh_properties.py`: every validation error, expansion, writers, and a layered Burgers /
    Maxwell case from files giving the same `A`, `G` and displacements as the in-memory input). The checks
    of section 6.1 move to stage 3.
-3. **Domains** (section 6.2), for elastic and viscoelastic, both geometries: chains, loops and regions,
+3. **Domains** (section 6.2), for elastic and viscoelastic, both geometries: ~~chains, loops and regions,
    `mesh.domain()`, automatic gauge rows for traction-only regions and cavities, the compatibility check,
-   the property checks of section 6.1; resultant rows for bodies driven by a force or torque, and the
-   warning for plates over viscous regions that end at a truncation (section 5.7). Tests D1 to D8.
+   the property checks of section 6.1~~ (done: `bemcs/domain.py`, `gauge_border`, `MeshPropertyWarning`;
+   `tests/test_domain.py`, D1 to D4 except the gravity part of D4, which waits for stage 8). To do:
+   resultant rows for bodies driven by a force or torque, and the warning for plates over viscous regions
+   that end at a truncation (section 5.7). Tests D5 to D8 (antiplane only until plane-strain
+   viscoelasticity, stage 5).
 4. **Plane strain elastic plus gravity, flat domains:** density input, Robin rows, the fault term. No
    viscosity. Tests G1.
 5. **Plane strain viscoelastic, incompressible** ($\nu = 1/2$): pressure states, no pressure-layer kernels
