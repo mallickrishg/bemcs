@@ -355,7 +355,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                                   use_numba=self._kw["use_numba"])
         if self.gravity is not None:
             add = _ba._fault_term_kernels(mesh, x, y, geometry="planestrain", mu=self.mu0, nu=self.nu,
-                                         g=self.gravity["g"], use_numba=self._kw["use_numba"])
+                                         g=self.gravity["g"], use_numba=self._kw["use_numba"], side=self.side)
             if add is not None:
                 S = S + add[1]
         sxx = _ba.kernel_matrix(S[:, :, 0:1])
@@ -435,7 +435,10 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             for a, (e, s) in enumerate(zs_list):
                 if (e, s) in by_es and labels[e] == "s":
                     slip_centre[e] = col[by_es[(e, s)]]
-            # node averages for slip elements
+            # node values of P on slip elements: the mean of the centres sharing the node. (At a corner of the zone
+            # this carries an O(h) error that the DtN map turns into an O(1) error in dP/dn on the corner elements,
+            # and a small positive eigenvalue appears with gravity. Extrapolating along each side removes both but
+            # stops the solution converging - the true pressure is not smooth at a corner. Open, note 3.5a.)
             node_vals = {}
             for a, (e, s) in enumerate(zs_list):
                 if labels[e] == "s" and e in slip_centre:

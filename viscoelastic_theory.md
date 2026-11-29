@@ -412,9 +412,18 @@ the pressure layer in `bemcs/pressure_layer.py`.
   - G2: a Maxwell tank with gravity (0.4 %).
   - G4: an elastic layer over Maxwell with gravity (0.1 %).
   - Both tanks relax toward isostasy.
-- **Known issue.** A small positive eigenvalue sits at the corners of the viscous zone (G4: $7.7\times10^{-3}$
-  and $5.2\times10^{-3}$ for $h = 0.1$ and $0.05$). It is a slow spurious growth that falls with $h$, like the
-  zero-rate mode of section 5.7. It also makes `asymptote` refuse those meshes.
+- **Known issue: corners of a viscous zone.** With gravity, a small positive eigenvalue sits on the pressure
+  states at the corners (G4: $7.7\times10^{-3}$ and $5.2\times10^{-3}$ for $h = 0.1$ and $0.05$). It is a slow
+  spurious growth that falls with $h$ (without gravity there is none).
+  - Its source: the node value of $P$ on a free surface is the mean of the neighbouring centres, which
+    carries an $O(h)$ error across a corner. The DtN map turns that into an $O(1)$ error in $\partial_nP$ on
+    the corner elements (about 1.5 against values up to 4.9, for any $h$).
+  - Extrapolating along each side, $1.5P(c_1) - 0.5P(c_2)$, removes both the error and the eigenvalue, but
+    the operator then stops converging: the Laplace-domain error stalls at 1.5 % without gravity and grows
+    with gravity. The true pressure is not smooth at a corner. A corner treatment is open.
+- **Relaxed state.** `asymptote` refuses the plane-strain tanks: it reads some of their many zero modes as
+  relaxing (for example reaction tractions at displacement-held points). The late-time state is the check:
+  the Maxwell tank reaches isostasy, $-q/(\rho g)$, to $3\times10^{-6}$ at $t = 300$.
 - **Not yet.** `state_space` and `background_rate` in plane strain; operator tests with an unbounded
   (truncated) viscous zone; G3 (needs `asymptote` past the corner mode); faults inside viscous regions
   (stage 7, refused).
@@ -643,24 +652,24 @@ $$
 `evaluate_fields(..., gravity=...)`, plane strain, with the densities of the mesh (companion file). Gravity
 points along $-y$.
 
-- **The unknowns describe $\sigma'$.** Prescribed tractions are physical tractions $	au\cdot\mathbf n$, and
-  `evaluate_fields` returns $	au = \sigma' + 
-ho g u_y I$, with $
-ho$ from `mesh.density_at`.
+- **The unknowns describe $\sigma'$.** Prescribed tractions are physical tractions $\tau\cdot\mathbf n$, and
+  `evaluate_fields` returns $\tau = \sigma' + \rho g u_y I$, with $\rho$ from `mesh.density_at`.
 - **Traction boundaries between different densities** (free surface, ocean floor): the row adds
-  $(
-ho_m - 
-ho_o)gu_y\mathbf n$. Here $u_y$ is sampled on the denser side $m$, and the void or ocean side is
+  $(\rho_m - \rho_o)gu_y\mathbf n$. Here $u_y$ is sampled on the denser side $m$, and the void or ocean side is
   fictitious.
-- **Density interfaces:** the line force $(\mu_0/\mu_{opp})g[
-ho]u_y\mathbf n$ in the `'h'` rows, where
+- **Density interfaces:** the line force $(\mu_0/\mu_{opp})g[\rho]u_y\mathbf n$ in the `'h'` rows, where
   $\mu_{opp}$ is the modulus of the side that is not sampled.
 - **Faults and cracks in uniform density:** the fault term is a force layer of density
-  $(\mu_0/\mu)
-ho g[u_y]$ along $\mathbf n$, added to the slip kernels. It sits on linear element ramps whose
+  $(\mu_0/\mu)\rho g[u_y]$ along $\mathbf n$, added to the slip kernels. It sits on linear element ramps whose
   node values are the slip at the element ends (section 3.7), so it enters every row type and
   `evaluate_fields` alike. For a crack in uniform density the Robin term uses the mean of the two faces.
   A fault on a density jump raises `NotImplementedError`.
+- **Boundaries with equal densities.** The fault term (and the crack Robin term) belongs only to slip
+  elements inside material: prescribed-slip faults, and traction or displacement elements whose two sides
+  face the same region (a crack). A boundary between regions with the same density on both sides has no
+  density contrast and gets neither, with a `GravityGeometryWarning`, since its outside is usually meant to
+  be void. Before this fix it silently got the fault term (a 15 % change in a viscous tank). A
+  prescribed-slip element with density on one side only also warns.
 - **Free bodies:** buoyancy resists the rigid motions that move a density boundary vertically, so only the
   others are gauged (the horizontal translation, for a body with a density contrast all round).
 
@@ -669,28 +678,29 @@ boundaries are level. A steep density boundary with a free normal traction canno
 difference of background pressure, and an interface that just stops at a bare tip implies a vertical density
 step there. Neither is hydrostatic: at bare tips a truncated two-layer half-space drifts toward its ends
 (surface uplift of 1.2 at the truncation). `GravityGeometryWarning` flags both. Roller walls (normal
-displacement held) are fine. The jump law above, derived from $[	au\cdot\mathbf n] = 0$, is consistent with
+displacement held) are fine. The jump law above, derived from $[\tau\cdot\mathbf n] = 0$, is consistent with
 the governing equation across level interfaces only, which is the same restriction.
 
 **Checks.**
 
 - G1: a Gaussian load on a truncated half-space, against the Fourier integral, to 4e-5 (5e-6 with
-  $L = 60$). An ocean outside gives $
-ho - 
-ho_w$. $
-u = 0.49$ also matches; the kernels reject $
-u = 1/2$.
+  $L = 60$). An ocean outside gives $\rho - \rho_w$. $\nu = 0.49$ also matches; the kernels reject $\nu = 1/2$.
 - A layer over a half-space in a closed tank (roller walls fit a $\cos kx$ mode exactly, clamped bottom),
   against a Fourier propagator: first order in $h$, 8.6e-3 at $h = 0.05$ for a light layer. This is the
   same error as in the tank with a modulus contrast and no density jump, located where the interface meets
   the walls.
-- The fault term: $	au\cdot\mathbf n$ is continuous across horizontal and inclined faults with shear and
+- The fault term: $\tau\cdot\mathbf n$ is continuous across horizontal and inclined faults with shear and
   opening slip, to 7e-5 against a $\sigma'$ jump of 0.5.
 - A closed light lens under the surface tends to the two-layer reference as $1/L$ (0.017, 0.009 and 0.005
   for $L = 30$, 60 and 120), a truncation effect absent for uniform density.
 
 ### 4.6 What is neglected
 
+- **The modified stress is not exactly elastic.** The solve treats $\sigma'$ as the elastic stress of the
+  displacement, while $\sigma' = \mathbf C:\varepsilon - \chi I$. The difference is
+  $O(\rho_0gL/(\lambda+2\mu))$, the same order as the next item, and the physical stress
+  $\tau = \sigma' + \chi I$ of `evaluate_fields` is consistent to that order. Every reference used here shares
+  this model, so no test can see it.
 - **Interior compressibility terms:** the force $\rho_0g(\nabla\cdot\mathbf u)\hat{\mathbf e}$ and the interior
   mass $-\rho_0\nabla\cdot\mathbf u$, of relative size $\rho_0gL/K$ (the elastic part is compressible, so
   they are small but not zero). If needed later,
@@ -1313,6 +1323,40 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 - **D8, truncation:** a plate over a viscous half-space with free and with clamped far ends gives relaxed
   answers that differ at leading order, and a plate whose ends carry no condition warns. ~~Antiplane~~: the
   warning, and the clamped taper independent of $L$ (section 5.7 item 1).
+
+### 9.8 Independent verification (`tests/test_ve_verification.py`)
+
+An independent review re-derived sections 1 to 4 and checked the code against references written
+separately from the author's helpers.
+
+- **Antiplane, correspondence at real $s$: an exact identity.** The operator's resolvent
+  ($(sI-\mathbf A)^{-1}\mathbf y_0$, and the displacement from the $\mathbf x$ rates) equals `solve` with
+  $\tilde\mu(s)$ on every viscous side, to $10^{-16}$ to $10^{-13}$. Cases: Maxwell, Burgers and near-SLS
+  inclusions, and a layered model with the fault in the lid and through the interface. The time domain
+  matches a Stehfest inversion of elastic solves to $3\times10^{-6}$ (the limit of the inversion). $t = 0$ is
+  exact, and the relaxed state equals the elastic solve with the relaxed moduli.
+- **Plane strain.** A fully viscous tank, where uniform $\tilde\mu$ and $\tilde\nu(s)$ at fixed $K$ fit the
+  uniform-$\nu$ solver: $t = 0$ is exact, the Laplace-domain error is first order (mostly the pressure
+  sampling offset), and isostasy is reached.
+- **Pressure layer against a direct volume integral** of the Kelvin solution against $\mu_0\nabla P_{dist}$
+  (the line force $\mu_0[P]\mathbf n$ included): second order on a disk, a square with corners, and two zones
+  sharing an edge. The local pressure law holds at second order.
+- **Gravity against a separate Chebyshev collocation** of the Navier equations: the Robin term, an ocean,
+  the interface line force with a modulus contrast, the fault term and $\tau$, all to discretisation level.
+  The level-interface restriction is confirmed: $[\tau\cdot\mathbf n] = g[\rho](u_g\mathbf n - u_n\hat{\mathbf e})$.
+- **LoadDef** (spherical, self-gravitating 3-D): only the flat high-degree limit transfers, and only to
+  $O(\rho gL/K)$, since LoadDef keeps the interior buoyancy terms that are dropped here. For regression,
+  propagator or collocation references with the same physics are better, plus a polar degree-$n$ propagator
+  for stage 8.
+- **Stage 7 tests** (faults inside viscous regions), to run when built:
+  - a dipping fault in a uniform Maxwell or Burgers half-space (resolvent against `solve`, plus Stehfest);
+  - the full-space edge dislocation: $[p] = 2\tilde\mu\tilde g_\nu\partial_\ell s$, pole at $-g_\nu\alpha$,
+    $[\partial_np] = 0$, side independence of $t_n$;
+  - opening slip and a curved fault;
+  - behaviour at fault tips;
+  - an elastic lid over Maxwell with the fault through the interface (relaxed limit against the elastic
+    plate);
+  - isostasy of a faulted plate with gravity.
 
 ---
 

@@ -291,3 +291,20 @@ def test_gravity_keeps_only_the_horizontal_translation_of_a_free_body():
     border = ba.gauge_border(disk, geometry="planestrain", rows=rows, gravity=G, nu=NU)
     assert len(border[2]) == 1
     assert len(ba.gauge_border(disk, geometry="planestrain", rows=rows, nu=NU)[2]) == 3
+
+
+def test_equal_densities_on_a_boundary_add_no_fault_term_and_warn():
+    """An outer boundary with the same density on both sides has no density contrast: no restoring force and,
+    unlike a crack inside a body, no fault term. The mesh is usually meant to have void outside, so it warns.
+    (Before the fix the fault term was added there: u_y changed by 15 % in a viscous tank.)"""
+    mesh0, _ = _tank(*TANK, 1.0, 1.0, 1.0, 0.1)
+    keep = mesh0.labels == "s"
+    e0 = mesh0.els
+    els = _els(*(np.asarray(v)[keep] for v in (e0.x1, e0.y1, e0.x2, e0.y2)))
+    n = int(keep.sum())
+    kw = dict(geometry="planestrain", mu=1.0, nu=NU, gravity=G)
+    m_eq = bemcs.Mesh(els, bc_type=mesh0.bc_type[keep], bc_value=mesh0.bc_value[keep], mu_minus=1.0, mu_plus=1.0,
+                      basis={"slip": "hat"}, density={"rho_minus": np.ones(n), "rho_plus": np.ones(n)})
+    assert (ba._gravity_roles(m_eq)[0] == 0).all() and (ba._gravity_roles(m_eq)[1] == 0).all()
+    with pytest.warns(bemcs.GravityGeometryWarning, match="same non-zero density on both sides"):
+        _quiet_warn_only(bemcs.solve, m_eq, **kw)

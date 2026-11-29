@@ -140,9 +140,8 @@ def _viscous_tank(h, H):
 
 @pytest.mark.parametrize("H, h, tol", [(0.0, 0.1, 6e-3), (0.5, 0.1, 3e-3)])
 def test_tank_with_gravity_relaxes_toward_isostasy(H, h, tol):
-    """G2 (H = 0, the whole tank Maxwell): 0.6 % at h = 0.2, 0.4 % at h = 0.1. G4 (an elastic layer of thickness
-    0.5 over Maxwell): 0.1 %. A small positive eigenvalue sits at the corners of the viscous zone (G2 1.6e-3 then
-    1.0e-3, G4 7.7e-3 then 5.2e-3 for h = 0.1, 0.05): a slow spurious growth that falls with h."""
+    """G2 (H = 0, the whole tank Maxwell): 0.6 % at h = 0.2, 0.4 % at h = 0.1 (first order, mostly the pressure
+    sampling offset). G4 (an elastic layer of thickness 0.5 over Maxwell): 0.1 %."""
     times = [0.5, 2.0, 8.0]
     ref, k = _tank_reference(times, H)
     mesh = _viscous_tank(h, H)
@@ -150,3 +149,14 @@ def test_tank_with_gravity_relaxes_toward_isostasy(H, h, tol):
     xo, yo = np.array([0.5]), np.array([-1e-6])
     u = ve.elastic_displacement(xo, yo)[:, 1] + ve.displacement_change(ve.initial_state(), times, xo, yo)[:, 0, 1]
     np.testing.assert_allclose(u, ref * np.cos(k * 0.5), rtol=tol)
+
+
+def test_known_corner_eigenvalue_is_small_and_falls_with_h():
+    """Known issue (note 3.5a): with gravity, a small positive eigenvalue sits on the pressure states at the
+    corners of the viscous zone (G2 1.6e-3 then 1.0e-3, G4 7.7e-3 then 5.2e-3 for h = 0.1, 0.05). Its source is
+    the node value of P averaged across a corner (an O(1) error in dP/dn on the corner elements); extrapolating
+    along each side removes it but stops the solution converging. This records the size and trend; a fix
+    should make it fail on purpose."""
+    tops = [np.linalg.eigvals(_quiet(bemcs.ViscoelasticOperator, _viscous_tank(h, 0.5), geometry="planestrain",
+                                     nu=0.25, gravity={"g": G_}).A).real.max() for h in (0.1, 0.05)]
+    assert 0 < tops[1] < tops[0] < 1e-2

@@ -4187,6 +4187,22 @@ def _warn_gravity_geometry(mesh, stacklevel):
                             for bc in mesh.bc_type])
     steep = np.flatnonzero((np.abs(np.asarray(els.y_normals)) < steep_cut)
                            & ((drho != 0) | ((robin != 0) & normal_free)))
+    rm, rp = mesh.density["rho_minus"], mesh.density["rho_plus"]
+    is_s = np.asarray(mesh.labels) == "s"
+    has_s = np.isin(mesh.bc_type, ("s",)).any(axis=1)
+    equal = np.isclose(rm, rp, rtol=1e-12, atol=0) & (rm > 0)
+    boundary_equal = np.flatnonzero(is_s & ~has_s & equal & ~_same_region_both_sides(mesh))
+    if len(boundary_equal):
+        warnings.warn(f"boundary element(s) {boundary_equal[:10].tolist()}{' ...' if len(boundary_equal) > 10 else ''} "
+                      "have the same non-zero density on both sides: they get no gravity term (no density contrast, "
+                      "no restoring force). If their outside is empty, list only the material side in the density "
+                      "file (sides not listed are void); for an ocean give its density. A crack that cuts a body in "
+                      "two is not treated as a crack here.", GravityGeometryWarning, stacklevel=stacklevel + 1)
+    one_sided = np.flatnonzero(is_s & has_s & ((rm > 0) != (rp > 0)))
+    if len(one_sided):
+        warnings.warn(f"prescribed-slip element(s) {one_sided[:10].tolist()} have density on one side only: gravity "
+                      "adds no term there (the fault term needs material on both sides).", GravityGeometryWarning,
+                      stacklevel=stacklevel + 1)
     if tips:
         shown = ", ".join(f"element {e} at ({p[0]:.4g}, {p[1]:.4g})" for e, p in tips[:4])
         warnings.warn(f"density interface(s) end at a bare tip: {shown}{' ...' if len(tips) > 4 else ''}. Flat gravity "
@@ -4202,10 +4218,20 @@ def _warn_gravity_geometry(mesh, stacklevel):
                       GravityGeometryWarning, stacklevel=stacklevel + 1)
 
 
+def _same_region_both_sides(mesh):
+    """Per element: its two sides face the same region of `mesh.domain` (a crack or a fault inside a body)."""
+    dom = mesh.domain(geometry="planestrain")
+    return np.array([dom.region_of.get((e, -1), -1) == dom.region_of.get((e, 1), -2) for e in range(mesh.n_els)])
+
+
 def _gravity_roles(mesh):
-    """Per element: the fault-term density (slip elements with equal density on both sides), the Robin
-    coefficient and the side whose displacement it uses for traction slip elements (0: on the element, the
-    mean of the two faces), and the density jump of force elements."""
+    """Per element: the fault-term density, the Robin coefficient and the side whose displacement it uses for
+    traction slip elements (0: on the element, the mean of the two faces), and the density jump of force
+    elements. The fault term (and the crack Robin term) belongs to slip elements inside material: prescribed-
+    slip faults, and traction or displacement elements with equal non-zero density whose two sides face the
+    same region (a crack in a body). A boundary between regions with equal densities on both sides gets
+    neither: it has no density contrast (`_warn_gravity_geometry` flags it, since its outside is usually
+    meant to be void or an ocean)."""
     rm, rp = mesh.density["rho_minus"], mesh.density["rho_plus"]
     n = mesh.n_els
     fault_rho = np.zeros(n)
@@ -4214,13 +4240,15 @@ def _gravity_roles(mesh):
     is_s = np.asarray(mesh.labels) == "s"
     is_t = np.isin(mesh.bc_type, ("t", "t_local")).any(axis=1)
     equal = np.isclose(rm, rp, rtol=1e-12, atol=0)
-    fault_rho[is_s & equal & (rm > 0)] = rm[is_s & equal & (rm > 0)]
+    has_s = np.isin(mesh.bc_type, ("s",)).any(axis=1)
+    interior = is_s & equal & (rm > 0) & (has_s | _same_region_both_sides(mesh))
+    fault_rho[interior] = rm[interior]
     bad = np.flatnonzero(is_s & ~is_t & ~equal & (rm > 0) & (rp > 0))
     if len(bad):
         raise NotImplementedError(
             f"slip element(s) {bad[:10].tolist()} have different densities on their two sides: a fault on a density "
             "interface needs the gravity term of the interface as well, which is not implemented")
-    t_eq = is_s & is_t & equal
+    t_eq = is_s & is_t & interior
     robin[t_eq] = rm[t_eq]  # a crack in uniform density: the mean of the faces, on the element
     t_jump = is_s & is_t & ~equal
     m_side = np.where(rm >= rp, -1, 1)
@@ -4230,9 +4258,10 @@ def _gravity_roles(mesh):
     return fault_rho, robin, robin_side, drho
 
 
-def _fault_term_kernels(mesh, xo, yo, *, geometry, mu, nu, g, use_numba=None):
+def _fault_term_kernels(mesh, xo, yo, *, geometry, mu, nu, g, use_numba=None, side=-1):
     """Kernels of the gravity fault term, added to the slip columns: a force layer of density
-    (mu / mu_e) g rho [u_y] n on every slip element with equal density rho on both sides, which carries the
+    (mu / mu_opp) g rho [u_y] n (mu_opp: the modulus of the side not sampled) on every slip element inside
+    material with equal density rho on both sides (`_gravity_roles`), which carries the
     jump of the modified stress, [sigma'.n] = -rho g [u_y] n (note 4.2). Its density sits on linear element
     ramps whose node values are the slip at the element ends, so it is continuous and vanishes with the slip
     at tips. Returns (U_add, S_add) shaped like `get_kernels` (zero for force columns), or None."""
@@ -4250,7 +4279,8 @@ def _fault_term_kernels(mesh, xo, yo, *, geometry, mu, nu, g, use_numba=None):
     n_src = T.shape[2]
     P = np.zeros((2 * len(fe), 2, n_src, 2))
     for j, (le, e) in enumerate(zip(on, fe)):
-        coef = mu / mesh.mu_minus[e] * g * fault_rho[e]
+        mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]  # the modulus of the side not sampled
+        coef = mu / mu_opp * g * fault_rho[e]
         ydir = (els.y_shears[e], els.y_normals[e])  # vertical part of the local (t, n) slip components
         for r in range(2):
             node = np.tensordot(W[r], T[3 * le:3 * le + 3], axes=([0], [0]))  # (2, n_src, 2)
@@ -4354,7 +4384,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     if gravity is not None:
         g = gravity["g"]
         _, robin, robin_side, drho = _gravity_roles(mesh)
-        add = _fault_term_kernels(mesh, xo, yo, geometry=geometry, mu=mu, nu=nu, g=g, use_numba=use_numba)
+        add = _fault_term_kernels(mesh, xo, yo, geometry=geometry, mu=mu, nu=nu, g=g, use_numba=use_numba, side=side)
         if add is not None:
             U, S = U + add[0], S + add[1]
         # Robin rows read the vertical displacement on the material side (on the element for a crack)
@@ -4363,7 +4393,8 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
         rx, ry = (rec["x"] + rs * roff * nx, rec["y"] + rs * roff * ny) if len(colloc) else (xo, yo)
         Ur, _, _ = get_kernels(rx, ry, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
         if add is not None:
-            Ur = Ur + _fault_term_kernels(mesh, rx, ry, geometry=geometry, mu=mu, nu=nu, g=g, use_numba=use_numba)[0]
+            Ur = Ur + _fault_term_kernels(mesh, rx, ry, geometry=geometry, mu=mu, nu=nu, g=g, use_numba=use_numba,
+                                          side=side)[0]
         uy_bg_r = np.asarray(background(rx, ry)["uy"], float) * np.ones(len(rx)) if background is not None else None
     Tg = traction_kernels(S, nx, ny)  # reference traction, global
     Tl = traction_kernels(S, nx, ny, sx, sy) if pe == 2 else Tg

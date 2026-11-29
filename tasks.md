@@ -1511,6 +1511,13 @@ examples and docs wait until the whole VE + gravity framework is built.
    Found: unit-circle single-layer degeneracy (zero-flux row), checkerboard null space of node averaging, the
    pressure-layer traction jump at free surfaces, a positive corner eigenvalue (falls with h). Open: G3, plane-strain
    `state_space` / `background_rate`, truncated viscous zones in the operator.
+   Independent verification (2026-11-29, `tests/test_ve_verification.py`, note 9.8): antiplane correspondence is an
+   exact identity, t = 0 and relaxed states exact; plane strain first order; pressure layer equals the volume integral
+   (second order, corners and junctions); gravity matches a separate collocation reference. Fixed from the review:
+   corrupted note text (\tau, \rho, \nu written through non-raw strings), the fault term silently added on outer
+   boundaries with equal densities (now only inside material, with a warning), the fault-term modulus (the side not
+   sampled), the missing neglected-term statement. Tried and reverted: extrapolating P to corner nodes removes the
+   corner eigenvalue but stops convergence (the pressure is not smooth at corners) - open.
 5. ~~Compressible plane strain: pressure layer (`H` kernels).~~ Merged into item 4.
 6. Faults inside viscous regions: pressure jump, fault-normal traction, DtN where `[dp/dn] != 0`.
 7. Circular domains: radial g(r), self-gravity (log single layer = antiplane force kernel), gravity checks.
