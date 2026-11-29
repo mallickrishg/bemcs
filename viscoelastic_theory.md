@@ -770,8 +770,10 @@ element,side,model,eta_M,mu_K,eta_K
   `x2 < x1` (it keeps its row) and swaps its sides with it, so the shear moduli, the viscous parameters
   and the densities stay with their material. It warns (`ReorderedElementsWarning`), lists the flipped
   elements, and says when a chain or loop is left with mixed orientations, which bemcs cannot use.
-  Boundary values that depend on orientation are not changed. `reorder=False`, the default, flips
-  nothing.
+  Boundary values are not changed. For the same physics, antiplane `s`, `t` and `t_local` values and
+  plane-strain `t` values change sign, while plane-strain `s` and `t_local` values do not. `u` and
+  `u_local` are sampled on the minus side, which is now the other side, so no value fixes them.
+  `reorder=False`, the default, flips nothing.
 - `model`: `maxwell` (requires `eta_M`) or `burgers` (requires `eta_M`, `mu_K`, `eta_K`). A required value
   missing, or a value given that the model does not use, is an error rather than a silent default. Values
   are finite and positive. `side` and `model` ignore case and surrounding spaces.

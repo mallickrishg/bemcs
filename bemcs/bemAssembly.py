@@ -3094,8 +3094,10 @@ class Mesh:
                 "reverses their normals. Their minus / plus sides were swapped with them, so every material stays "
                 "where it was: the shear moduli (mu_minus / mu_plus), the viscous parameters (eta_M, mu_K, eta_K of "
                 "the rheology file) and the densities used by gravity (rho of the density file). Boundary values "
-                "and connectivity were not changed: values that depend on the element's orientation (slip 's', "
-                "'t_local', 'u_local') now refer to the reversed element, so check their signs. If you do not "
+                "and connectivity were not changed, and they follow the reversed element: for the same physics negate "
+                "antiplane 's', 't' and 't_local' values and plane-strain 't' (global) values (plane-strain 's' "
+                "and 't_local' values stay as they are); 'u' / 'u_local' are sampled on the -n side, which is now "
+                "the other side, and no change of value fixes that. If you do not "
                 "want automatic element flipping, set reorder=False (the default) to keep the file's orientation."
                 + mixed_msg,
                 ReorderedElementsWarning,
@@ -3835,9 +3837,12 @@ class HatConnectivityWarning(UserWarning):
 class ReorderedElementsWarning(UserWarning):
     """`Mesh.from_csv(reorder=True)` swapped the end points of some elements (x2 < x1), reversing
     their normals. Their minus / plus sides (mu_minus / mu_plus, rheology, density) were swapped
-    with them, so the materials stay where they were; boundary values and connectivity were not
-    changed, so values in the element's local frame or relative to its sides refer to the reversed
-    element. Use reorder=False to keep the file's orientation."""
+    with them, so the materials stay where they were. Boundary values and connectivity were not
+    changed and follow the reversed element: for the same physics, negate antiplane "s", "t" and
+    "t_local" values and plane-strain "t" (global) values; plane-strain "s" and "t_local" values are
+    unchanged (both the jump and the local frame reverse). "u" / "u_local" are sampled on the -n side,
+    which is now the other side; no change of value fixes that. Use reorder=False to keep the file's
+    orientation."""
 
 
 class MeshGapWarning(UserWarning):
