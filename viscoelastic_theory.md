@@ -382,6 +382,43 @@ The system closes as in section 2.3, with $\mathbf y$ containing $\mathbf t$, $p
 For Maxwell the Kelvin states drop out. The matrix $\mathbf M$ is unchanged by viscosity: the pressure
 layer enters only as additional columns of the right-hand side.
 
+### 3.5a Built (stage 5)
+
+`ViscoelasticOperator(mesh, geometry="planestrain", nu=..., gravity=...)` (`bemcs/viscoelastic_ps.py`), with
+the pressure layer in `bemcs/pressure_layer.py`.
+
+- **Pressure-layer kernels.** The element integrals of $H_i$ and $\partial_{n'}H_i$ for linear ramps are
+  closed forms built from six elementary primitives in $t = x - s$ (checked by differentiation and against
+  quadrature). Stresses come from the displacement gradient. A disk holding $P = 1$ or $P = x$ matches the
+  potential solution at second order.
+- **Layer densities.** $[P]$ comes from the pressure states on continuous ramps (trapezoids on interfaces,
+  node averages on free surfaces), which keeps the layer singularity-free. $[\partial_nP]$ comes from the
+  DtN map of each viscous zone, found by grouping the element sides that face viscous material.
+- **The DtN map.** Green's identity is applied at the points moved just inside the zone, so no principal
+  values are needed. A zero-flux row is added; it is exact for a bounded zone and for a decaying field in
+  an unbounded one, and it also removes the degeneracy of a boundary of logarithmic capacity 1 (a unit
+  circle). The unknown $\partial_nP$ needs an injective basis (constant per element, or trapezoids):
+  averaging point values to nodes cannot see a checkerboard, and the first-kind equation then fails.
+- **Pressure sampling.** The pressure states are sampled half an element length into each side: on the
+  element, the tangential stress next to a line-force layer is 3.5 % low for every $h$.
+- **Free surfaces.** The layer's line force $\mu_0[P]\mathbf n$ makes the reference traction jump across a
+  viscous free surface, so traction rows read the layer on the material side. On the element they read
+  the mean of the two faces, and relaxation ran at about half speed.
+- **Boundaries on viscous material.** Points on free surfaces, walls and clamped boundaries carry traction
+  and pressure states. The relaxation enters only their traction components.
+- **Checks.**
+  - C3: Maxwell and Burgers inclusions under remote stress, against the correspondence principle at fixed
+    bulk modulus (traction and pressure states, first order).
+  - G2: a Maxwell tank with gravity (0.4 %).
+  - G4: an elastic layer over Maxwell with gravity (0.1 %).
+  - Both tanks relax toward isostasy.
+- **Known issue.** A small positive eigenvalue sits at the corners of the viscous zone (G4: $7.7\times10^{-3}$
+  and $5.2\times10^{-3}$ for $h = 0.1$ and $0.05$). It is a slow spurious growth that falls with $h$, like the
+  zero-rate mode of section 5.7. It also makes `asymptote` refuse those meshes.
+- **Not yet.** `state_space` and `background_rate` in plane strain; operator tests with an unbounded
+  (truncated) viscous zone; G3 (needs `asymptote` past the corner mode); faults inside viscous regions
+  (stage 7, refused).
+
 ### 3.6 Faults inside the viscoelastic region
 
 A fault in a uniform region has no $\eta$ jump, but in plane strain it is **not** passive: the pressure
@@ -1095,9 +1132,11 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
 4. ~~**Plane strain elastic plus gravity, flat domains:** density input, Robin rows, the fault term. No
    viscosity. Tests G1.~~ Done (section 4.5, `tests/test_gravity.py`): Robin rows, density-interface rows,
    the fault term, physical stresses, gauge modes under gravity, `GravityGeometryWarning`.
-5. **Plane strain viscoelastic:** compressible elastic response ($\nu < 1/2$), incompressible viscous flow:
+5. ~~**Plane strain viscoelastic:** compressible elastic response ($\nu < 1/2$), incompressible viscous flow:
    pressure states and the pressure layer ($H$ kernels, section 3.3), on singularity-free bases (section
-   3.7). Tests G2 to G4, C1 to C3.
+   3.7).~~ Done (section 3.5a; `tests/test_pressure_layer.py`, `tests/test_viscoelastic_ps.py`): C3, G2, G4
+   (surface load). Open: G3, `state_space` / `background_rate` in plane strain, truncated viscous zones;
+   C1 and C2 need faults inside viscous regions (stage 7).
 6. ~~**Compressible plane strain:** pressure layer ($H$ kernels). Tests C1 to C3.~~ Merged into stage 5:
    the elastic part is never incompressible ($\nu = 1/2$ would drop the pressure-gradient force).
 7. **Faults inside viscous regions** (section 3.6), with the gravity fault term. Tests C1-local, C2.
@@ -1187,7 +1226,7 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
   planar tangential slip, nonzero for normal slip or a curved fault.
 - **C2, dip-slip fault in a homogeneous Maxwell half-space:** half-space dislocation formulas with
   $\tilde\nu(s)$ at fixed $K$, by numerical inversion.
-- **C3, Maxwell and Burgers circular inclusion under remote stress** (needs the inclusion reference with
+- ~~**C3, Maxwell and Burgers circular inclusion under remote stress**~~ (needs the inclusion reference with
   $\nu_i\neq\nu_m$).
 - **C4, elastic layer over a viscous half-space, dip slip** (stretch goal): a published semi-analytic result.
 
@@ -1224,7 +1263,7 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 
 - ~~**G1, flat elastic surface load**~~ $q\cos kx$ (localized load, Fourier-integral reference):
   $u_y = -q/(\mu k/(1-\nu) + \rho g)$, the reference of the approximated system (section 4.6).
-- **G2, Maxwell half-space** (compressible elastic, incompressible viscous): one relaxation per wavenumber,
+- ~~**G2, Maxwell half-space**~~ (compressible elastic, incompressible viscous; built in a closed tank): one relaxation per wavenumber,
   from the correspondence principle with the bulk modulus held fixed and a Maxwell shear modulus (Laplace
   domain, Talbot inversion); relaxed limit $-q/(\rho g)$. The closed form $-\rho g\alpha/(2\mu k + \rho g)$,
   tending to Haskell's $-\rho g/(2\eta k)$, holds for an incompressible elastic part, so it is only a
@@ -1232,7 +1271,7 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 - **G3, relaxed end member:** an elastic plate on an inviscid fluid with buoyancy. The eigen-asymptote
   equals the one-step elastic-gravitational solve with the half-space modulus $\to0$ (an identity), and a
   thin plate matches flexure on a fluid foundation.
-- **G4, elastic plate over a Maxwell half-space with gravity**, dip slip and surface load: 2-D Fourier
+- **G4, elastic plate over a Maxwell half-space with gravity** (~~surface load~~, in a closed tank; dip slip open), dip slip and surface load: 2-D Fourier
   propagator, correspondence principle, Talbot inversion; convergence in $L$ (expected faster than
   without gravity).
 - **G5, uniform elastic disk ($\nu < 1/2$), degree-$n$ surface load:** $u_r = q/(k_n + \rho g(R)(1-1/n))$, with

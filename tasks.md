@@ -1502,6 +1502,15 @@ examples and docs wait until the whole VE + gravity framework is built.
 4. Plane strain VE: compressible elastic part (nu < 1/2), incompressible viscous flow (deviatoric viscous strain), so
    pressure states and the pressure layer (`H` kernels, the pressure-gradient body force) from the start, on
    singularity-free bases. Decision (2026-11-29, user): no nu = 1/2 stage - the elastic part is never incompressible.
+   Done (2026-11-29, note 3.5a): `bemcs/pressure_layer.py` (closed-form H kernels, scalar Laplace layers, DtN map
+   with a zero-flux row and an injective dP/dn basis), `bemcs/viscoelastic_ps.py` (`ViscoelasticOperator(geometry=
+   "planestrain", nu=, gravity=)`: traction / pressure / Kelvin states, relaxation rows, pressure layer, local
+   pressure law sampled 0.5 L into each side, viscous free surfaces read the layer on the material side, gauge and
+   driven borders). Tests: H kernels vs quadrature and a disk; DtN of a disk and an open line; Maxwell and Burgers
+   inclusions vs the correspondence principle (C3); Maxwell tank and elastic-over-Maxwell tank with gravity (G2, G4).
+   Found: unit-circle single-layer degeneracy (zero-flux row), checkerboard null space of node averaging, the
+   pressure-layer traction jump at free surfaces, a positive corner eigenvalue (falls with h). Open: G3, plane-strain
+   `state_space` / `background_rate`, truncated viscous zones in the operator.
 5. ~~Compressible plane strain: pressure layer (`H` kernels).~~ Merged into item 4.
 6. Faults inside viscous regions: pressure jump, fault-normal traction, DtN where `[dp/dn] != 0`.
 7. Circular domains: radial g(r), self-gravity (log single layer = antiplane force kernel), gravity checks.
