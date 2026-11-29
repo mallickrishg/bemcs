@@ -780,8 +780,14 @@ Consequences for `bemcs`:
 1. **Truncated plates.** Because $N$ does not decay, the far ends of a truncated plate over a viscous region
    act as its boundary condition at leading order, not as a $1/L$ error (the slow convergence in $L$ of the
    antiplane relaxed plate, section 9.4, is a mild case). The ends need explicit physical conditions:
-   prescribed displacement, prescribed traction, or a closed shell. The domain analysis warns when a plate
-   over a viscous region ends at a truncation without one.
+   prescribed displacement, prescribed traction, or a closed shell. ~~The domain analysis warns when a plate
+   over a viscous region ends at a truncation without one.~~ Built: `TruncatedPlateWarning` (operator) when
+   a force element with a viscous side ends at a node no other element shares. Checked (D8): with clamped
+   ends, a plate cut by a fault tapers linearly to its ends after relaxation, at every mesh extent:
+   u(L/2)/u(4) is 0.655 and 0.637 for L = 30 and 60. Free halves would keep the full offset. Open ends (no
+   end elements) behave like clamped ends, because beyond the truncation the full space is elastic. Free
+   ends on a cut plate leave each half with a zero-stiffness mode (item 2), so their relaxed state is not
+   unique.
 2. **Global modes.** A shell over a relaxed core has tangential modes with no stiffness: rotation of the
    shell in a circular domain (and, in antiplane, its translation along strike). $\mathbf A$ then has zero
    or near-zero eigenvalues. Under kinematic driving they carry only rigid motion. Under a constant force or
@@ -796,6 +802,18 @@ Consequences for `bemcs`:
    the given resultant rates become input columns of $\mathbf B$. This is the machinery of the gauge rows
    of section 6.2 with a nonzero right-hand side: a gauge row holds a rigid motion at zero, a resultant row
    prescribes the load that drives it. Both are built in stage 3.
+   ~~Built~~ as an argument, `solve(driven=...)` and `ViscoelasticOperator(driven=...)` (`driven_border`):
+   per body the displacement-condition elements, a force (antiplane along z; plane strain Fx, Fy) and/or a
+   torque about a centre. Modes not given are held. The resultant is the net true traction on those
+   elements (element normals pointing out of the material), a midpoint sum over the elements with rows.
+   `solve(return_driven=True)` returns the rigid motion; the operator adds one input per driven mode and
+   `rigid_rate` gives the rates. Driven elements must sample an elastic side (a viscous one would need
+   those points as states). A transmitted net load needs a point source in the region that receives it: a
+   region held only through displacement rows (the inside of a fixed core) gets a reaction source, an
+   unknown line force (plane strain: force and point rotation) whose amplitude is appended to x
+   (`reaction_sources`, used by `evaluate_fields`). Checked: an antiplane shell driven over a fixed core
+   (second order, 9e-4 at n = 128), and a plane-strain rigid core turned by a torque (rotation
+   T/(4 pi mu a^2), 1.4e-3 at n = 64).
 
 ---
 
@@ -974,9 +992,9 @@ physics, not topology.
     background radial; `bemcs` warns otherwise;
   - self-gravity on an unbounded region warns (the truncated mesh does not conserve mass, section 4.3).
 - **Antiplane** has the same null modes and compatibility check, and no gravity.
-- **Bodies driven by a force or torque** (section 5.7): resultant rows in place of gauge rows, one per
-  driven rigid mode.
-- **Plates over viscous regions** that end at a truncation: a warning unless the ends carry an explicit
+- ~~**Bodies driven by a force or torque**~~ (section 5.7): resultant rows, one per driven rigid mode, with
+  reaction sources where the load is received.
+- ~~**Plates over viscous regions**~~ that end at a truncation: a warning unless the ends carry an explicit
   condition (section 5.7).
 
 A circle needs no boundary condition "at infinity" because it is closed, exactly like a box: both are
@@ -1017,10 +1035,11 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
 3. **Domains** (section 6.2), for elastic and viscoelastic, both geometries: ~~chains, loops and regions,
    `mesh.domain()`, automatic gauge rows for traction-only regions and cavities, the compatibility check,
    the property checks of section 6.1~~ (done: `bemcs/domain.py`, `gauge_border`, `MeshPropertyWarning`;
-   `tests/test_domain.py`, D1 to D4 except the gravity part of D4, which waits for stage 8). To do:
-   resultant rows for bodies driven by a force or torque, and the warning for plates over viscous regions
-   that end at a truncation (section 5.7). Tests D5 to D8 (antiplane only until plane-strain
-   viscoelasticity, stage 5).
+   `tests/test_domain.py`, D1 to D4 except the gravity part of D4, which waits for stage 8); ~~resultant
+   rows for bodies driven by a force or torque, and the warning for plates over viscous regions that end at
+   a truncation (section 5.7)~~ (done: `driven_border`, reaction sources, `TruncatedPlateWarning`;
+   `tests/test_driven.py`, D6 and D8 in antiplane). Still open: D5 and D7 (rings with faults; both
+   geometries, so after stage 5), the plane-strain halves of D6 and D8 (stage 5).
 4. **Plane strain elastic plus gravity, flat domains:** density input, Robin rows, the fault term. No
    viscosity. Tests G1.
 5. **Plane strain viscoelastic, incompressible** ($\nu = 1/2$): pressure states, no pressure-layer kernels
@@ -1064,9 +1083,14 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
    meshed fluid layer is not planned.
 10. **Cavity completion sources:** where to place the interior point sources (the centroid is enough for
     a convex cavity; a non-convex one needs a point inside), and how they interact with the gravity rows.
-11. **Truncated plates:** how the domain analysis recognizes a plate over a viscous region that ends at a
-    truncation (an open chain of the layer's top and base whose ends carry no condition), and whether the
-    warning should also say how far the relaxed plate force reaches with the given end conditions.
+11. **Truncated plates:** recognized by a viscous interface ending at a free node (built, item 1 of 5.7).
+    Open: whether the warning should also say how far the relaxed plate force reaches with the given end
+    conditions.
+12. **Zero rates carrying the first-order rate error.** A mode whose exact rate is zero (the uniform
+    interface traction of a shell driven over a Maxwell annulus, D6) gets the first-order error of interface
+    relaxation rates, with either sign: +0.023 and +0.011 for 32 and 64 elements, a slow spurious growth.
+    It converges like the inclusion eigenvalues. A long integration under a constant load needs a fine
+    enough mesh.
 
 ---
 
@@ -1183,11 +1207,14 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
   an inviscid core, as an identity (the eigen-asymptote).
 - **D6, shell driven by a torque** (plane strain; antiplane: a force along strike) over a Maxwell annulus
   around a rigid or elastic core: resultant rows give steady motion at the closed-form drag of the annulus
-  (circular Couette flow), and no relaxed state.
+  (circular Couette flow), and no relaxed state. ~~Antiplane~~: the rate equals the drag rate
+  $F\ln(R_2/R_1)/(2\pi\eta)$ from the start (the annulus stress is statically determined), within 1 % at
+  64 elements, and `asymptote` refuses.
 - **D7, distance independence:** the long-time interaction between two locked faults on a ring does not
   depend on their separation; its elastic limit decays like $1/r^2$.
 - **D8, truncation:** a plate over a viscous half-space with free and with clamped far ends gives relaxed
-  answers that differ at leading order, and a plate whose ends carry no condition warns.
+  answers that differ at leading order, and a plate whose ends carry no condition warns. ~~Antiplane~~: the
+  warning, and the clamped taper independent of $L$ (section 5.7 item 1).
 
 ---
 

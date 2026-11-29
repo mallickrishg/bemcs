@@ -44,26 +44,40 @@ class StateSpace:
 _MODES_COND = 1e8  # eigenvector condition number above which relax / integral use matrix exponentials
 
 
-def _factor(M, border=None):
-    """A function b -> M^-1 b: LU; with the gauge border of the free bodies (`gauge_border`), LU of the
-    bordered system (rigid motions of free bodies held at zero, unbalanced loads dropped); the
-    minimum-norm solution for a singular M with no border."""
-    if border is not None:
-        Mb, _ = _ba._bordered(M, border)
+def _factor(M, E=None, R=None, n_keep=0):
+    """A solver b -> M^-1 b. With border blocks E, R (`_border_system`: reaction sources, gauge loads and
+    driven rigid motions as columns; gauge and resultant rows): LU of the bordered system, returning x with
+    the first `n_keep` extra unknowns (the reaction amplitudes) appended; `solve(b, tail, full=True)` also
+    takes the right-hand side of the extra rows and returns the other multipliers. Without: LU, or the
+    minimum-norm solution for a singular M."""
+    n = M.shape[0]
+    if E is not None and E.shape[1]:
+        Mb, cf, rf = _ba._bordered_full(M, E, R)
         lu, piv = sla.lu_factor(Mb, check_finite=False)
-        n, k = M.shape[0], len(border[2])
+        k, kr = E.shape[1], R.shape[0]
 
-        def solve(b):
+        def solve(b, tail=None, full=False):
             b = np.asarray(b, float)
-            pad = np.zeros((k,) + b.shape[1:])
-            return sla.lu_solve((lu, piv), np.concatenate([b, pad]), check_finite=False)[:n]
+            extra = (1,) * (b.ndim - 1)
+            t = np.zeros((kr,) + b.shape[1:]) if tail is None else \
+                np.asarray(tail, float).reshape((kr,) + b.shape[1:]) * rf.reshape((kr,) + extra)
+            z = sla.lu_solve((lu, piv), np.concatenate([b, t]), check_finite=False)
+            m = z[n:] * cf.reshape((k,) + extra)
+            x = np.concatenate([z[:n], m[:n_keep]])
+            return (x, m[n_keep:]) if full else x
         return solve
     lu, piv = sla.lu_factor(M, check_finite=False)
     rcond, _ = sla.lapack.dgecon(lu, np.abs(M).sum(axis=0).max(), norm="1")
     if rcond > 1e-12:
-        return lambda b: sla.lu_solve((lu, piv), b, check_finite=False)
-    pinv = np.linalg.pinv(M, rcond=1e-12)  # truncate the null modes (e.g. a rigid translation), as `solve`
-    return lambda b: pinv @ b
+        op = lambda b: sla.lu_solve((lu, piv), b, check_finite=False)  # noqa: E731
+    else:
+        pinv = np.linalg.pinv(M, rcond=1e-12)  # truncate the null modes (e.g. a rigid translation), as `solve`
+        op = lambda b: pinv @ b  # noqa: E731
+
+    def solve(b, tail=None, full=False):
+        x = op(np.asarray(b, float))
+        return (x, np.zeros((0,) + x.shape[1:])) if full else x
+    return solve
 
 
 def _rates(mu, eta, mu_K, eta_K):
@@ -74,6 +88,13 @@ def _rates(mu, eta, mu_K, eta_K):
         a_k = np.where(on, mu / eta_K, 0.0)
         tau = np.where(on, eta_K / mu_K, np.inf)
     return a_m, a_k, tau, on
+
+
+class TruncatedPlateWarning(UserWarning):
+    """A viscous interface ends at a truncation of the mesh with no end condition. Once the viscous region
+    relaxes, a plate above it (or a shell) transmits its in-plane force without decay, so the far ends act
+    as boundary conditions at leading order, not as a 1/L error (viscoelastic_theory.md 5.7). Close the
+    plate ends with elements that carry a condition ('u', 't', or a driven body), or close the domain."""
 
 
 class ViscoelasticOperator:
@@ -91,6 +112,12 @@ class ViscoelasticOperator:
     nu : Poisson's ratio (plane strain, not implemented yet).
     side : -1 or +1, the side the interface and fault tractions are sampled on (as in `solve`).
         The result does not depend on it.
+    driven : list of dicts, optional
+        Bodies driven by a prescribed force (or torque), as in `solve` (`driven_border`): the rigid motion
+        of their displacement-condition elements is an unknown, their resultant a prescribed input. Each
+        driven mode adds an input (the rate of its resultant, after the prescribed rows); `rigid_rate`
+        gives the rigid-motion rates. Under a constant load a body over a relaxing region keeps moving:
+        there is no relaxed state (note 5.7). The driven elements must sample an elastic side.
 
     Attributes
     ----------
@@ -104,7 +131,8 @@ class ViscoelasticOperator:
         Their rigid motion is held at zero, so displacements of a free body are defined up to it.
     """
 
-    def __init__(self, mesh, *, geometry="antiplane", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None):
+    def __init__(self, mesh, *, geometry="antiplane", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
+                 driven=None):
         if geometry != "antiplane":
             raise NotImplementedError("ViscoelasticOperator: plane strain is not implemented yet "
                                       "(stages 2 and 3 of viscoelastic_theory.md)")
@@ -114,6 +142,16 @@ class ViscoelasticOperator:
             raise ValueError("the mesh has no rheology: Mesh(..., rheology=table) or Mesh.from_csv(..., "
                              "rheology='rheology.csv'), columns element, side, model, eta_M, mu_K, eta_K")
         self.mesh, self.geometry, self.side = mesh, geometry, side
+        from .domain import viscous_tips
+        tips = viscous_tips(mesh, mesh.domain(geometry=geometry, side=side))
+        if tips:
+            shown = ", ".join(f"element {e} at ({p[0]:.4g}, {p[1]:.4g})" for e, p in tips[:4])
+            warnings.warn(
+                f"viscous interface(s) end at a truncation with no end condition: {shown}"
+                f"{' ...' if len(tips) > 4 else ''}. After relaxation the plate above transmits its in-plane force "
+                "without decay (note 5.7), so these ends act as boundary conditions at leading order, not as a "
+                "1/L error. Close the plate ends with elements carrying a condition ('u', 't', or a driven body), "
+                "or close the domain.", TruncatedPlateWarning, stacklevel=2)
         self.mu0 = _ba._reference_mu(mu, None)
         kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba)
         M, _, rows = _ba.assemble(mesh, _stacklevel=3, **kw)
@@ -123,15 +161,39 @@ class ViscoelasticOperator:
         self._kw = kw
         typ, el = rows["type"], rows["element"]
         n = M.shape[0]
-        self.border = _ba.gauge_border(mesh, geometry=geometry, rows=rows, side=side)
-        self._M_solve = _factor(M, self.border)
+        self.border = _ba.gauge_border(mesh, geometry=geometry, rows=rows, side=side, nu=nu)
+        self.driven = _ba.driven_border(mesh, driven, geometry=geometry, rows=rows, side=side) if driven else None
+        if self.driven is not None:
+            _ba._check_driven_sides(mesh, self.driven, driven, side)
+        self._k_gauge = 0 if self.border is None else len(self.border[2])
+        n_m = n_u = 0
+        if self.border is not None or self.driven is not None:
+            E, Rb, (n_m, n_u, _, _) = _ba._border_system(mesh, M, rows, self.border, self.driven, CT, geometry, nu)
+            self._M_solve = _factor(M, E, Rb, n_m)
+        else:
+            self._M_solve = _factor(M)
+        self._n_u = n_u
+        # the reaction sources (appended to x): their true tractions at the collocation points
+        self._reactions = _ba.reaction_sources(mesh, geometry=geometry) if n_m else []
+        CT_r = np.column_stack([_ba.row_field_values(mesh, rows, _ba._source_field(
+            geometry, s["x"], s["y"], s["amplitude"], self.mu0, nu), geometry=geometry, row_type="t")
+            for s in self._reactions]) if n_m else np.zeros((CT.shape[0], 0))
+        CT = np.hstack([CT, CT_r])
         self.rows = rows
 
         # prescribed rows: the inputs (their rates). Zero rates: the homogeneous problem at those boundaries.
+        # Driven bodies add one input per driven mode: the rate of its resultant (user units: force, torque).
         inp = np.flatnonzero(np.isin(typ, _PRESCRIBED))
-        self.inputs = {"row": inp, "element": el[inp], "component": rows["component"][inp], "type": typ[inp]}
-        Bv = np.zeros((n, len(inp)))
+        self._n_bc = len(inp)
+        n_d = 0 if self.driven is None else len(self.driven.info)
+        self.inputs = {"row": np.r_[inp, -np.ones(n_d, int)], "element": np.r_[el[inp], -np.ones(n_d, int)],
+                       "component": np.r_[rows["component"][inp], np.arange(n_d)],
+                       "type": np.r_[typ[inp], [name for _, name in self.driven.info] if n_d else []].astype(str)}
+        Bv = np.zeros((n, len(inp) + n_d))
         Bv[inp, np.arange(len(inp))] = 1.0
+        tail_in = np.zeros((self._k_gauge + n_d, len(inp) + n_d))
+        for j, (g, name) in enumerate(self.driven.info if n_d else []):
+            tail_in[self._k_gauge + j, len(inp) + j] = 1.0 / self.driven.scale[g] if name == "torque" else 1.0
 
         rh = mesh.rheology
 
@@ -191,12 +253,15 @@ class ViscoelasticOperator:
                 for s, sgn in ((-1, 1.0), (1, -1.0)):
                     if (p, s) in entry:  # antiplane force kernel sign: mu0 lap(u) = f delta
                         R[i, entry[(p, s)]] = -sgn * self.mu0 / mu_opp
-        X = self._M_solve(np.column_stack([R, Bv]))
+        tail = np.hstack([np.zeros((tail_in.shape[0], n_r)), tail_in])
+        X, mult = self._M_solve(np.column_stack([R, Bv]), tail, full=True)
         self._MinvR, self._MinvB = X[:, :n_r], X[:, n_r:]
+        rig = mult[self._n_u:]  # rigid-motion rates of the driven bodies
+        self._rig_R, self._rig_B = rig[:, :n_r], rig[:, n_r:]
         A = np.zeros((n_y, n_y))
         A[:n_p] = (C @ self._MinvR - S) @ Lam
         A[n_p:] = K
-        G = np.zeros((n_y, len(inp)))
+        G = np.zeros((n_y, Bv.shape[1]))
         G[:n_p] = C @ self._MinvB
         self.A, self.G, self._C, self._Lam = A, G, C, Lam
         self.n_p, self.n_K, self.n_y = n_p, n_K, n_y
@@ -214,12 +279,42 @@ class ViscoelasticOperator:
         self._modes = None
 
     # ------------------------------------------------------------------ inputs and initial state
-    def input_vector(self, values):
-        """Inputs (the columns of G) from an array shaped like `mesh.bc_value` (n_els, 2), or (n_els,)."""
+    def input_vector(self, values, resultants=None):
+        """Inputs (the columns of G) from an array shaped like `mesh.bc_value` (n_els, 2), or (n_els,), followed
+        by the resultants of the driven bodies (default: the given force / torque values)."""
         v = np.asarray(values, float)
         if v.ndim == 1:
             v = np.stack((v, np.zeros_like(v)), axis=1)
-        return v[self.inputs["element"], self.inputs["component"]]
+        nb = self._n_bc
+        out = v[self.inputs["element"][:nb], self.inputs["component"][:nb]]
+        if self.driven is None:
+            return out
+        if resultants is None:
+            resultants = [val * (self.driven.scale[g] if name == "torque" else 1.0)
+                          for (g, name), val in zip(self.driven.info, self.driven.values)]
+        return np.r_[out, np.asarray(resultants, float)]
+
+    def _tail(self, with_values=True, bg=None):
+        """Right-hand side of the border rows: zero gauge rows, then the driven resultants (the given values
+        and the background traction correction)."""
+        if self.driven is None:
+            return None
+        t = np.zeros(self._k_gauge + len(self.driven.info))
+        if with_values:
+            t[self._k_gauge:] += self.driven.values
+        if bg is not None:
+            t[self._k_gauge:] += bg
+        return t
+
+    def rigid_rate(self, y, v=None):
+        """Rigid-motion rates of the driven bodies for state y and input rates v: a list of dicts with
+        "translation" (antiplane: d uz / dt) and "rotation" (plane strain), as `solve(return_driven=True)`."""
+        if self.driven is None:
+            raise ValueError("no driven bodies (ViscoelasticOperator(..., driven=[...]))")
+        a = self._rig_R @ (self._Lam @ np.asarray(y, float))
+        if v is not None:
+            a = a + self._rig_B @ np.asarray(v, float)
+        return _ba._rigid_report(self.driven, a, self.geometry)
 
     def _check_net_load(self, values):
         """Warn when a closed traction-only loop carries a net load: the operator adds no completion
@@ -235,7 +330,8 @@ class ViscoelasticOperator:
     def _b(self, values, background=None):
         self._check_net_load(values)
         b = np.zeros(len(self.rows["type"]))
-        b[self.inputs["row"]] = self.input_vector(self.mesh.bc_value if values is None else values)
+        b[self.inputs["row"][: self._n_bc]] = self.input_vector(self.mesh.bc_value if values is None
+                                                                  else values)[: self._n_bc]
         if background is not None:
             b += self._background_b(background)[0]
         return b
@@ -249,6 +345,7 @@ class ViscoelasticOperator:
             warnings.simplefilter("ignore")
             _, b, _ = _ba.assemble(m, background=background, **self._kw)
             _, bt, _ = _ba.assemble(m, background=background, _row_type="t", **self._kw)
+        self._bg_tail = None if self.driven is None else self.driven.W @ bt
         return b, bt[self._pts]
 
     def initial_state(self, values=None, background=None):
@@ -257,11 +354,13 @@ class ViscoelasticOperator:
         strain (Kelvin states zero)."""
         b = self._b(values)
         t_bg = np.zeros(self.n_p)
+        tail_bg = None
         if background is not None:
             b_bg, bt = self._background_b(background)
             b = b + b_bg
             t_bg = -bt
-        x = self._M_solve(b)
+            tail_bg = self._bg_tail
+        x = self._M_solve(b, self._tail(True, tail_bg))
         y = np.zeros(self.n_y)
         y[: self.n_p] = self._C @ x + t_bg
         return y
@@ -271,7 +370,8 @@ class ViscoelasticOperator:
         a `background` with the stress rate, e.g. `uniform_background(rate, ...)`)."""
         b, bt = self._background_b(background)
         g = np.zeros(self.n_y)
-        g[: self.n_p] = self._C @ self._M_solve(b) - bt  # the BEM response plus the background traction itself
+        xb = self._M_solve(b, self._tail(False, self._bg_tail))
+        g[: self.n_p] = self._C @ xb - bt  # the BEM response plus the background traction itself
         return g
 
     # ------------------------------------------------------------------ dynamics
@@ -412,7 +512,7 @@ class ViscoelasticOperator:
             for name, comp in (("sxz", (1.0, 0.0)), ("syz", (0.0, 1.0))):
                 bg = _ba.uniform_background(comp, geometry=self.geometry, mu=self.mu0, mu_medium=remote_mu)
                 b, bt = self._background_b(bg)
-                xb = self._M_solve(b)
+                xb = self._M_solve(b, self._tail(False, self._bg_tail))
                 g = np.zeros(self.n_y)
                 g[: self.n_p] = self._C @ xb - bt
                 B.append(g[:, None])
@@ -426,6 +526,10 @@ class ViscoelasticOperator:
             U, _, _ = _ba.get_kernels(xo, yo, self.mesh, geometry=self.geometry, mu=self.mu0,
                                       nu=self._kw["nu"], use_numba=use_numba)
             Uk = _ba.kernel_matrix(U[:, :, 0:1])
+            if self._reactions:  # displacement of the reaction sources appended to x
+                Uk = np.hstack([Uk] + [np.asarray(_ba._point_source_fields(
+                    self.geometry, s["x"], s["y"], s["amplitude"], xo, yo, self.mu0, self._kw["nu"])["uz"],
+                    float).reshape(-1, 1) for s in self._reactions])
             Cm = Uk @ (self._MinvR @ self._Lam)
             Dm = Uk @ np.hstack(xdot_in)
             for k, bg in enumerate(bgs):
@@ -456,7 +560,7 @@ class ViscoelasticOperator:
     def elastic_displacement(self, x_obs, y_obs, values=None, background=None, use_numba=None):
         """uz of the elastic solution for the prescribed data (the state at t = 0+)."""
         b = self._b(values, background)
-        x = self._M_solve(b)
+        x = self._M_solve(b, self._tail(True, self._bg_tail if background is not None else None))
         f = _ba.evaluate_fields(self.mesh, x, x_obs, y_obs, geometry=self.geometry, mu=self.mu0,
                                 use_numba=use_numba, background=background, completion=False)
         return f["uz"]

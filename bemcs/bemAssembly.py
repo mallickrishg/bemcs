@@ -3431,8 +3431,7 @@ class Mesh:
         """Element-basis (quadratic slip / linear force) coefficients of one source type,
         flattened in the kernel convention, from the mesh solution vector x."""
         x = np.asarray(x, dtype=float).ravel()
-        if x.size != self.n_columns(geometry=geometry):
-            raise ValueError(f"x has {x.size} entries, the mesh has {self.n_columns(geometry=geometry)}")
+        x, _ = _split_reactions(self, x, geometry)
         a = x[self.columns(kind, geometry=geometry)]
         if self.basis[kind] == _ELEMENT_BASIS[kind]:
             return a
@@ -4225,7 +4224,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     def flat(K, i, c):
         return K[i, :, c].ravel() if pe == 1 else K[i, :, c, :].ravel()
 
-    A, b, rows = [], [], {"element": [], "component": [], "type": [], "x": [], "y": []}
+    A, b, rows = [], [], {"element": [], "component": [], "type": [], "x": [], "y": [], "_point": []}
     for i, e in enumerate(colloc):
         nodal = rec["nodal"][i] >= 0
         for c in range(pe):
@@ -4282,6 +4281,9 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             rows["type"].append(t)
             rows["x"].append(rec["x"][i])
             rows["y"].append(rec["y"][i])
+            rows["_point"].append(i)
+    rows["_sample"] = {"x": xo, "y": yo, "nx": nx, "ny": ny, "sx": sx, "sy": sy, "mu_side": mu_side,
+                       "nodal": rec["nodal"] if len(colloc) else np.zeros(0), "side": side, "mu": mu}
     if "slip" in mesh.kinds and mesh.basis["slip"] == "quadratic" and _row_type is None:
         Ac, info = mesh.continuity_operator(geometry=geometry)
         A.extend(Ac)
@@ -4291,7 +4293,59 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
         rows["type"].extend(["continuity"] * len(Ac))
         rows["x"].extend(info["x"])
         rows["y"].extend(info["y"])
-    return np.array(A), np.array(b), {k: np.array(v) for k, v in rows.items()}
+        rows["_point"].extend([-1] * len(Ac))
+    sample = rows.pop("_sample")
+    rows = {k: np.array(v) for k, v in rows.items()}
+    rows["_sample"] = sample
+    return np.array(A), np.array(b), rows
+
+
+def row_field_values(mesh, rows, field, *, geometry, row_type=None):
+    """What a known field (a callable like a `background`) contributes to each row of `assemble`, in the
+    row's own quantity: A x + v = b holds when the field is part of the solution (`assemble` moves -v to
+    the right-hand side for a background). Continuity rows get 0. `row_type` overrides the row types as in
+    `assemble(_row_type=...)`."""
+    smp = rows["_sample"]
+    pe = 1 if geometry == "antiplane" else 2
+    pt = rows["_point"]
+    ok = pt >= 0
+    v = np.zeros(len(pt))
+    if not ok.any():
+        return v
+    f = field(smp["x"], smp["y"])
+    names_u, names_s, _ = _COMPONENTS[geometry]
+    u = np.stack([np.asarray(f[n], float) * np.ones(len(smp["x"])) for n in names_u], axis=1)
+    sb = [np.asarray(f[n], float) * np.ones(len(smp["x"])) for n in names_s]
+    nx, ny, sx, sy = smp["nx"], smp["ny"], smp["sx"], smp["sy"]
+    if pe == 1:
+        tg = (sb[0] * nx + sb[1] * ny)[:, None]
+        tl = tg
+    else:
+        tx, ty = sb[0] * nx + sb[2] * ny, sb[2] * nx + sb[1] * ny
+        tg = np.stack((tx, ty), axis=1)
+        tl = np.stack((tx * sx + ty * sy, tx * nx + ty * ny), axis=1)
+    ratio = smp["mu_side"] / smp["mu"]
+    for r in np.flatnonzero(ok):
+        i, c, e = int(pt[r]), int(rows["component"][r]), int(rows["element"][r])
+        t = rows["type"][r] if row_type is None else row_type
+        if t == "u":
+            v[r] = u[i, c]
+        elif t == "u_local":
+            v[r] = u[i, 0] if pe == 1 else (sx[i] if c == 0 else nx[i]) * u[i, 0] + (sy[i] if c == 0 else ny[i]) * u[i, 1]
+        elif t == "t":
+            v[r] = ratio[i] * tg[i, c]
+        elif t == "t_local":
+            v[r] = ratio[i] * tl[i, c]
+        elif t == "h":
+            kappa = interface_kappa(mesh.mu_minus[e], mesh.mu_plus[e], smp["side"])
+            if pe == 1:
+                v[r] = kappa * tg[i, 0]
+            elif smp["nodal"][i] >= 0:
+                v[r] = -kappa * tg[i, c]
+            else:
+                R = mesh.els.rot_mats[e]
+                v[r] = -kappa * (R[0, c] * tg[i, 0] + R[1, c] * tg[i, 1])
+    return v
 
 
 class NetLoadWarning(UserWarning):
@@ -4464,7 +4518,7 @@ def _warn_net_load(sources, geometry, stacklevel):
             NetLoadWarning, stacklevel=stacklevel + 1)
 
 
-def gauge_border(mesh, *, geometry, rows, side=-1):
+def gauge_border(mesh, *, geometry, rows, side=-1, nu=None):
     """Gauge rows and load columns for the rigid-body null modes of the free bodies of a mesh
     (`Mesh.domain`), or None when there are none.
 
@@ -4473,8 +4527,16 @@ def gauge_border(mesh, *, geometry, rows, side=-1):
     those elements, of the slip at the element centres projected on the rigid motion. The load
     column adds a uniform rigid-mode load to the boundary rows of those elements: its multiplier
     absorbs the part of the data with no equilibrium solution (a net force or torque on the body),
-    so the bordered system [[A, C], [G, 0]] is square and regular. Returns (G (k, n_cols), C
-    (n_rows, k), info), with info a list of (body index, mode index) per row."""
+    so the bordered system [[A, C], [G, 0]] is square and regular.
+
+    A free region whose boundary rows are all displacement rows is the far side of those rows (the
+    inside of a rigid core whose outside is held): its "rigid motion" is fictitious, and the load that
+    the held boundary transmits must reach it. Its load column is then a point source at a point inside
+    it (antiplane: a line force; plane strain: two force components and a point rotation), whose
+    amplitude, the reaction, is an unknown that `solve` appends to x (`reaction_sources`).
+
+    Returns (G (k, n_cols), C (n_rows, k), info, sources): info a list of (body index, mode index) per
+    row; sources per column None (uniform load) or a dict x, y, amplitude (unit source of that column)."""
     dom = mesh.domain(geometry=geometry, side=side)
     free = [b for b in dom.bodies if b.n_modes]
     if not free:
@@ -4492,7 +4554,8 @@ def gauge_border(mesh, *, geometry, rows, side=-1):
     T = mesh.transform("slip", geometry=geometry)
     L = np.asarray(els.lengths)
     typ, rel, comp = rows["type"], rows["element"], rows["component"]
-    G, C, info = [], [], []
+    G, C, info, sources = [], [], [], []
+    mu_ref = rows["_sample"]["mu"]
     for b in free:
         el, sd = b.boundary, b.boundary_sides
         if not len(el) or (g2l[el] < 0).any():
@@ -4503,6 +4566,10 @@ def gauge_border(mesh, *, geometry, rows, side=-1):
         on = {int(e): float(s) for e, s in zip(el, sign)}
         r_idx = np.flatnonzero(np.isin(rel, el) & np.isin(typ, ("t", "t_local", "u", "u_local")))
         rmr = _rigid_modes(geometry, rows["x"][r_idx], rows["y"][r_idx], cx, cy, b.scale)
+        held = len(r_idx) and np.isin(typ[r_idx], ("u", "u_local")).all()
+        if held:
+            reg = max(b.regions, key=lambda r: dom.regions[r].area)
+            px, py = dom.regions[reg].point
         for k, mode in enumerate(b.modes):
             g = np.zeros(n_cols)
             d = np.einsum("r,erd->ed", mode, rm)  # rigid displacement at the element centres
@@ -4526,18 +4593,220 @@ def gauge_border(mesh, *, geometry, rows, side=-1):
                 else:
                     direction = np.eye(2)[comp[i]]
                 c[i] = on[e] * (dr[jj] @ direction)
+            src = None
+            if held:  # the reaction: a point source inside the region, of the mode's kind
+                amp = np.array([1.0]) if pe == 1 else np.asarray(mode, float) * np.r_[1.0, 1.0, b.scale]
+                src = {"x": px, "y": py, "amplitude": amp}
+                c = row_field_values(mesh, rows, _source_field(geometry, px, py, amp, mu_ref, nu), geometry=geometry)
             if np.abs(g).max() > 0 and np.abs(c).max() > 0:
                 G.append(g / np.abs(g).max())
-                C.append(c / np.abs(c).max())
+                C.append(c if held else c / np.abs(c).max())
                 info.append((b.index, k))
+                sources.append(src)
     if not G:
         return None
-    return np.array(G), np.array(C).T, info
+    mesh._cache[("reactions", geometry)] = [s for s in sources if s is not None]
+    return np.array(G), np.array(C).T, info, sources
+
+
+def _source_field(geometry, x0, y0, amp, mu, nu):
+    return lambda xo, yo: _point_source_fields(geometry, x0, y0, amp, xo, yo, mu, nu)
+
+
+def reaction_sources(mesh, *, geometry):
+    """The reaction point sources of the last `solve` / operator built on this mesh (`gauge_border`): a
+    list of dicts x, y, amplitude (per unit entry of the appended part of x)."""
+    return mesh._cache.get(("reactions", geometry), [])
+
+
+def _bordered_full(A, E, Rr):
+    """[[A, E], [Rr]] with the extra columns E (n, k) and rows Rr (k, n + k) scaled like the rows of A.
+    Returns (matrix, cf, rf): unknown j of the extra block is cf[j] times the solved value; the right-hand
+    side of extra row i is multiplied by rf[i]."""
+    n = A.shape[1]
+    s = float(np.median(np.abs(A).max(axis=1))) or 1.0
+    cf = s / np.maximum(np.abs(E).max(axis=0), 1e-300)
+    rf = s / np.maximum(np.abs(Rr[:, :n]).max(axis=1), 1e-300)
+    top = np.hstack([A, E * cf])
+    bottom = np.hstack([Rr[:, :n] * rf[:, None], Rr[:, n:] * cf[None, :] * rf[:, None]])
+    return np.vstack([top, bottom]), cf, rf
+
+
+def _border_system(mesh, A, rows, border, drv, CT, geometry, nu):
+    """Extra columns and rows of the gauge and driven borders, in the order: reaction sources, uniform
+    loads, driven rigid motions. Returns (E, Rr, layout) with layout the column counts and the index map
+    of the gauge rows."""
+    n = A.shape[1]
+    cols, mono_cols, uni_cols = [], [], []
+    gauge_rows = []
+    if border is not None:
+        G, C, info, srcs = border
+        mono = [j for j, s in enumerate(srcs) if s is not None]
+        uni = [j for j, s in enumerate(srcs) if s is None]
+        mono_cols, uni_cols = C[:, mono], C[:, uni]
+        gauge_rows = list(G)
+    n_m, n_u = mono_cols.shape[1] if len(mono_cols) else 0, uni_cols.shape[1] if len(uni_cols) else 0
+    n_d = 0 if drv is None else drv.D.shape[1]
+    E = np.zeros((A.shape[0], n_m + n_u + n_d))
+    if n_m:
+        E[:, :n_m] = mono_cols
+    if n_u:
+        E[:, n_m:n_m + n_u] = uni_cols
+    if n_d:
+        E[:, n_m + n_u:] = drv.D
+    k = E.shape[1]
+    R = np.zeros((len(gauge_rows) + n_d, n + k))
+    for i, g in enumerate(gauge_rows):
+        R[i, :n] = g
+    if n_d:
+        R[len(gauge_rows):, :n] = drv.W @ CT
+        if n_m:  # the reaction sources' tractions on the driven elements
+            for j, s in enumerate([s for s in border[3] if s is not None]):
+                f = _source_field(geometry, s["x"], s["y"], s["amplitude"], rows["_sample"]["mu"], nu)
+                R[len(gauge_rows):, n + j] = drv.W @ row_field_values(mesh, rows, f, geometry=geometry, row_type="t")
+    return E, R, (n_m, n_u, n_d, len(gauge_rows))
+
+
+@dataclass
+class DrivenBorder:
+    """Resultant rows of driven bodies (`driven_border`).
+
+    D (n_rows, k): the rigid-motion columns (A x + D a = b on the displacement rows of the driven elements);
+    W (k, n_rows): weights mapping true-traction rows to resultants (Q = W @ CT is the resultant operator);
+    values (k,): the prescribed resultants; info: (group, mode name) per row; centre, scale per group (the
+    rotation unknown is scale * angle)."""
+
+    D: np.ndarray
+    W: np.ndarray
+    values: np.ndarray
+    info: list
+    centre: list
+    scale: list
+
+
+def driven_border(mesh, driven, *, geometry, rows, side=-1):
+    """Resultant rows for bodies driven by a prescribed force or torque (viscoelastic_theory.md 5.7).
+
+    `driven` is a list of dicts, one per driven body:
+
+    - "elements": the elements through which the body is driven (for example the boundary of a rigid core,
+      or the far end of a plate). Each needs displacement conditions ("u" / "u_local"), sampled on an
+      elastic side; their displacement becomes the given values plus an unknown rigid motion of the body.
+    - "force": the net load applied to the material through those elements, F = integral of sigma.n ds
+      with each element's own normal n (pointing out of the material when side=-1): antiplane a scalar
+      (along z), plane strain (Fx, Fy). None holds the translations instead (no unknown, no row).
+    - "torque" (plane strain): the net moment about "centre" of those tractions; None holds the rotation.
+    - "centre" (plane strain, optional): default the length-weighted mean of the element centres.
+
+    Each driven mode adds an unknown (a translation, or a rotation) and a row (its resultant equals the
+    given value). The integral is a midpoint sum over the elements with displacement rows, scaled to the
+    whole length of the group (tip elements of a hat basis have no row). Returns a `DrivenBorder`."""
+    if not driven:
+        return None
+    if isinstance(driven, dict):
+        driven = [driven]
+    els = mesh.els
+    pe = 1 if geometry == "antiplane" else 2
+    typ, rel, comp = rows["type"], rows["element"], rows["component"]
+    L = np.asarray(els.lengths)
+    used = set()
+    D, W, values, info, centres, scales = [], [], [], [], [], []
+    for g, spec in enumerate(driven):
+        unknown = set(spec) - {"elements", "force", "torque", "centre"}
+        if unknown:
+            raise ValueError(f"driven[{g}]: unknown key(s) {sorted(unknown)} (elements, force, torque, centre)")
+        el = np.unique(np.asarray(spec.get("elements", []), int))
+        if not len(el) or el.min() < 0 or el.max() >= mesh.n_els:
+            raise ValueError(f"driven[{g}]: elements must be mesh rows 0..{mesh.n_els - 1}")
+        if used & set(el.tolist()):
+            raise ValueError(f"driven[{g}]: element(s) {sorted(used & set(el.tolist()))} are in another group")
+        used |= set(el.tolist())
+        no_u = [int(e) for e in el if not np.isin(mesh.bc_type[e], ("u", "u_local")).any()]
+        if no_u:
+            raise ValueError(f"driven[{g}]: element(s) {no_u[:10]} have no displacement condition ('u' / "
+                             "'u_local'); a driven body moves its elements rigidly, so they need one")
+        force, torque = spec.get("force"), spec.get("torque")
+        if geometry == "antiplane":
+            if torque is not None:
+                raise ValueError(f"driven[{g}]: antiplane has no torque (the rigid motion is a translation along z)")
+            if force is None:
+                raise ValueError(f"driven[{g}]: give the force (antiplane: a scalar along z)")
+            force = np.atleast_1d(np.asarray(force, float))
+            if force.shape != (1,):
+                raise ValueError(f"driven[{g}]: antiplane force is a scalar")
+        else:
+            if force is None and torque is None:
+                raise ValueError(f"driven[{g}]: give a force (Fx, Fy), a torque, or both")
+            if force is not None:
+                force = np.asarray(force, float)
+                if force.shape != (2,):
+                    raise ValueError(f"driven[{g}]: plane-strain force is (Fx, Fy)")
+        r_idx = np.flatnonzero(np.isin(rel, el) & np.isin(typ, ("u", "u_local")))
+        if not len(r_idx):
+            raise ValueError(f"driven[{g}]: none of its elements has a collocation row (tips only?)")
+        rowed = np.unique(rel[r_idx])
+        cx, cy = spec.get("centre") or (float(np.sum(L[el] * els.x_centers[el]) / L[el].sum()),
+                                        float(np.sum(L[el] * els.y_centers[el]) / L[el].sum()))
+        dist = np.hypot(np.asarray(els.x_centers)[el] - cx, np.asarray(els.y_centers)[el] - cy)
+        scale = float(np.sqrt(np.mean(dist**2))) if np.any(dist > 0) else 1.0
+        centres.append((cx, cy))
+        scales.append(scale)
+        from .domain import _rigid_modes
+        modes = [(0, "force")] if pe == 1 else []
+        if pe == 2 and force is not None:
+            modes += [(0, "force_x"), (1, "force_y")]
+        if pe == 2 and torque is not None:
+            modes.append((2, "torque"))
+        stretch = L[el].sum() / L[rowed].sum()
+        rm = _rigid_modes(geometry, rows["x"][r_idx], rows["y"][r_idx], cx, cy, scale)  # (rows, r, dim)
+        for k, name in modes:
+            d_col = np.zeros(len(typ))
+            w_row = np.zeros(len(typ))
+            for jj, i in enumerate(r_idx):
+                e = int(rel[i])
+                if pe == 1:
+                    direction = np.array([1.0])
+                elif typ[i] == "u_local":
+                    direction = (np.array([els.x_shears[e], els.y_shears[e]]) if comp[i] == 0
+                                 else np.array([els.x_normals[e], els.y_normals[e]]))
+                else:
+                    direction = np.eye(2)[comp[i]]
+                d_col[i] = -(rm[jj, k] @ direction)
+                # true-traction rows (global components) at the same collocation point carry the resultant
+                w_row[i] = L[e] * stretch * rm[jj, k][comp[i]] if pe == 2 else L[e] * stretch
+            D.append(d_col)
+            W.append(w_row)
+            if name == "torque":
+                values.append(float(torque) / scale)
+            else:
+                values.append(float(force[k]))
+            info.append((g, name))
+        # a "u_local" row carries a local component; the traction rows are global, so every displacement
+        # row of a driven element must be global in plane strain (or both components local and rotated)
+        if pe == 2 and (typ[r_idx] == "u_local").any():
+            raise ValueError(f"driven[{g}]: use global 'u' conditions on driven elements in plane strain")
+        if pe == 2 and not all((np.isin(mesh.bc_type[e], ("u",))).all() for e in el):
+            raise ValueError(f"driven[{g}]: both components of a driven element must be displacements ('u') "
+                             "in plane strain")
+    return DrivenBorder(np.array(D).T, np.array(W), np.array(values), info, centres, scales)
+
+
+def _bordered_blocks(A, cols, rows_):
+    """[[A, C1, C2, ...], [R1, 0], [R2, 0], ...] with every block scaled like the rows of A. Returns the
+    matrix, the column scale factors and the row scale factors (divide a column's multiplier by its factor
+    to get it in the units of the unscaled column; multiply a row's right-hand side by its factor)."""
+    s = float(np.median(np.abs(A).max(axis=1))) or 1.0
+    C = np.hstack(cols) if cols else np.zeros((A.shape[0], 0))
+    R = np.vstack(rows_) if rows_ else np.zeros((0, A.shape[1]))
+    cf = s / np.maximum(np.abs(C).max(axis=0), 1e-300)
+    rf = s / np.maximum(np.abs(R).max(axis=1), 1e-300)
+    k = C.shape[1]
+    return np.block([[A, C * cf], [R * rf[:, None], np.zeros((k, k))]]), cf, rf
 
 
 def _bordered(A, border):
     """[[A, C], [G, 0]] with G and C scaled like the rows of A."""
-    G, C, _ = border
+    G, C = border[0], border[1]
     s = float(np.median(np.abs(A).max(axis=1))) or 1.0
     k = G.shape[0]
     return np.block([[A, s * C], [s * G, np.zeros((k, k))]]), s
@@ -4579,6 +4848,35 @@ def _linear_solve(A, b, solver, stacklevel=None, b_scale=None):
     return x
 
 
+def _check_driven_sides(mesh, drv, driven, side):
+    """Driven elements must sample an elastic side: on a viscous side the traction is not the elastic one."""
+    if mesh.rheology is None:
+        return
+    k = "minus" if side < 0 else "plus"
+    for g, spec in enumerate(driven if isinstance(driven, list) else [driven]):
+        el = np.asarray(spec["elements"], int)
+        if np.isfinite(mesh.rheology["eta_" + k][el]).any():
+            raise NotImplementedError(
+                f"driven[{g}]: its elements sample a viscous side (side={side}); the resultant of a viscous "
+                "traction needs those points as states, which is not implemented. Drive the body through an "
+                "elastic part (e.g. an elastic shell around the viscous region).")
+
+
+def _rigid_report(drv, a, geometry):
+    """Rigid motions of the driven bodies from their multipliers."""
+    out = [{"translation": None, "rotation": None} for _ in drv.centre]
+    for (g, name), v in zip(drv.info, a):
+        if name == "force":
+            out[g]["translation"] = float(v)
+        elif name in ("force_x", "force_y"):
+            t = list(out[g]["translation"] or (0.0, 0.0))
+            t[0 if name == "force_x" else 1] = float(v)
+            out[g]["translation"] = tuple(t)
+        else:
+            out[g]["rotation"] = float(v) / drv.scale[g]
+    return out
+
+
 def _warn_unbalanced(load, b, b_scale, info, stacklevel):
     """Warn when the load columns of the gauge border absorb more than 5e-2 of the data."""
     nb = max(np.linalg.norm(b), b_scale or 0.0)
@@ -4593,7 +4891,8 @@ def _warn_unbalanced(load, b, b_scale, info, stacklevel):
 
 
 def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None, return_system=False,
-          return_info=False, proximity_tol=0.1, solver="auto", background=None, kink_offset=0.5):
+          return_info=False, proximity_tol=0.1, solver="auto", background=None, kink_offset=0.5, driven=None,
+          return_driven=False):
     """Solve a BEM problem defined by a Mesh with boundary conditions.
 
     Force basis: trapezoids ("trapezoid", the default choice throughout bemcs) or the
@@ -4675,9 +4974,15 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         coefficient (element/patch, then basis node) then direction (t, n in plane
         strain). Fields: `evaluate_fields(mesh, x, ...)`; slip/force along the
         elements: `mesh.values_on_elements(x, kind, geometry=...)`.
+    driven : list of dicts, optional
+        Bodies driven by a prescribed force or torque (`driven_border`): their displacement-condition
+        elements move by an unknown rigid motion, and one row per driven mode fixes its resultant.
     (A, b, rows) : if return_system=True, also the linear system.
     layout : if return_info=True, also the `CoefficientLayout` (what each entry of x
         means; `layout.split(x)` gives the slip and force blocks).
+    rigid : if return_driven=True, also the rigid motion of each driven body: a list of dicts with
+        "translation" (antiplane: uz; plane strain: (ux, uy), None if held) and "rotation" (plane strain,
+        radians about its centre, None if held).
 
     The system is solved by LU when it is square and well posed (with gauge rows for
     free bodies, see `solver`), otherwise by least squares. `return_system` returns the
@@ -4706,27 +5011,62 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         b_scale = float(np.linalg.norm(mesh.bc_value[rows["element"][data], rows["component"][data]]))
     else:
         b_scale = None
-    border = gauge_border(mesh, geometry=geometry, rows=rows, side=side) \
+    border = gauge_border(mesh, geometry=geometry, rows=rows, side=side, nu=nu) \
         if solver != "lstsq" and A.shape[0] == A.shape[1] else None
-    if border is None:
+    drv = driven_border(mesh, driven, geometry=geometry, rows=rows, side=side) if driven else None
+    if drv is not None and (solver == "lstsq" or A.shape[0] != A.shape[1]):
+        raise ValueError("driven bodies need a square system and solver 'auto' or 'lu'")
+    rigid = None
+    if border is None and drv is None:
         x = _linear_solve(A, b, solver, stacklevel=2, b_scale=b_scale)
     else:
-        # free bodies: gauge rows fix their rigid motion, load columns absorb data with no equilibrium
-        Ab, s = _bordered(A, border)
-        xb = _linear_solve(Ab, np.r_[b, np.zeros(len(border[2]))], solver, stacklevel=2, b_scale=b_scale)
-        x, lam = xb[: A.shape[1]], xb[A.shape[1]:]
-        _warn_unbalanced(s * border[1] @ lam, b, b_scale, border[2], stacklevel=2)
+        # free bodies: gauge rows fix their rigid motion, load columns absorb data with no equilibrium;
+        # driven bodies: rigid-motion columns and resultant rows
+        CT, tail = None, []
+        if border is not None:
+            tail.append(np.zeros(len(border[2])))
+        if drv is not None:
+            _check_driven_sides(mesh, drv, driven, side)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                CT, bt, _ = assemble(mesh, geometry=geometry, mu=mu, nu=nu, side=side, dr=dr, use_numba=use_numba,
+                                     background=_with_sources(background, sources, geometry, mu_ref, nu),
+                                     kink_offset=kink_offset, _row_type="t", proximity_tol=None)
+            tail.append(drv.values + drv.W @ bt)
+        E, R, (n_m, n_u, n_d, _) = _border_system(mesh, A, rows, border, drv, CT, geometry, nu)
+        Ab, cf, rf = _bordered_full(A, E, R)
+        xb = _linear_solve(Ab, np.r_[b, rf * np.concatenate(tail)], solver, stacklevel=2, b_scale=b_scale)
+        n = A.shape[1]
+        mult = xb[n:] * cf
+        x = np.r_[xb[:n], mult[:n_m]]  # reaction amplitudes appended (`reaction_sources`)
+        if n_u:
+            _warn_unbalanced(E[:, n_m:n_m + n_u] @ mult[n_m:n_m + n_u], b, b_scale, border[2], stacklevel=2)
+        if drv is not None:
+            rigid = _rigid_report(drv, mult[n_m + n_u:], geometry)
     out = (x,)
     if return_system:
         out += ((A, b, rows),)
     if return_info:
         out += (mesh.layout(geometry=geometry),)
+    if return_driven:
+        out += (rigid,)
     return out[0] if len(out) == 1 else out
 
 
 # =============================================================================
 # Fields and plots tied to a mesh
 # =============================================================================
+
+
+def _split_reactions(mesh, x, geometry):
+    """x without the appended reaction amplitudes (`gauge_border`), and those sources scaled by them."""
+    n = mesh.n_columns(geometry=geometry)
+    if x.size == n:
+        return x, []
+    src = reaction_sources(mesh, geometry=geometry)
+    if x.size != n + len(src):
+        raise ValueError(f"x has {x.size} entries; the mesh has {n} coefficients and {len(src)} reaction sources")
+    return x[:n], [{"x": s["x"], "y": s["y"], "amplitude": s["amplitude"] * a} for s, a in zip(src, x[n:])]
 
 
 def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_field=None, use_numba=None,
@@ -4757,6 +5097,9 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
     mu = _reference_mu(mu, background)
     U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
     x = np.asarray(x, dtype=float).ravel()
+    x, reactions = _split_reactions(mesh, x, geometry)
+    if reactions:
+        background = _with_sources(background, reactions, geometry, mu, nu)
     names_u, names_s, _ = _COMPONENTS[geometry]
     names_s = tuple(n if geometry == "planestrain" else n for n in names_s)
     if isinstance(mu_field, str):

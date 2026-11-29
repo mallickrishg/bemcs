@@ -1475,10 +1475,19 @@ examples and docs wait until the whole VE + gravity framework is built.
    4e4 -> 2e14 for a round-off change in A); they now fall back to a block matrix exponential above cond 1e8, and
    `asymptote` warns. A single relaxation column carries a net force on a free body, so A is gauge-dependent while
    physical responses agree (7e-5 at n = 48, 5e-10 at n = 96).
-   Still to do in this stage: resultant rows (a body driven by a constant force or torque: its rigid-motion rate is an
-   unknown, its net load a prescribed input; same machinery as gauge rows); a warning for plates over viscous regions
-   that end at a truncation (note 5.7, open question 11). Tests D5-D8 (antiplane until stage 5); the gravity part of
-   D4 waits for stage 8.
+   Done (2026-11-29, `tests/test_driven.py`): driven bodies as an argument (user's choice), `solve(driven=[{"elements",
+   "force", "torque", "centre"}], return_driven=True)` and `ViscoelasticOperator(driven=...)` (`driven_border`): the
+   displacement rows of the driven elements get an unknown rigid motion, one resultant row per driven mode (midpoint
+   sum of true tractions), operator inputs per mode and `rigid_rate`. Found: a transmitted net load needs a point
+   source where it is received - with equal moduli across an interface the representation (double layers, zero force
+   layers) carries no net force, so the resultant row was identically zero. Regions held only through displacement
+   rows (inside a fixed core) now get a reaction source (unknown line force / force + rotation) instead of the uniform
+   load column; its amplitude is appended to x (`reaction_sources`; `evaluate_fields` and `element_coefficients`
+   accept it). Checks: shell driven over a fixed core (second order), plane-strain rigid core under torque (1.4e-3),
+   D6 antiplane Couette rate (1 % at n = 64; the exact zero rate of the uniform interface mode becomes +0.023 /
+   +0.011, the first-order interface-rate error, note open question 12), D8 antiplane (`TruncatedPlateWarning`;
+   clamped plate tapers linearly, ratios independent of L; free ends of a cut plate are a zero-stiffness mode).
+   Still to do: D5, D7 and the plane-strain halves of D6 / D8 (after stage 5); the gravity part of D4 (stage 8).
 3. Plane strain elastic + flat gravity (Robin rows, fault term `rho g s_g`).
 4. Plane strain VE, incompressible (nu = 1/2): pressure states, no pressure layer expected.
 5. Compressible plane strain: pressure layer (`H` kernels); inclusion test needs `nu_i != nu_m`.
