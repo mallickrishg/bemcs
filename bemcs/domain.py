@@ -617,7 +617,7 @@ def _covered_by_force(els, e, f_idx, tol=1e-9):
     return bool(np.any((dist < tol * L) & (t > 0) & (t < 1)))
 
 
-def viscous_tips(mesh, domain):
+def viscous_tips(mesh, domain, include_boundaries=False):
     """Ends of viscous interfaces at a truncation: force elements with a viscous side whose end node is
     shared by no other element. A plate over the viscous region transmits its in-plane force without decay
     once relaxed (viscoelastic_theory.md 5.7), so such an end acts as a boundary condition. Returns a list
@@ -632,7 +632,10 @@ def viscous_tips(mesh, domain):
     vid = {(float(x), float(y)): k for k, (x, y) in enumerate(xy)}
     out = []
     viscous = np.isfinite(mesh.rheology["eta_minus"]) | np.isfinite(mesh.rheology["eta_plus"])
-    for e in np.flatnonzero((np.asarray(mesh.labels) == "f") & viscous):
+    bound = np.asarray(mesh.labels) == "f"
+    if include_boundaries and mesh.bc_type is not None:  # also traction / displacement boundaries on viscous material
+        bound |= (np.asarray(mesh.labels) == "s") & np.isin(mesh.bc_type, ("t", "t_local", "u", "u_local")).all(axis=1)
+    for e in np.flatnonzero(bound & viscous):
         for p in ((float(mesh.els.x1[e]), float(mesh.els.y1[e])), (float(mesh.els.x2[e]), float(mesh.els.y2[e]))):
             if deg.get(vid.get(p), 0) == 1:
                 out.append((int(e), p))

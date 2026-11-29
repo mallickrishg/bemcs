@@ -112,15 +112,28 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         # boundary slip elements (traction and displacement conditions, no prescribed slip): a free surface, a
         # wall; their material side carries the states. Prescribed-slip elements on viscous material are faults.
         is_t = (labels == "s") & np.isin(bc, ("t", "t_local", "u", "u_local")).all(axis=1)
-        faults = np.flatnonzero((labels == "s") & ~is_t & (visc[-1] | visc[1]))
-        if len(faults):
-            raise NotImplementedError(f"slip element(s) {faults[:10].tolist()} have a viscous side: faults inside "
-                                      "viscous regions are stage 7 of viscoelastic_theory.md")
+        # faults on viscous material: prescribed-slip elements with a viscous side (note 3.6); their slip rows are
+        # unchanged, their faces carry states and the pressure layer
+        self._is_fault = (labels == "s") & ~is_t & (visc[-1] | visc[1])
+        # a traction element with viscous material on both sides is a free boundary (its properties on both sides
+        # by convention) unless the densities say both sides are material: then it is a crack, not supported
+        if mesh.density is not None:
+            rm_, rp_ = mesh.density["rho_minus"], mesh.density["rho_plus"]
+            cracks = np.flatnonzero(is_t & visc[-1] & visc[1] & (rm_ > 0) & (rp_ > 0))
+            if len(cracks):
+                raise NotImplementedError(f"traction element(s) {cracks[:10].tolist()} have viscous material and density "
+                                          "on both sides (cracks inside viscous material): not implemented; faults with "
+                                          "prescribed slip are")
         from .domain import viscous_tips
-        tips = viscous_tips(mesh, mesh.domain(geometry=geometry, side=side))
+        tips = viscous_tips(mesh, mesh.domain(geometry=geometry, side=side), include_boundaries=True)
         if tips:
-            warnings.warn("viscous interface(s) end at a truncation with no end condition (elements "
-                          f"{[e for e, _ in tips[:4]]}); see TruncatedPlateWarning.", TruncatedPlateWarning, stacklevel=2)
+            warnings.warn(
+                f"the boundary of a viscous region ends at a truncation (elements {[e for e, _ in tips[:4]]}): the "
+                "region is open. A relaxed plate above it transmits its force without decay (TruncatedPlateWarning), "
+                "and the pressure layer of an open region drops its far boundary, which is harmless only when the "
+                "viscous pressure decays faster than 1/r: sources with a net volume (opening slip) or a net load give "
+                "a truncation error that does not vanish (note 3.5a). Close the viscous region where possible.",
+                TruncatedPlateWarning, stacklevel=2)
         kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba)
         self._kw = dict(kw, gravity=self.gravity)
         M, _, rows = _ba.assemble(mesh, _stacklevel=3, gravity=self.gravity, **kw)
@@ -167,6 +180,9 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 m = _material_side(mesh, e, side)
                 sides = [m] if visc[m][e] else []
                 t = "b"  # a boundary point: tractions and/or displacements prescribed per component
+            elif self._is_fault[e]:
+                sides = [s for s in (-1, 1) if visc[s][e]]
+                t = "f"  # a fault face pair: the pressure jumps across it (note 3.6)
             else:
                 sides = []
             if sides:
@@ -186,18 +202,37 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         kel = [k for k in range(n_r) if par[k][3]]
         n_K = len(kel)
         kel_of = {k: j for j, k in enumerate(kel)}
-        n_y = 2 * n_pts + n_r + 3 * n_K
-        it = lambda p: (2 * p, 2 * p + 1)  # noqa: E731
-        ip = lambda k: 2 * n_pts + k  # noqa: E731
-        itK = lambda j: (2 * n_pts + n_r + 2 * j, 2 * n_pts + n_r + 2 * j + 1)  # noqa: E731
-        ipK = lambda j: 2 * n_pts + n_r + 2 * n_K + j  # noqa: E731
+        # traction slots: one traction vector per point, sampled on `side` (for a fault, just off its `side` face:
+        # the fault term and the layers make the reference traction jump there). A fault point also carries the
+        # jump J = t_+ - t_- of the true traction (the gravity fault term), with dJ/dt from the elastic response
+        # only (slip, line forces, the fault term): the other face's traction is t -/+ J. (Independent tractions on
+        # the two faces drift by the interpolation error of the pressure layer's jump, which the fault line force
+        # then amplifies.)
+        slots, slot_of = [], {}
+        for p, (i, e, t, rr) in enumerate(pts):
+            s = side if t == "f" else None
+            slot_of[(p, None)] = len(slots)
+            slots.append((p, s))
+        slot_for = lambda p, s: slot_of[(p, None)]  # noqa: E731
+        n_sl = len(slots)
+        f_pts = [p for p in range(n_pts) if pts[p][2] == "f"]
+        jump_of = {p: j for j, p in enumerate(f_pts)}
+        n_J = 2 * len(f_pts)
+        n_y = 2 * n_sl + n_r + 3 * n_K + n_J
+        it = lambda q: (2 * q, 2 * q + 1)  # noqa: E731  (q: a slot)
+        ip = lambda k: 2 * n_sl + k  # noqa: E731
+        itK = lambda j: (2 * n_sl + n_r + 2 * j, 2 * n_sl + n_r + 2 * j + 1)  # noqa: E731
+        ipK = lambda j: 2 * n_sl + n_r + 2 * n_K + j  # noqa: E731
+        iJ = lambda p: (2 * n_sl + n_r + 3 * n_K + 2 * jump_of[p], 2 * n_sl + n_r + 3 * n_K + 2 * jump_of[p] + 1)  # noqa: E731
 
         # relaxation rates as functions of the state: rho_k (2), pi_k (1); P_k = pi_k / mu_k
         Lrho = np.zeros((2 * n_r, n_y))
         Lpi = np.zeros((n_r, n_y))
         for k, ((p, s, e), (a_m, a_k, tau, on, mu_s)) in enumerate(zip(entries, par)):
             for c in range(2):
-                Lrho[2 * k + c, it(p)[c]] = a_m + a_k
+                Lrho[2 * k + c, it(slot_for(p, s))[c]] = a_m + a_k
+                if p in jump_of and s != side:  # the other face: t + J (side -1) or t - J (side +1)
+                    Lrho[2 * k + c, iJ(p)[c]] = (a_m + a_k) * (1.0 if s > 0 else -1.0)
                 if on:
                     Lrho[2 * k + c, itK(kel_of[k])[c]] = -a_k
             Lpi[k, ip(k)] = a_m + a_k
@@ -231,6 +266,18 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         CT_pl = _rows_from_kernels(mesh, rows, Ue_, Se_, row_type="t", robin=False)
         self._pl = (Ddbl, Dsgl, sub_src)
 
+        # the viscous line force on faults, mu0 (rho_-/mu_- - rho_+/mu_+): zero when the traction is continuous,
+        # non-zero when it jumps (the gravity fault term), on linear ramps along the fault (per rho component)
+        self._fl = self._fault_layer(mesh, pts, entries, mu_k, n_r)
+        A_fl = np.zeros((n_rows, 2 * n_r))
+        if self._fl is not None:
+            Uf, Sf = self._fault_layer_kernels(px, py)
+            Urf = self._fault_layer_kernels(smp["robin_x"], smp["robin_y"])[0] if self.gravity is not None else None
+            A_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf.transpose(0, 2, 1),
+                                      None if Urf is None else Urf.transpose(0, 2, 1))
+            CT_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf.transpose(0, 2, 1), row_type="t",
+                                       robin=False)
+
         # right-hand sides of the rows: R_r maps r = [rho; pi] to the rows
         Rr = np.zeros((n_rows, 3 * n_r))
         by_point_side = {(p, s): k for k, (p, s, e) in enumerate(entries)}
@@ -263,7 +310,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                         proj = np.array([smp["sx"][i], smp["sy"][i]]) if c == 0 else n_vec
                     Rr[r, 2 * k:2 * k + 2] += proj
                     Rr[r, 2 * n_r + k] -= proj @ n_vec
-        Rr = np.hstack([Rr[:, :2 * n_r], Rr[:, 2 * n_r:] - A_pl / mu_k[None, :]])  # minus the pressure layer
+        Rr = np.hstack([Rr[:, :2 * n_r] - A_fl, Rr[:, 2 * n_r:] - A_pl / mu_k[None, :]])  # minus both layers
 
         # prescribed rows (inputs) and the driven resultants
         inp = np.flatnonzero(np.isin(typ, ("s", "u", "u_local", "t", "t_local")))
@@ -284,19 +331,42 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         self._rig_R, self._rig_B = rig[:, :Rr.shape[1]], rig[:, Rr.shape[1]:]
 
         # state sampling: tractions (true, of sigma'), pressures (local law)
-        Ct = np.zeros((2 * n_pts, n_x))
-        Ctpl = np.zeros((2 * n_pts, n_r))
-        St = np.zeros((2 * n_pts, n_y))
-        for p, (i, e, t, rr) in enumerate(pts):
+        Ct = np.zeros((2 * n_sl, n_x))
+        Ctpl = np.zeros((2 * n_sl, n_r))
+        Ctfl = np.zeros((2 * n_sl, 2 * n_r))
+        St = np.zeros((2 * n_sl, n_y))
+        face_slots = [q for q, (p, s) in enumerate(slots) if s is not None]
+        if face_slots:  # fault faces: the traction sampled just off the element on that face
+            fx, fy, fmu = [], [], []
+            for q in face_slots:
+                p, s = slots[q]
+                i, e = pts[p][0], pts[p][1]
+                off = s * dr * smp["L"][i]
+                fx.append(rows["x"][pts[p][3][0]] + off * smp["nx"][i])
+                fy.append(rows["y"][pts[p][3][0]] + off * smp["ny"][i])
+                fmu.append((mesh.mu_minus if s < 0 else mesh.mu_plus)[e])
+            Tx, Tpl, Tfl = self._face_tractions(np.array(fx), np.array(fy), np.array(fmu), [pts[slots[q][0]][0] for q in face_slots],
+                                                smp, Ddbl, Dsgl, sub_src)
+        for q, (p, s) in enumerate(slots):
+            i, e, t, rr = pts[p]
             n_vec = np.array([smp["nx"][i], smp["ny"][i]])
-            for r in rr:  # the two components of the point, global traction (CT uses _row_type "t")
-                c = int(rcomp[r])
-                Ct[2 * p + c] = CT[r]
-                Ctpl[2 * p + c] = CT_pl[r] / mu_k  # per pi_k
-            s_state = side if t == "h" else _material_side(mesh, e, side)
+            if s is None:
+                for r in rr:  # the two components of the point, global traction (CT uses _row_type "t")
+                    c = int(rcomp[r])
+                    Ct[2 * q + c] = CT[r]
+                    Ctpl[2 * q + c] = CT_pl[r] / mu_k  # per pi_k
+                    if self._fl is not None:
+                        Ctfl[2 * q + c] = CT_fl[r]
+                s_state = side if t == "h" else _material_side(mesh, e, side)
+            else:
+                j = face_slots.index(q)
+                Ct[2 * q:2 * q + 2], Ctpl[2 * q:2 * q + 2] = Tx[2 * j:2 * j + 2], Tpl[2 * j:2 * j + 2] / mu_k
+                if Tfl is not None:
+                    Ctfl[2 * q:2 * q + 2] = Tfl[2 * j:2 * j + 2]
+                s_state = s
             k = by_point_side.get((p, s_state))
             if k is not None:
-                St[2 * p:2 * p + 2] = -Lrho[2 * k:2 * k + 2] + np.outer(n_vec, Lpi[k])
+                St[2 * q:2 * q + 2] = -Lrho[2 * k:2 * k + 2] + np.outer(n_vec, Lpi[k])
         Cp = np.zeros((n_r, n_x))
         g_nu = (1 + nu) / (3 * (1 - nu))
         xs_, ys_ = [], []
@@ -308,43 +378,72 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             ys_.append(rows["y"][r0] + off * smp["ny"][i])
         Pk = self._pressure_kernels(np.array(xs_), np.array(ys_))  # (n_r, n_x): reference mean stress
         Cp[:] = (mu_k / self.mu0)[:, None] * Pk
+        Cpfl = np.zeros((n_r, 2 * n_r))
+        if self._fl is not None:  # the fault line force is not a gradient: its pressure enters p_hat
+            _, Sp = self._fault_layer_kernels(np.array(xs_), np.array(ys_))
+            Cpfl = (mu_k / self.mu0)[:, None] * (1 + nu) / 3 * (Sp[:, 0] + Sp[:, 1])
         self._Ct, self._Ctpl, self._St, self._Cp = Ct, Ctpl, St, Cp
+        self._Lrho = Lrho
         MR = self._MinvR @ self._Lam  # x rates per state
         A = np.zeros((n_y, n_y))
-        A[:2 * n_pts] = Ct @ MR + Ctpl @ Lpi + St
-        A[2 * n_pts:2 * n_pts + n_r] = Cp @ MR - g_nu * Lpi
+        A[:2 * n_sl] = Ct @ MR + Ctpl @ Lpi + Ctfl @ Lrho + St
+        A[2 * n_sl:2 * n_sl + n_r] = Cp @ MR + Cpfl @ Lrho - g_nu * Lpi
         for k in kel:
             j = kel_of[k]
             tau = par[k][2]
             p = entries[k][0]
             for c in range(2):
-                A[itK(j)[c], it(p)[c]] = 1 / tau
+                A[itK(j)[c], it(slot_for(p, entries[k][1]))[c]] = 1 / tau
+                if p in jump_of and entries[k][1] != side:
+                    A[itK(j)[c], iJ(p)[c]] = (1.0 if entries[k][1] > 0 else -1.0) / tau
                 A[itK(j)[c], itK(j)[c]] = -1 / tau
             A[ipK(j), ip(k)] = 1 / tau
             A[ipK(j), ipK(j)] = -1 / tau
         G = np.zeros((n_y, Bv.shape[1]))
-        G[:2 * n_pts] = Ct @ self._MinvB
-        G[2 * n_pts:2 * n_pts + n_r] = Cp @ self._MinvB
+        G[:2 * n_sl] = Ct @ self._MinvB
+        G[2 * n_sl:2 * n_sl + n_r] = Cp @ self._MinvB
+        CJ = None
+        if f_pts:  # dJ/dt: the elastic jump of the true traction across each fault point
+            fx, fy, fmu, fi = [], [], [], []
+            for p in f_pts:
+                i, e = pts[p][0], pts[p][1]
+                for s in (-1, 1):
+                    off = s * dr * smp["L"][i]
+                    fx.append(rows["x"][pts[p][3][0]] + off * smp["nx"][i])
+                    fy.append(rows["y"][pts[p][3][0]] + off * smp["ny"][i])
+                    fmu.append((mesh.mu_minus if s < 0 else mesh.mu_plus)[e])
+                    fi.append(i)
+            Tx2 = self._face_tractions(np.array(fx), np.array(fy), np.array(fmu), fi, smp, Ddbl, Dsgl, sub_src)[0]
+            CJ = np.zeros((n_J, n_x))
+            for j in range(len(f_pts)):  # rows 4j..4j+1: face -, 4j+2..4j+3: face +
+                CJ[2 * j:2 * j + 2] = Tx2[4 * j + 2:4 * j + 4] - Tx2[4 * j:4 * j + 2]
+            A[n_y - n_J:] = CJ @ MR
+            G[n_y - n_J:] = CJ @ self._MinvB
+        self._CJ = CJ
         self.A, self.G = A, G
-        self.n_pts, self.n_r, self.n_K, self.n_y = n_pts, n_r, n_K, n_y
-        self.n_p = 2 * n_pts + n_r  # tractions and pressures (the non-Kelvin states)
+        self.n_pts, self.n_slots, self.n_r, self.n_K, self.n_y = n_pts, n_sl, n_r, n_K, n_y
+        self.n_p = 2 * n_sl + n_r  # tractions and pressures (the non-Kelvin states)
         self._Lpi, self._mu_k = Lpi, mu_k
-        kind = ["traction"] * (2 * n_pts) + ["pressure"] * n_r + ["kelvin_traction"] * (2 * n_K) + ["kelvin_pressure"] * n_K
+        kind = (["traction"] * (2 * n_sl) + ["pressure"] * n_r + ["kelvin_traction"] * (2 * n_K) + ["kelvin_pressure"] * n_K
+                + ["fault_jump"] * n_J)
+        sl_p = np.array([p for p, s in slots])
         self.state_info = {
             "kind": np.array(kind),
-            "point": np.r_[np.repeat(np.arange(n_pts), 2), [q[0] for q in entries], np.repeat([entries[k][0] for k in kel], 2),
-                           [entries[k][0] for k in kel]].astype(int),
-            "side": np.r_[np.zeros(2 * n_pts), [q[1] for q in entries], np.repeat([entries[k][1] for k in kel], 2),
-                          [entries[k][1] for k in kel]].astype(int),
-            "component": np.r_[np.tile([0, 1], n_pts), -np.ones(n_r), np.tile([0, 1], n_K), -np.ones(n_K)].astype(int),
-            "element": np.array([pts[p][1] for p in range(n_pts)]),
-            "x": np.array([rows["x"][q[3][0]] for q in pts]), "y": np.array([rows["y"][q[3][0]] for q in pts]),
+            "point": np.r_[np.repeat(sl_p, 2), [q[0] for q in entries], np.repeat([entries[k][0] for k in kel], 2),
+                           [entries[k][0] for k in kel], np.repeat(f_pts, 2)].astype(int),
+            "side": np.r_[np.repeat([s or 0 for p, s in slots], 2), [q[1] for q in entries],
+                          np.repeat([entries[k][1] for k in kel], 2), [entries[k][1] for k in kel],
+                          np.zeros(n_J)].astype(int),
+            "component": np.r_[np.tile([0, 1], n_sl), -np.ones(n_r), np.tile([0, 1], n_K), -np.ones(n_K),
+                               np.tile([0, 1], len(f_pts))].astype(int),
+            "element": np.array([pts[p][1] for p in sl_p]),
+            "x": np.array([rows["x"][pts[p][3][0]] for p in sl_p]), "y": np.array([rows["y"][pts[p][3][0]] for p in sl_p]),
         }
-        self.traction = np.arange(2 * n_pts)
-        self.pressure = np.arange(2 * n_pts, 2 * n_pts + n_r)
-        self.interface = np.flatnonzero(np.repeat([q[2] == "h" for q in pts], 2))
-        self.fault = np.zeros(0, int)
-        self._pts, self._entries = pts, entries
+        self.traction = np.arange(2 * n_sl)
+        self.pressure = np.arange(2 * n_sl, 2 * n_sl + n_r)
+        self.interface = np.flatnonzero(np.repeat([pts[p][2] == "h" for p in sl_p], 2))
+        self.fault = np.flatnonzero(np.repeat([pts[p][2] == "f" for p in sl_p], 2))
+        self._pts, self._entries, self._slots = pts, entries, slots
         self._modes = None
 
     # ------------------------------------------------------------------ construction helpers
@@ -369,6 +468,99 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             P = np.hstack([P, np.column_stack(cols)])
         return P
 
+    def _fault_layer(self, mesh, pts, entries, mu_k, n_r):
+        """The viscous line force on faults: density mu0 (rho_-/mu_- - rho_+/mu_+) at the fault points (the jump of
+        the viscous strain across the fault, without its pressure part, which the pressure layer carries), on
+        linear ramps whose node values average the neighbouring points along the fault. Returns a dict (elements,
+        Fd (2 n_fe ramps, 2 local directions, 2 n_r rho components), sub-mesh) or None without faults."""
+        fe = np.flatnonzero(self._is_fault)
+        if not len(fe):
+            return None
+        els = mesh.els
+        by_ps = {(p, s): k for k, (p, s, e) in enumerate(entries)}
+        pt_of_el = {pts[p][1]: p for p in range(len(pts)) if pts[p][2] == "f"}
+
+        def dens(p):
+            D = np.zeros((2, 2 * n_r))
+            for s, sgn in ((-1, 1.0), (1, -1.0)):
+                k = by_ps.get((p, s))
+                if k is not None:
+                    D[:, 2 * k:2 * k + 2] += sgn * self.mu0 / mu_k[k] * np.eye(2)
+            return D
+        node = lambda e, k: (float(els.x1[e]), float(els.y1[e])) if k == 0 else (float(els.x2[e]), float(els.y2[e]))  # noqa: E731
+        nv = {}
+        for e in fe:
+            if e in pt_of_el:
+                for kk in (0, 1):
+                    nv.setdefault(node(e, kk), []).append(pt_of_el[e])
+        Fd = np.zeros((2 * len(fe), 2, 2 * n_r))
+        for j, e in enumerate(fe):
+            R = els.rot_mats[e]
+            for r_, kk in ((0, 1), (1, 0)):  # ramp 0 = node x2, ramp 1 = node x1
+                ps_ = nv.get(node(e, kk), [])
+                if ps_:
+                    Fd[2 * j + r_] = R.T @ (sum(dens(p) for p in ps_) / len(ps_))  # local (t, n) components
+        sub = _ba.Mesh(_ba._subset_els(els, fe), labels="force", basis={"force": "linear"})
+        return {"elements": fe, "Fd": Fd, "mesh": sub}
+
+    def _fault_layer_kernels(self, x, y):
+        """Displacement (n, 2, 2 n_r) and stress (n, 3, 2 n_r) of the fault line force per rho component."""
+        fl = self._fl
+        U, S, _ = _ba.get_kernels(x, y, fl["mesh"], geometry="planestrain", mu=self.mu0, nu=self.nu,
+                                  use_numba=self._kw["use_numba"])
+        return np.einsum("ofcd,fdr->ocr", U, fl["Fd"]), np.einsum("ofcd,fdr->ocr", S, fl["Fd"])
+
+    def _face_tractions(self, x, y, mu_face, point_idx, smp, Ddbl, Dsgl, sub_src):
+        """True tractions (global components) at points just off a fault face, per unknown of x, per pi_k (to be
+        divided by mu_k) and per rho component (fault line force)."""
+        mesh = self.mesh
+        nx = np.array([smp["nx"][i] for i in point_idx])
+        ny = np.array([smp["ny"][i] for i in point_idx])
+        U, S, _ = _ba.get_kernels(x, y, mesh, geometry="planestrain", mu=self.mu0, nu=self.nu,
+                                  use_numba=self._kw["use_numba"])
+        if self.gravity is not None:
+            add = _ba._fault_term_kernels(mesh, x, y, geometry="planestrain", mu=self.mu0, nu=self.nu,
+                                         g=self.gravity["g"], use_numba=self._kw["use_numba"], side=self.side)
+            if add is not None:
+                S = S + add[1]
+        sxx, syy, sxy = (_ba.kernel_matrix(S[:, :, k:k + 1]) for k in range(3))
+        if self._reactions:
+            ext = [_ba._point_source_fields("planestrain", s_["x"], s_["y"], s_["amplitude"], x, y, self.mu0, self.nu)
+                   for s_ in self._reactions]
+            sxx = np.hstack([sxx, np.column_stack([np.asarray(f["sxx"]) for f in ext])])
+            syy = np.hstack([syy, np.column_stack([np.asarray(f["syy"]) for f in ext])])
+            sxy = np.hstack([sxy, np.column_stack([np.asarray(f["sxy"]) for f in ext])])
+        ratio = (mu_face / self.mu0)[:, None]
+
+        def trac(a, b, c):  # rows 2j, 2j + 1: the x and y components
+            T = np.empty((2 * len(x), a.shape[1]))
+            T[0::2] = ratio * (a * nx[:, None] + c * ny[:, None])
+            T[1::2] = ratio * (c * nx[:, None] + b * ny[:, None])
+            return T
+        Tx = trac(sxx, syy, sxy)
+        _, Spl = _pl.element_kernels_pressure(x, y, sub_src, mu=self.mu0, nu=self.nu)
+        Se = np.einsum("osc,sk->ock", Spl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Spl[..., 1], Dsgl)
+        Tpl = trac(Se[:, 0], Se[:, 1], Se[:, 2])
+        Tfl = None
+        if self._fl is not None:
+            _, Sf = self._fault_layer_kernels(x, y)
+            Tfl = trac(Sf[:, 0], Sf[:, 1], Sf[:, 2])
+        return Tx, Tpl, Tfl
+
+    def _slot_points(self):
+        """(x, y, true-traction modulus ratio, normal x, normal y) where each traction slot is sampled."""
+        smp, out = self.rows["_sample"], []
+        for p, s in self._slots:
+            i, e, t, rr = self._pts[p]
+            x0, y0 = self.rows["x"][rr[0]], self.rows["y"][rr[0]]
+            if s is None:
+                out.append((x0, y0, smp["mu_side"][i] / self.mu0, smp["nx"][i], smp["ny"][i]))
+            else:
+                off = s * self._kw["dr"] * smp["L"][i]
+                mu_s = (self.mesh.mu_minus if s < 0 else self.mesh.mu_plus)[e]
+                out.append((x0 + off * smp["nx"][i], y0 + off * smp["ny"][i], mu_s / self.mu0, smp["nx"][i], smp["ny"][i]))
+        return np.array(out)
+
     def _pressure_layer_densities(self, mesh, rows, pts, entries, visc, is_t, side, dr):
         """Densities of the pressure layer per unit P_k: ([P] ramps, [dP/dn] ramps, source elements)."""
         els = mesh.els
@@ -376,35 +568,20 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         # element sides facing viscous material on surfaces where P jumps
         zone_sides = []
         for e in range(mesh.n_els):
-            if labels[e] == "f":
+            if labels[e] == "f" or self._is_fault[e]:  # interfaces and both faces of faults
                 zone_sides += [(e, s) for s in (-1, 1) if visc[s][e]]
             elif is_t[e]:
                 m = _material_side(mesh, e, side)
                 if visc[m][e]:
                     zone_sides.append((e, m))
-        # zones: connected through shared nodes on the same region side
+        # zones: the element sides facing viscous material in one region of the mesh (P is harmonic in it, with
+        # Dirichlet data on all of its boundary: interfaces, free surfaces, walls and both faces of every fault -
+        # a buried fault shares no node with the rest of the boundary)
         dom = mesh.domain(geometry="planestrain", side=side)
-        key = {}
-        for e, s in zone_sides:
-            key[(e, s)] = dom.region_of.get((e, s), -1)
         node = lambda e, k: (float(els.x1[e]), float(els.y1[e])) if k == 0 else (float(els.x2[e]), float(els.y2[e]))  # noqa: E731
-        parent = {zs: zs for zs in zone_sides}
-
-        def find(a):
-            while parent[a] != a:
-                parent[a] = parent[parent[a]]
-                a = parent[a]
-            return a
-        at = {}
-        for zs in zone_sides:
-            for k in (0, 1):
-                at.setdefault((node(zs[0], k), key[zs]), []).append(zs)
-        for v in at.values():
-            for zs in v[1:]:
-                parent[find(zs)] = find(v[0])
         zones = {}
-        for zs in zone_sides:
-            zones.setdefault(find(zs), []).append(zs)
+        for e, s in zone_sides:
+            zones.setdefault(dom.region_of.get((e, s), -1), []).append((e, s))
         # point values: entry k <-> (point, side); trapezoid amplitudes for force elements
         by_es = {}
         for k, (p, s, e) in enumerate(entries):
@@ -431,19 +608,22 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             m = len(zel)
             Qp = np.zeros((2 * m, len(zk)))
             Qq = np.zeros((2 * m, len(zk)))
-            slip_centre = {}
+            slip_centre = {}  # (element, side) -> column of its point value
             for a, (e, s) in enumerate(zs_list):
                 if (e, s) in by_es and labels[e] == "s":
-                    slip_centre[e] = col[by_es[(e, s)]]
+                    slip_centre[(e, s)] = col[by_es[(e, s)]]
+
+            def group(e, s):  # node values are averaged within a boundary, or within one face of a fault
+                return ("f", s) if self._is_fault[e] else ("b",)
             # node values of P on slip elements: the mean of the centres sharing the node. (At a corner of the zone
             # this carries an O(h) error that the DtN map turns into an O(1) error in dP/dn on the corner elements,
             # and a small positive eigenvalue appears with gravity. Extrapolating along each side removes both but
             # stops the solution converging - the true pressure is not smooth at a corner. Open, note 3.5a.)
             node_vals = {}
             for a, (e, s) in enumerate(zs_list):
-                if labels[e] == "s" and e in slip_centre:
+                if labels[e] == "s" and (e, s) in slip_centre:
                     for kk in (0, 1):
-                        node_vals.setdefault(node(e, kk), []).append(slip_centre[e])
+                        node_vals.setdefault((node(e, kk), group(e, s)), []).append(slip_centre[(e, s)])
             for a, (e, s) in enumerate(zs_list):
                 if labels[e] == "f":
                     j = f_local[e]
@@ -455,13 +635,14 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                     Qq[2 * a:2 * a + 2] = Qp[2 * a:2 * a + 2]
                 else:
                     for r_, kk in ((0, 1), (1, 0)):  # ramp 0 = node x2 (node index 1), ramp 1 = node x1
-                        vals = node_vals.get(node(e, kk), [])
+                        vals = node_vals.get((node(e, kk), group(e, s)), [])
                         for cidx in vals:
                             Qp[2 * a + r_, cidx] += 1.0 / len(vals)
-                    if e in slip_centre:
-                        Qq[2 * a:2 * a + 2, slip_centre[e]] = 1.0
-                    else:  # a tip element (no point): the value of a neighbour
-                        vals = node_vals.get(node(e, 0), []) + node_vals.get(node(e, 1), [])
+                    if (e, s) in slip_centre:
+                        Qq[2 * a:2 * a + 2, slip_centre[(e, s)]] = 1.0
+                    else:  # a tip element (no point): the value of a neighbour on the same face
+                        vals = (node_vals.get((node(e, 0), group(e, s)), [])
+                                + node_vals.get((node(e, 1), group(e, s)), []))
                         if vals:
                             Qq[2 * a:2 * a + 2, vals[0]] = 1.0
             # points moved into the zone
@@ -494,14 +675,19 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             _, b, _ = _ba.assemble(m, background=background, **self._kw)
             _, bt, _ = _ba.assemble(m, background=background, _row_type="t", _robin=False, **self._kw)
         self._bg_tail = None if self.driven is None else self.driven.W @ bt
-        rows_t = np.array([r for (_, _, _, rr) in self._pts for r in sorted(rr, key=lambda q: self.rows["component"][q])])
-        return b, bt[rows_t]
+        sp = self._slot_points()
+        f = background(sp[:, 0], sp[:, 1])
+        sxx, syy, sxy = (np.asarray(f[k], float) * np.ones(len(sp)) for k in ("sxx", "syy", "sxy"))
+        t_bg = np.empty(2 * len(sp))
+        t_bg[0::2] = sp[:, 2] * (sxx * sp[:, 3] + sxy * sp[:, 4])
+        t_bg[1::2] = sp[:, 2] * (sxy * sp[:, 3] + syy * sp[:, 4])
+        return b, -t_bg
 
     def initial_state(self, values=None, background=None):
         """Elastic state: tractions and pressures (of sigma') at the state points for the prescribed data and an
         optional background field; Kelvin states zero."""
         b = self._b(values)
-        t_bg, p_bg, tail_bg = np.zeros(2 * self.n_pts), np.zeros(self.n_r), None
+        t_bg, p_bg, tail_bg = np.zeros(2 * self.n_slots), np.zeros(self.n_r), None
         if background is not None:
             b_bg, bt = self._background_b(background)
             b, t_bg, tail_bg = b + b_bg, -bt, self._bg_tail
@@ -511,19 +697,25 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             p_bg = self._mu_k / self.mu0 * (1 + self.nu) / 3 * (np.asarray(f["sxx"]) + np.asarray(f["syy"]))
         x = self._M_solve(b, self._tail(True, tail_bg))
         y = np.zeros(self.n_y)
-        y[:2 * self.n_pts] = self._Ct @ x + t_bg
-        y[2 * self.n_pts:2 * self.n_pts + self.n_r] = self._Cp @ x + p_bg
+        y[:2 * self.n_slots] = self._Ct @ x + t_bg
+        y[2 * self.n_slots:2 * self.n_slots + self.n_r] = self._Cp @ x + p_bg
+        if self._CJ is not None:  # the traction jump across faults (a uniform background has none)
+            y[self.n_y - self._CJ.shape[0]:] = self._CJ @ x
         return y
 
     def background_rate(self, background):
         raise NotImplementedError("background rates in plane strain: not implemented yet")
 
-    def _layer_displacement(self, x_obs, y_obs, pi):
-        """Displacement of the pressure layer for the relaxation pressures pi (n_r,) or (n_t, n_r)."""
+    def _layer_displacement(self, x_obs, y_obs, pi, rho=None):
+        """Displacement of the pressure layer for the relaxation pressures pi (n_r,) or (n_t, n_r), and of the fault
+        line force for the relaxation tractions rho (2 n_r,) or (n_t, 2 n_r)."""
         Ddbl, Dsgl, sub = self._pl
         U, _ = _pl.element_kernels_pressure(x_obs, y_obs, sub, mu=self.mu0, nu=self.nu)
         P = np.atleast_2d(pi) / self._mu_k[None, :]
         u = np.einsum("osc,sk,tk->toc", U[..., 0], Ddbl, P) + np.einsum("osc,sk,tk->toc", U[..., 1], Dsgl, P)
+        if rho is not None and self._fl is not None:
+            Uf, _ = self._fault_layer_kernels(x_obs, y_obs)
+            u = u + np.einsum("ocr,tr->toc", Uf, np.atleast_2d(rho))
         return u
 
     def _fields(self, xd, x_obs, y_obs, use_numba=None):
@@ -534,7 +726,8 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         """Displacement rate (ux, uy) at the observation points, (n_obs, 2)."""
         f = self._fields(self.xdot(y, v), x_obs, y_obs, use_numba)
         u = np.column_stack([np.ravel(f["ux"]), np.ravel(f["uy"])])
-        return u + self._layer_displacement(x_obs, y_obs, self._Lpi @ np.asarray(y, float))[0]
+        y = np.asarray(y, float)
+        return u + self._layer_displacement(x_obs, y_obs, self._Lpi @ y, self._Lrho @ y)[0]
 
     def displacement_change(self, y0, t, x_obs, y_obs, v=None, use_numba=None):
         """u(t) - u(0) at the observation points, (len(t), n_obs, 2), closed form for constant input rates v."""
@@ -548,7 +741,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         for x in xd:
             g = self._fields(x, x_obs, y_obs, use_numba)
             out.append(np.column_stack([np.ravel(g["ux"]), np.ravel(g["uy"])]))
-        return np.array(out) + self._layer_displacement(x_obs, y_obs, (self._Lpi @ Y.T).T)
+        return np.array(out) + self._layer_displacement(x_obs, y_obs, (self._Lpi @ Y.T).T, (self._Lrho @ Y.T).T)
 
     def elastic_displacement(self, x_obs, y_obs, values=None, background=None, use_numba=None):
         """(ux, uy) of the elastic solution for the prescribed data (the state at t = 0+), (n_obs, 2)."""
@@ -563,7 +756,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         _, Iy = self.asymptote(y0)
         g = self._fields(self._MinvR @ (self._Lam @ Iy), x_obs, y_obs, use_numba)
         u = np.column_stack([np.ravel(g["ux"]), np.ravel(g["uy"])])
-        return u + self._layer_displacement(x_obs, y_obs, self._Lpi @ Iy)[0]
+        return u + self._layer_displacement(x_obs, y_obs, self._Lpi @ Iy, self._Lrho @ Iy)[0]
 
     def state_space(self, *a, **k):
         raise NotImplementedError("state_space in plane strain: not implemented yet")

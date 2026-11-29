@@ -496,6 +496,42 @@ relations of (a).
 
 **(d) Faults in antiplane** have none of this: no pressure, no normal traction (section 2.4).
 
+**(e) With gravity the fault traction jumps,** by the fault term $-\rho g[u_y]\mathbf n$ of section 4.2. The
+two faces then relax differently, and the jump of their viscous strain is an extra line force on the fault,
+$\mu_0(\boldsymbol\rho_-/\mu_- - \boldsymbol\rho_+/\mu_+)$: the jump of $\mathcal V\cdot\mathbf n$ without its pressure
+part, which the pressure layer carries. It is zero when the traction is continuous. Without it, the
+correspondence error of a fault with gravity is 90 to 110 %.
+
+**Built (stage 7)** (`bemcs/viscoelastic_ps.py`, `tests/test_viscoelastic_faults.py`).
+
+- **States.** Prescribed-slip elements with a viscous side are fault points. Each carries a traction
+  vector, sampled just off its `side` face (the fault term and the layers make the reference traction jump
+  there), a pressure and Kelvin states per viscous face, and the jump $J = \mathbf t_+ - \mathbf t_-$. The
+  rate of $J$ comes from the elastic response alone (slip, line forces, the fault term), and the other
+  face's traction is $\mathbf t\mp J$. Independent face tractions drift by the interpolation error of the
+  pressure layer's jump, which the fault line force then amplifies; the jump state avoids that.
+- **Pressure layer on faults.** Both faces are boundary pieces of the zone. Zones are grouped by region,
+  because a buried fault shares no node with the rest of the boundary. Node values of $P$ are averaged
+  within one face.
+- **Checks.**
+  - Correspondence in a uniform Maxwell medium ($\tilde\mu(s)$, $\tilde\nu(s)$ at fixed $K$), first order:
+    planar, opening and curved faults in a full space (with gravity: planar and opening); in a closed
+    tank (with gravity: all three); opening and planar in a clamped disk.
+  - The face law (a), reproduced without being imposed: $[p]$ decays as $e^{-g_\nu\alpha t}$ (Maxwell) and
+    as the 2 by 2 Kelvin system (Burgers), to round-off.
+  - Side independence.
+- **Limits.**
+  - Opening slip in the closed tank without gravity does not converge. Its net volume makes the confined
+    pressure large at the tank's corners, where $\partial_nP$ has the known corner error (section 3.5a); in
+    the clamped disk it converges.
+  - In an open (truncated) viscous region, the pressure layer drops the far boundary. That is harmless only
+    if $P$ decays faster than $1/r$, so opening slip under a truncated free surface drifts; it warns
+    (`TruncatedPlateWarning`).
+  - Traction cracks inside viscous material are refused.
+  - An elastic lid over a viscous half-space, and a faulted plate with gravity, cannot be checked against
+    exact relaxed references: the elastic part and the relaxed fluid need different $\nu$, and the solver
+    has one.
+
 ### 3.7 New kernels (plane strain)
 
 **Basis rule.** Every new layer density is carried by a singularity-free basis, as slip and force are:
@@ -1149,7 +1185,9 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
    C1 and C2 need faults inside viscous regions (stage 7).
 6. ~~**Compressible plane strain:** pressure layer ($H$ kernels). Tests C1 to C3.~~ Merged into stage 5:
    the elastic part is never incompressible ($\nu = 1/2$ would drop the pressure-gradient force).
-7. **Faults inside viscous regions** (section 3.6), with the gravity fault term. Tests C1-local, C2.
+7. ~~**Faults inside viscous regions** (section 3.6), with the gravity fault term.~~ Done (section 3.6 (e) and
+   "Built"; `tests/test_viscoelastic_faults.py`). Open: opening slip at corners and in open regions, cracks,
+   references that need two values of $\nu$.
 8. **Circular domains:** radial $g(r)$, self-gravity, the gravity checks of section 6.2. Tests G5 to G9.
 9. **Operator interface and outputs:** `bemcs.operator`, named blocks, stresses at observation points,
    `reduce`, time-dependent Green's functions.

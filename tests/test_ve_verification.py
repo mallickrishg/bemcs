@@ -82,7 +82,7 @@ def _resolvent(ve, y0, s, xo, yo):
     if ve.geometry == "antiplane":
         return s * Ly, np.ravel(f["uz"])
     du = np.column_stack([np.ravel(f["ux"]), np.ravel(f["uy"])])
-    return s * Ly, du + ve._layer_displacement(xo, yo, ve._Lpi @ Ly)[0]
+    return s * Ly, du + ve._layer_displacement(xo, yo, ve._Lpi @ Ly, ve._Lrho @ Ly)[0]
 
 
 # ----------------------------------------------------------------------------

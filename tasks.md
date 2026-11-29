@@ -1519,7 +1519,16 @@ examples and docs wait until the whole VE + gravity framework is built.
    sampled), the missing neglected-term statement. Tried and reverted: extrapolating P to corner nodes removes the
    corner eigenvalue but stops convergence (the pressure is not smooth at corners) - open.
 5. ~~Compressible plane strain: pressure layer (`H` kernels).~~ Merged into item 4.
-6. Faults inside viscous regions: pressure jump, fault-normal traction, DtN where `[dp/dn] != 0`.
+6. ~~Faults inside viscous regions: pressure jump, fault-normal traction, DtN where `[dp/dn] != 0`.~~ Done (2026-11-29,
+   note 3.6 (e) / Built, `tests/test_viscoelastic_faults.py`): fault points with a traction (sampled on the `side`
+   face), per-face pressure / Kelvin states and the traction jump J (elastic rate only); the pressure layer on both
+   faces, zones grouped by region, node values per face; the viscous line force mu0 (rho_-/mu_- - rho_+/mu_+) on faults
+   (needed with gravity: 90-110 % error without it). Correspondence (uniform Maxwell, resolvent vs solve with mu~, nu~)
+   converges first order for planar / opening / curved faults in a full space, a closed tank and a clamped disk, with
+   and without gravity; the face law [p] ~ exp(-g_nu alpha t) (Burgers: 2 by 2) to round-off; side independence.
+   Found: independent face tractions drift (pressure-layer interpolation x fault line force) - replaced by the jump
+   state. Open: opening slip at tank corners (corner dP/dn error) and in open regions (P ~ 1/r, warns), traction
+   cracks in viscous material (refused), references needing two nu values.
 7. Circular domains: radial g(r), self-gravity (log single layer = antiplane force kernel), gravity checks.
 8. `bemcs.operator` (one entry point for elastic and VE), named input/state blocks, stresses at observation points,
    `reduce`, time-dependent Green's functions.
