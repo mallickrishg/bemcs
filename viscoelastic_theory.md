@@ -329,11 +329,12 @@ potential form. The kernel obeys $\nabla'^2H_i = \partial G_{ik}/\partial x_k'$ 
 $\nabla^2(x_i\ln r) = 2x_i/r^2$). Stresses follow from $\sigma_{ij} = 2\mu_0\partial_i\partial_j\Phi + \lambda_0\theta\delta_{ij}$,
 which has $1/r$ and (for the double layer) hypersingular terms, handled like the existing slip kernels.
 
-**Incompressible limit.** $H_i$ carries the factor $1-2\nu$, so at $\nu = 1/2$ the pressure layer is
-expected to vanish (a gradient force is absorbed by the pressure), and $g_\nu = 1$. The pressure states
-remain (they enter the traction). This makes $\nu = 1/2$ the simplest first plane-strain stage, and the
-stage where the gravity law of section 4 is exact. To verify: the elastic kernels are finite at
-$\nu = 1/2$ (no division by $1-2\nu$), or use $\nu = 0.4999$.
+**Compressible elastic, incompressible viscous.** The elastic response keeps its bulk modulus
+($\nu < 1/2$); only the viscous flow is incompressible, because the viscous strain is deviatoric. That
+is why the viscous source has a pressure-gradient part: the extra body force $\mu_0\nabla\mathcal P$
+carried by the pressure layer above. $H_i$ carries the factor $1-2\nu$, so the layer would vanish in the
+limit $\nu \to 1/2$, but that limit drops exactly the term the model needs and is **not** a target. The
+first plane-strain viscoelastic stage therefore has both the pressure states and the pressure layer.
 
 ### 3.4 Interface and traction rows
 
@@ -509,8 +510,8 @@ $$
 $$
 
 the equation becomes $\nabla\cdot\sigma' = -\rho_0 g(\nabla\cdot\mathbf u)\hat{\mathbf e}$. The right side is
-dropped (section 4.6): it is zero for $\nu = 1/2$, and its relative size is $\rho_0 gL/K$ otherwise, which
-does not grow as a viscous region relaxes because $K$ does not relax. Then $\sigma'$ obeys the ordinary
+dropped (section 4.6): its relative size is $\rho_0 gL/K$, which does not grow as a viscous region relaxes
+because $K$ does not relax (the elastic part stays compressible, section 3.3). Then $\sigma'$ obeys the ordinary
 equations of each region, and **every meshed surface** carries one law, from $[\tau\cdot\mathbf n] = 0$:
 
 $$
@@ -654,7 +655,8 @@ u = 1/2$.
 ### 4.6 What is neglected
 
 - **Interior compressibility terms:** the force $\rho_0g(\nabla\cdot\mathbf u)\hat{\mathbf e}$ and the interior
-  mass $-\rho_0\nabla\cdot\mathbf u$, of relative size $\rho_0gL/K$; exact for $\nu = 1/2$. If needed later,
+  mass $-\rho_0\nabla\cdot\mathbf u$, of relative size $\rho_0gL/K$ (the elastic part is compressible, so
+  they are small but not zero). If needed later,
   the dilatation is harmonic in each uniform region, and Green's identity with $W = r^2(\ln r-1)/4$
   ($\nabla^2W = \ln r$) moves them to the boundaries, like the pressure layer.
 - **Density gradients inside a region:** a volume source; density is piecewise constant, like $\mu$.
@@ -1093,9 +1095,11 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
 4. ~~**Plane strain elastic plus gravity, flat domains:** density input, Robin rows, the fault term. No
    viscosity. Tests G1.~~ Done (section 4.5, `tests/test_gravity.py`): Robin rows, density-interface rows,
    the fault term, physical stresses, gauge modes under gravity, `GravityGeometryWarning`.
-5. **Plane strain viscoelastic, incompressible** ($\nu = 1/2$): pressure states, no pressure-layer kernels
-   expected; gravity exact. Tests G2 to G4, C1 analogues.
-6. **Compressible plane strain:** pressure layer ($H$ kernels). Tests C1 to C3.
+5. **Plane strain viscoelastic:** compressible elastic response ($\nu < 1/2$), incompressible viscous flow:
+   pressure states and the pressure layer ($H$ kernels, section 3.3), on singularity-free bases (section
+   3.7). Tests G2 to G4, C1 to C3.
+6. ~~**Compressible plane strain:** pressure layer ($H$ kernels). Tests C1 to C3.~~ Merged into stage 5:
+   the elastic part is never incompressible ($\nu = 1/2$ would drop the pressure-gradient force).
 7. **Faults inside viscous regions** (section 3.6), with the gravity fault term. Tests C1-local, C2.
 8. **Circular domains:** radial $g(r)$, self-gravity, the gravity checks of section 6.2. Tests G5 to G9.
 9. **Operator interface and outputs:** `bemcs.operator`, named blocks, stresses at observation points,
@@ -1142,9 +1146,8 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
     relaxation rates, with either sign: +0.023 and +0.011 for 32 and 64 elements, a slow spurious growth.
     It converges like the inclusion eigenvalues. A long integration under a constant load needs a fine
     enough mesh.
-13. **Incompressible kernels.** Stage 5 assumes $\nu = 1/2$, but the plane-strain kernels reject it (the
-    gravity checks use 0.49). They need an incompressible form, or a check that the $\nu \to 1/2$ limit is
-    smooth at the required accuracy.
+13. ~~**Incompressible kernels.**~~ Not needed: the elastic part is compressible ($\nu < 1/2$) and only the
+    viscous flow is incompressible (section 3.3). The kernels' rejection of $\nu = 1/2$ is correct.
 
 ---
 
@@ -1202,7 +1205,7 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 - ~~**Convergence** in $h$ and $L$ (antiplane).~~ Done.
 - **Plane-strain unit tests:** the pressure layer against direct quadrature for a prescribed harmonic
   $\mathcal{P}$; the DtN map on harmonic polynomials; the $H$ kernels against quadrature of $r_i\ln r$; the
-  local law against volume quadrature; the kernels at $\nu = 1/2$.
+  local law against volume quadrature.
 
 ### 9.5 Coupling tests
 
@@ -1220,17 +1223,19 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 ### 9.6 Gravity
 
 - ~~**G1, flat elastic surface load**~~ $q\cos kx$ (localized load, Fourier-integral reference):
-  $u_y = -q/(\mu k/(1-\nu) + \rho g)$. Exact for $\nu = 1/2$; for $\nu < 1/2$ it is the reference of the
-  approximated system (section 4.6).
-- **G2, Maxwell half-space** ($\nu = 1/2$): one eigenvalue per wavenumber, $-\rho g\alpha/(2\mu k + \rho g)$,
-  which tends to Haskell's $-\rho g/(2\eta k)$ in the viscous limit; relaxed limit $-q/(\rho g)$.
+  $u_y = -q/(\mu k/(1-\nu) + \rho g)$, the reference of the approximated system (section 4.6).
+- **G2, Maxwell half-space** (compressible elastic, incompressible viscous): one relaxation per wavenumber,
+  from the correspondence principle with the bulk modulus held fixed and a Maxwell shear modulus (Laplace
+  domain, Talbot inversion); relaxed limit $-q/(\rho g)$. The closed form $-\rho g\alpha/(2\mu k + \rho g)$,
+  tending to Haskell's $-\rho g/(2\eta k)$, holds for an incompressible elastic part, so it is only a
+  qualitative check here.
 - **G3, relaxed end member:** an elastic plate on an inviscid fluid with buoyancy. The eigen-asymptote
   equals the one-step elastic-gravitational solve with the half-space modulus $\to0$ (an identity), and a
   thin plate matches flexure on a fluid foundation.
 - **G4, elastic plate over a Maxwell half-space with gravity**, dip slip and surface load: 2-D Fourier
   propagator, correspondence principle, Talbot inversion; convergence in $L$ (expected faster than
   without gravity).
-- **G5, uniform incompressible disk, degree-$n$ surface load:** $u_r = q/(k_n + \rho g(R)(1-1/n))$, with
+- **G5, uniform elastic disk ($\nu < 1/2$), degree-$n$ surface load:** $u_r = q/(k_n + \rho g(R)(1-1/n))$, with
   $k_n$ from the Michell solution; without self-gravity the factor is 1. Degree 1 is a rigid translation
   (removed by the gauge rows).
 - **G6, Maxwell disk:** correspondence and Talbot; relaxed limit $q/(\rho g(1-1/n))$ for $n\ge2$.

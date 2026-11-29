@@ -1498,10 +1498,11 @@ examples and docs wait until the whole VE + gravity framework is built.
    clamped bottom) with a density interface against a Fourier propagator, first order (8.6e-3 at h = 0.05; the
    junction error of the elastic tank); fault term: tau.n continuous to 7e-5. Found: flat gravity needs level density
    boundaries (hydrostatic background) - bare interface tips and steep free density boundaries are not hydrostatic
-   and drift (`GravityGeometryWarning`); a closed light lens converges as 1/L in the mesh extent. The kernels reject
-   nu = 1/2 (note open question 13, needed by stage 5).
-4. Plane strain VE, incompressible (nu = 1/2): pressure states, no pressure layer expected.
-5. Compressible plane strain: pressure layer (`H` kernels); inclusion test needs `nu_i != nu_m`.
+   and drift (`GravityGeometryWarning`); a closed light lens converges as 1/L in the mesh extent.
+4. Plane strain VE: compressible elastic part (nu < 1/2), incompressible viscous flow (deviatoric viscous strain), so
+   pressure states and the pressure layer (`H` kernels, the pressure-gradient body force) from the start, on
+   singularity-free bases. Decision (2026-11-29, user): no nu = 1/2 stage - the elastic part is never incompressible.
+5. ~~Compressible plane strain: pressure layer (`H` kernels).~~ Merged into item 4.
 6. Faults inside viscous regions: pressure jump, fault-normal traction, DtN where `[dp/dn] != 0`.
 7. Circular domains: radial g(r), self-gravity (log single layer = antiplane force kernel), gravity checks.
 8. `bemcs.operator` (one entry point for elastic and VE), named input/state blocks, stresses at observation points,
