@@ -100,7 +100,20 @@ $$
 and with $K$ unchanged, $\tilde\nu(s)$ follows from $K$ and $\tilde\mu(s)$. For Maxwell this reduces to
 $\mu s/(s+\alpha)$. The creep function is $J(t) = 1/\mu + t/\eta_M + (1-e^{-t/\tau_K})/\mu_K$.
 
-**States.** All states are the *total* current fields, including any ambient stress.
+**Reference state: changes, not absolute values.** Absolute stresses in the Earth are poorly known, so
+the default model needs none. The reference state is hydrostatic and fully relaxed: zero deviatoric
+stress in viscous regions. The states are **changes** from it, caused by the user's slip, loads and
+boundary data. Absolute values enter in only two places, both optional:
+
+- **A background deviatoric stress in a viscous region** relaxes, so it drives flow. A poorly known
+  background therefore biases the result, and the default is none (`initial_state(..., background=)`
+  takes one when it is known).
+- **The fault law** may need absolute normal stress (rate-and-state friction). That background is a
+  constant in the user's right-hand side; `bemcs` supplies only the changes.
+
+In elastic regions a background stress has no effect on the linear response. Gravity needs only the
+densities and $g$, not absolute stresses (section 4). Terms of the form background stress times strain are
+dropped (section 4.6).
 
 ---
 
@@ -581,9 +594,14 @@ $$
   ($\nabla^2W = \ln r$) moves them to the boundaries, like the pressure layer.
 - **Density gradients inside a region:** a volume source; density is piecewise constant, like $\mu$.
 - **Non-hydrostatic prestress.**
-- **Lithostatic prestress at slipping faults:** the Lagrangian traction balance across a fault picks up
-  terms of order $p_0\partial_\ell s$, which can be as large as $\rho_0gs_g$ when the depth is comparable to
-  the fault length (open question 8.7).
+- **Background stress times strain:** for example the lithostatic pressure $p_0$ acting on the different
+  stretching of the two faces of a slipping fault, a traction mismatch of order $p_0\partial_\ell s$. It can
+  be as large as the fault gravity term $\rho_0gs_g$ when the depth is comparable to the fault length, but
+  it needs the absolute background stress, which is rarely known (section 1, reference state). It is
+  dropped by default; an optional prestress term would be added only for users who supply the background.
+
+The buoyancy terms that are kept need only densities and $g$: they are the change of the hydrostatic
+reference with displacement, not an absolute stress.
 - **Self-gravity in flat domains** (section 4.3).
 
 ---
@@ -629,8 +647,8 @@ observables are linear outputs of the state.*
 of the dynamics: the operator is purely the homogeneous problem. They are **not** negligible: they enter
 through $\mathbf y(0)$, the elastic response to all initial data. A traction held on a viscous boundary,
 or stress stored in a viscous region at $t = 0$, keeps driving creep, and $\mathbf A$ relaxes it from
-$\mathbf y(0)$. Absolute stress for a fault law is a background (tectonic prestress, lithostatic normal
-stress) plus $\mathbf y$; the background is the user's constant.
+$\mathbf y(0)$. The states are changes from the relaxed reference (section 1); if the fault law needs
+absolute stress, the user adds a constant background to $\mathbf y_f$ in their right-hand side.
 
 **What each row type contributes.**
 
@@ -811,8 +829,25 @@ physics, not topology.
     automatically, so no pseudo-inverse threshold is involved;
   - a compatibility check: the prescribed tractions (and loads) must have zero net force (antiplane: zero
     integral of $t$) and, in plane strain, zero net torque; `bemcs` warns with the net values.
-- **Cavities:** gauge rows; whether the double-layer representation also requires compatible data on the
-  loop is to be verified (open question 8.10).
+- **Cavities:** gauge rows, and the loads on the loop must have zero net force and (plane strain) zero
+  net torque. Physically a cavity can carry any load, but the slip (double-layer) representation cannot:
+  its far field has no point-force or point-rotation part. Checked with a circular hole in an infinite
+  medium:
+  - self-equilibrated loads (antiplane $\sin\theta$ traction, plane-strain pressure) converge first order;
+  - a net force fails in both geometries, with relative system residual 1 and no warning;
+  - a net torque (plane strain) is worse: the residual is $10^{-12}$, but the solve excites the discrete
+    rotation mode with an amplitude growing like $n$, and the stress outside the hole is zero instead of
+    $a^2/r^2$.
+
+  The discrete rotation mode is not exactly null: its singular value falls like the element size
+  (0.019, 0.0096, 0.0048 for 64, 128, 256 elements), while the two translations are null to round-off.
+  So null modes must be found from the topology, not from a numerical threshold.
+
+  Two remedies: warn when the net force or torque on a traction-only loop is not zero (any loop, cavity
+  or free body), and, for cavities, complete the representation with a point force (antiplane: one; plane
+  strain: two forces and a point rotation) at a point inside the cavity, with the gauge rows fixing their
+  amplitudes. A free body has no solution under a net load, so it only gets the warning. `solve` should
+  also warn when the relative residual of its least-squares fallback is not small.
 - **Gravity in plane strain:**
   - flat gravity on a bounded region resists only vertical translation; the other modes stay gauged;
   - radial gravity without self-gravity resists both translations (unphysically for a free body), and
@@ -889,15 +924,15 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
 6. **Nonlinear (power-law) bulk rheology** breaks the boundary-only reduction (the effective $\eta$ varies in
    space), so it is out of scope; localized power-law shear zones can be meshed as faults with a
    user law $v = A\tau^n$.
-7. **Lithostatic prestress at slipping faults** (section 4.6): whether the $p_0\partial_\ell s$ terms belong
-   in the fault traction balance at the order kept here.
+7. **Optional prestress terms** (section 4.6): if a user supplies an absolute background, how large the
+   dropped background-times-strain terms are in practice (for example $p_0\partial_\ell s$ at faults inside
+   relaxed regions), to decide whether an option is worth offering.
 8. **Degree-1 gauge** in circular domains: which boundary carries the gauge rows by default, and how the
    choice shows in outputs (displacements relative to the centre of mass or to the outer surface).
 9. **Water layers:** an ocean as a density outside the free surface is a static load approximation; a
    meshed fluid layer is not planned.
-10. **Cavities and compatibility:** whether a traction-only loop with void inside, represented by
-    displacement discontinuities alone, also needs zero net force and torque in its data (a double layer
-    carries no net force).
+10. **Cavity completion sources:** where to place the interior point sources (the centroid is enough for
+    a convex cavity; a non-convex one needs a point inside), and how they interact with the gravity rows.
 
 ---
 
@@ -1002,7 +1037,10 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
 - **D2, gauge rows:** a free disk under self-equilibrated traction, in both geometries: the gauged solve
   equals the pseudo-inverse solve up to a rigid motion, with a well-conditioned matrix; stresses do not
   depend on the gauge.
-- **D3, compatibility:** a net force (or torque) on a traction-only region warns with the net values.
+- **D3, compatibility:** a net force (or torque) on a traction-only loop warns with the net values; a
+  cavity with completion sources reproduces the exact fields of a uniform wall traction (antiplane
+  $u = (ta/\mu)\ln r$) and of a uniform tangential traction (plane strain, $\sigma_{r\theta} = \tau a^2/r^2$),
+  which today fail silently.
 - **D4, viscoelastic and gravity:** the relaxation of a free Maxwell disk is gauge-independent; with radial
   gravity the null-mode counts follow section 6.2 (rotation only without self-gravity, three with it).
 
