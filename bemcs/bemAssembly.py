@@ -1695,7 +1695,51 @@ def trapezoid_connectivity(els, breaks=None, tol=1e-9):
                     rows.append((seg[-1],) * 3)
             for m in _segment_middles(len(seg), from_end=break_end and not break_start):
                 rows.append((seg[m - 1], seg[m], seg[m + 1]))
-    return np.array(rows, dtype=int).reshape(-1, 3)
+    return np.array(_cover_pinned_nodes(els, rows, is_break), dtype=int).reshape(-1, 3)
+
+
+def _cover_pinned_nodes(els, rows, is_break):
+    """Add a node hat [a, a, b] at an interior node (two force elements, not a break, next to a break or on a
+    closed loop) where no patch is non-zero: the stride-2 trapezoids leave one in a segment between two breaks with an even number of
+    elements, and in a closed loop with an odd number. A trapezoid is non-zero at the nodes of its middle
+    element, a half-hat at its free node. The hat is collocated at the centre of whichever of a, b is no
+    patch's centre. Without it the force is pinned to zero there (PinnedForceWarning), which costs a few per
+    cent elastically and, in a viscoelastic operator, breaks a plate's long-time support."""
+    def nodes(e):
+        return ((float(els.x1[e]), float(els.y1[e])), (float(els.x2[e]), float(els.y2[e])))
+    at = {}
+    for e in range(len(els.x_centers)):
+        for q in nodes(e):
+            at.setdefault(q, []).append(e)
+    covered = set()
+    for a, b, c in rows:
+        if a == b == c:
+            na = nodes(a)
+            covered.update(q for q in na if len(at[q]) == 1 or is_break(*q))
+        else:
+            covered.update(nodes(b))
+    centres = {int(r[1]) for r in rows}
+    out = [tuple(int(v) for v in r) for r in rows]
+    closed_els = {int(e) for chain, closed in _chains(els) if closed for e in chain}
+
+    def other(e, q):
+        n1, n2 = nodes(e)
+        return n2 if n1 == q else n1
+    for q, es in at.items():
+        if len(es) != 2 or q in covered or is_break(*q):
+            continue
+        a, b = es
+        # as `_warn_pinned_force_nodes`: next to a break, or on a closed loop. Next to a tapered chain tip the
+        # zero is intended (and a hat there destabilizes a truncated viscous plate)
+        if not (is_break(*other(a, q)) or is_break(*other(b, q)) or (a in closed_els and b in closed_els)):
+            continue
+        if a in centres and b in centres:
+            continue  # nothing free to collocate at: stays pinned (PinnedForceWarning)
+        if a in centres:
+            a, b = b, a
+        out.append((a, a, b))
+        centres.add(a)
+    return out
 
 
 def force_open_ends(els, labels, bc_type=None, tol=1e-9):
@@ -1943,6 +1987,9 @@ def trapezoid_coefficients(els, connectivity=None, *, geometry, breaks=None, tol
     Each trapezoid has unit force (t or n in plane strain, local frame of the middle
     element) at both nodes of its middle element, zero force at the two open ends
     of the patch, and continuous force (global frame) at the two internal nodes.
+    A row [a, a, b] is a node hat: unit force at the node elements a and b share, zero at their other
+    nodes, collocated at a's centre (`trapezoid_connectivity` adds one where the trapezoids would leave
+    an interior node uncovered).
     A row [e, e, e] is an open-end patch: a half-hat on element e alone, unit force
     at e's free node and zero at its other node, collocated at e's centre. The free
     node is the one that is a chain tip (no other force element uses it) or lies on
@@ -1982,6 +2029,21 @@ def trapezoid_coefficients(els, connectivity=None, *, geometry, breaks=None, tol
 
     T = np.zeros((n_els * 2, pe, n_p, pe))
     for p in range(n_p):
+        if conn[p, 0] == conn[p, 1] != conn[p, 2]:  # node hat: unit force at the node a and b share
+            a, b = int(conn[p, 0]), int(conn[p, 2])
+            ends_a = ((float(els.x1[a]), float(els.y1[a])), (float(els.x2[a]), float(els.y2[a])))
+            ends_b = ((float(els.x1[b]), float(els.y1[b])), (float(els.x2[b]), float(els.y2[b])))
+            shared = [q for q in ends_a if q in ends_b]
+            if len(shared) != 1:
+                raise ValueError(f"node hat [{a}, {a}, {b}]: elements {a} and {b} must share exactly one node")
+            ka = 0 if shared[0] == ends_a[1] else 1  # ramp 0 is 1 at the end node (x2, y2)
+            kb = 0 if shared[0] == ends_b[1] else 1
+            T[2 * a + ka, :, p, :] = np.eye(pe)  # local frame of a
+            if pe == 1:
+                T[2 * b + kb, :, p, :] = 1.0
+            else:  # the same global force, in the local frame of b
+                T[2 * b + kb, :, p, :] = np.asarray(els.rot_mats[b]).T @ np.asarray(els.rot_mats[a])
+            continue
         if conn[p, 0] == conn[p, 1] == conn[p, 2]:  # open-end patch: half-hat at the free node
             e = int(conn[p, 0])
             start_tip, end_tip = free(els.x1[e], els.y1[e]), free(els.x2[e], els.y2[e])
@@ -4167,18 +4229,19 @@ def _check_gravity(gravity, geometry, mesh):
     if "kind" in gravity:  # already checked
         return gravity
     if "center" not in gravity:
-        unknown = set(gravity) - {"g"}
+        unknown = set(gravity) - {"g", "gauge_length"}
         if unknown:
-            raise ValueError(f"flat gravity takes 'g' only (along -y), got {sorted(unknown)}; circular gravity needs "
-                             "'center' (and optionally 'self_gravity', 'G')")
+            raise ValueError(f"flat gravity takes 'g' (and 'gauge_length') only, along -y; got {sorted(unknown)}; "
+                             "circular gravity needs 'center' (and optionally 'self_gravity', 'G')")
         g = gravity.get("g", np.nan)
         g = float(g) if not isinstance(g, str) and not callable(g) else np.nan
         if not (np.isfinite(g) and g > 0):
             raise ValueError("flat gravity needs 'g' > 0 (the acceleration, along -y)")
-        return {"kind": "flat", "g": g}
-    unknown = set(gravity) - {"center", "g", "self_gravity", "G"}
+        return {"kind": "flat", "g": g, "gauge_length": _gauge_length(mesh, gravity.get("gauge_length"))}
+    unknown = set(gravity) - {"center", "g", "self_gravity", "G", "gauge_length"}
     if unknown:
-        raise ValueError(f"circular gravity keys: 'center', 'g', 'self_gravity', 'G'; got {sorted(unknown)}")
+        raise ValueError(f"circular gravity keys: 'center', 'g', 'self_gravity', 'G', 'gauge_length'; got "
+                         f"{sorted(unknown)}")
     xc, yc = (float(v) for v in gravity["center"])
     g = gravity.get("g", "self")
     self_gravity = bool(gravity.get("self_gravity", False))
@@ -4196,7 +4259,75 @@ def _check_gravity(gravity, geometry, mesh):
         if not (np.isfinite(g0) and g0 > 0):
             raise ValueError("circular gravity needs 'g' > 0 (towards the centre), a callable or \"self\"")
         gfun = lambda r, g0=g0: np.full(np.shape(r), g0)  # noqa: E731
-    return {"kind": "radial", "center": (xc, yc), "g": g, "gfun": gfun, "self_gravity": self_gravity, "G": G}
+    return {"kind": "radial", "center": (xc, yc), "g": g, "gfun": gfun, "self_gravity": self_gravity, "G": G,
+            "gauge_length": _gauge_length(mesh, gravity.get("gauge_length"))}
+
+
+def _mesh_extent(mesh):
+    """(centre x, centre y, diameter) of the bounding box of the mesh nodes."""
+    els = mesh.els
+    x, y = np.r_[els.x1, els.x2], np.r_[els.y1, els.y2]
+    return 0.5 * (x.min() + x.max()), 0.5 * (y.min() + y.max()), float(np.hypot(np.ptp(x), np.ptp(y)))
+
+
+def _gauge_length(mesh, value):
+    r"""Reference length r0 of the logarithm in displacement kernels with gravity (default 10 x the mesh
+    diameter). A source with a net force (or an edge dislocation) has u = a ln r + O(1) far away, defined up to
+    a constant; gravity reads absolute displacements (Robin rows, self-gravity), and with the mesh unit as
+    reference a truncated mesh gets a spurious growing mode (a downward net force lifts the surface beyond
+    r = 1 and the buoyancy feeds it back). Stable once r0 is above about a quarter of the mesh extent."""
+    if value is None:
+        return 10.0 * _mesh_extent(mesh)[2]
+    value = float(value)
+    if not (np.isfinite(value) and value > 0):
+        raise ValueError("'gauge_length' must be > 0")
+    return value
+
+
+def _scaled_els(els, s):
+    out = _core.initialize_els()
+    out.x1, out.y1, out.x2, out.y2 = (s * np.asarray(v, float) for v in (els.x1, els.y1, els.x2, els.y2))
+    _core.standardize_els_geometry(out, reorder=False)
+    return out
+
+
+def _log_gauge(kernel_u, mesh, r0, p, s=4.0):
+    """The shift ln(r0) a_j of every displacement column, a_j the coefficient of ln r in its far field.
+
+    Kernels lose precision far from the mesh (cancellation in the slip and layer formulas), so a_j comes from
+    scaling instead: every source family is homogeneous, U_s(s x) = s^p (U(x) + a ln s) for the geometry scaled
+    by s (p = 0 for slip, whose displacement does not scale; p = 1 for force densities and the pressure
+    layer). kernel_u(x, y, s) gives the displacements (n_pts, n_cols, ...) of the geometry scaled by s; p is a
+    per-column array broadcast against them. Subtract the result from the kernels: ln r -> ln(r / r0)."""
+    cx, cy, D = _mesh_extent(mesh)
+    x = cx + D * np.array([0.37, -0.29, 0.61])  # a few points near the mesh, off its elements
+    y = cy + D * np.array([0.53, 0.47, -0.41])
+    U1, Us = kernel_u(x, y, 1.0), kernel_u(s * x, s * y, s)
+    a = (Us / s ** p - U1) / np.log(s)
+    return np.log(r0) * np.median(a, axis=0)
+
+
+def _gauged_kernels(mesh, gravity, geometry, mu, nu, use_numba):
+    """Cached gauge shift of `get_kernels` displacements for a mesh under gravity (None without)."""
+    if gravity is None:
+        return None
+    key = ("log_gauge", geometry, float(mu), float(nu), gravity["gauge_length"])
+    if key not in mesh._cache:
+        kinds = mesh.kinds
+        conn = {k: mesh.patch_connectivity(k) for k in kinds if mesh.basis[k] in _PATCH_BASES}
+        lab = np.asarray(mesh.labels)
+        scaled = {}
+
+        def kernel_u(x, y, s):
+            if s not in scaled:
+                scaled[s] = mesh if s == 1.0 else Mesh(_scaled_els(mesh.els, s), labels=lab, basis=dict(mesh.basis),
+                                                     connectivity=conn, bc_type=mesh.bc_type)
+            return get_kernels(x, y, scaled[s], geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)[0]
+        pe = 1 if geometry == "antiplane" else 2
+        p = np.concatenate([np.full(mesh.n_src(k), 0.0 if k == "slip" else 1.0) for k in kinds])
+        p = p.reshape((1, -1) + (1,) * (2 if pe == 2 else 1))
+        mesh._cache[key] = _log_gauge(kernel_u, mesh, gravity["gauge_length"], p)
+    return mesh._cache[key]
 
 
 def _self_gravity_profile(mesh, xc, yc, G, n_r=2000, n_rays=8):
@@ -4315,6 +4446,30 @@ class GravityGeometryWarning(UserWarning):
     hydrostatic, and the solution near them (and, through the truncation, far from them) reflects that
     inconsistent background. Close density interfaces on other elements (a wall, the free surface) and keep
     density boundaries level, or support steep ones with a normal displacement condition."""
+
+
+class GravityInstabilityWarning(GravityGeometryWarning):
+    """A density surface with the denser material above it (flat: over the -y side; circular: outside): an
+    inverted density step, Rayleigh-Taylor unstable. Elastic solves are fine, but once a viscous region next to
+    it relaxes the step overturns: a viscoelastic operator grows there, and that growth is physical."""
+
+
+def _warn_inverted_density(mesh, gravity, stacklevel):
+    """GravityInstabilityWarning for density surfaces whose upper (outer) side is denser; True if any."""
+    rm, rp = np.asarray(mesh.density["rho_minus"], float), np.asarray(mesh.density["rho_plus"], float)
+    els = mesh.els
+    _, ex, ey = _gravity_field(gravity, els.x_centers, els.y_centers)
+    ne = ex * np.asarray(els.x_normals) + ey * np.asarray(els.y_normals)
+    up, low = np.where(ne > 0, rp, rm), np.where(ne > 0, rm, rp)  # the side the normal points to is "up"
+    _, robin, _, drho = _gravity_roles(mesh)
+    free = (drho != 0) | (robin != 0)  # surfaces that move with the density step (held boundaries cannot overturn)
+    bad = np.flatnonzero(free & (np.abs(ne) > 0.2) & (up > low * (1 + 1e-9) + 1e-300))
+    if len(bad):
+        warnings.warn(f"density surface element(s) {bad[:10].tolist()}{' ...' if len(bad) > 10 else ''} have the "
+                      "denser material above them (inverted density): Rayleigh-Taylor unstable. Elastic responses "
+                      "are fine, but a viscoelastic operator grows there once the viscous material relaxes; that "
+                      "growth is physical.", GravityInstabilityWarning, stacklevel=stacklevel + 1)
+    return bool(len(bad))
 
 
 def _warn_gravity_geometry(mesh, gravity, stacklevel):
@@ -4536,6 +4691,9 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     yo = (rec["y"] + side * off * ny) if len(colloc) else np.zeros(0)
     U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
     gravity = _check_gravity(gravity, geometry, mesh)
+    gshift = _gauged_kernels(mesh, gravity, geometry, mu, nu, use_numba)
+    if gshift is not None:
+        U = U - gshift[None]
     if gravity is not None:
         _, robin, robin_side, drho = _gravity_roles(mesh)
         # Robin rows read the vertical (radial) displacement on the material side
@@ -4543,13 +4701,14 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
         roff = np.where(rs != 0, dr * L, 0.0) if len(colloc) else np.zeros(0)
         rx, ry = (rec["x"] + rs * roff * nx, rec["y"] + rs * roff * ny) if len(colloc) else (xo, yo)
         Ur, _, _ = get_kernels(rx, ry, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+        Ur = Ur - gshift[None]
         sg = _self_gravity_setup(mesh, gravity, dr)
         phi_h = phi_r = sigma = None
         if sg is not None:  # the surface mass of every source column, from the displacement on both faces
             Uc = []
             for px_, py_ in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"])):
                 Uk, _, _ = get_kernels(px_, py_, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
-                Uc.append(Uk)
+                Uc.append(Uk - gshift[None])
             sigma = _surface_mass(sg, *Uc)
             phi_h, phi_r = sg["phi"](xo, yo), sg["phi"](rx, ry)
         field_h, field_r = _gravity_field(gravity, xo, yo), _gravity_field(gravity, rx, ry)
@@ -5428,6 +5587,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     gravity = _check_gravity(gravity, geometry, mesh)
     if gravity is not None:
         _warn_gravity_geometry(mesh, gravity, stacklevel=2)
+        _warn_inverted_density(mesh, gravity, stacklevel=2)
     # closed traction-only loops with a net load: point sources inside carry it (completion_sources)
     sources = completion_sources(mesh, geometry=geometry, mu=mu_ref, nu=nu, side=side) \
         if mesh.mu_minus is not None else []
@@ -5538,13 +5698,15 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
     mu = _reference_mu(mu, background)
     U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
     gravity = _check_gravity(gravity, geometry, mesh)
-    if gravity is not None:
+    if gravity is not None:  # the gauge of `assemble` (absolute displacements under gravity)
+        gshift = _gauged_kernels(mesh, gravity, geometry, mu, nu, use_numba)
+        U = U - gshift[None]
         sg = _self_gravity_setup(mesh, gravity)
         if sg is not None:
             Uc = []
             for px_, py_ in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"])):
                 Uk, _, _ = get_kernels(px_, py_, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
-                Uc.append(Uk)
+                Uc.append(Uk - gshift[None])
             sigma_rows = _surface_mass(sg, *Uc)
     x = np.asarray(x, dtype=float).ravel()
     x, reactions = _split_reactions(mesh, x, geometry)

@@ -110,20 +110,24 @@ def test_without_lateral_contrast_the_junction_is_a_plain_crossing():
     assert _error(1.0, 0.1) < 1e-3  # measured 6.9e-4 (h = 0.1, lines to 100)
 
 
-def test_even_segments_between_breaks_warn_about_pinned_force():
-    """Surface-junction segment of 10 elements (even): the node next to one end has no patch."""
-    with pytest.warns(bemcs.PinnedForceWarning, match=r"\(0, -0.45\)|\(0, -0.05\)"):
-        bemcs.solve(_mesh([1.0, 4.0], [2.0, 8.0], [H1], 0.05), geometry="antiplane", mu=1.0)
+def test_even_segments_between_breaks_get_a_node_hat():
+    """Surface-junction segment of 10 elements (even): the stride-2 trapezoids leave the node next to one end
+    uncovered, and the default layout adds a node hat [a, a, b] there instead of pinning the force to zero
+    (error 1.38e-2, against 1.67e-2 pinned; 2.30e-2 and 8.1e-3 for the odd segments of h = 0.1 and 0.1/3)."""
+    mesh = _mesh([1.0, 4.0], [2.0, 8.0], [H1], 0.05)
+    conn = mesh.patch_connectivity("force")
+    assert ((conn[:, 0] == conn[:, 1]) & (conn[:, 1] != conn[:, 2])).sum() >= 1
     with warnings.catch_warnings():
         warnings.simplefilter("error", bemcs.PinnedForceWarning)
-        bemcs.solve(_mesh([1.0, 4.0], [2.0, 8.0], [H1], 0.1), geometry="antiplane", mu=1.0)  # 5: odd
+        bemcs.solve(mesh, geometry="antiplane", mu=1.0)
+    assert _error(2.0, 0.05) < 1.5e-2
 
 
-@pytest.mark.parametrize("n, pinned", [(37, True), (38, False)])
-def test_odd_closed_interface_loop_warns_about_pinned_force(n, pinned):
+@pytest.mark.parametrize("n", [37, 38])
+def test_closed_interface_loops_are_covered(n):
     """A closed force loop (an inclusion) with an odd number of elements: the stride-2 trapezoids cannot wrap, and
-    the node where the last and first patches meet carries no force (a soft core in a disk was 4 to 7 % off with
-    no warning). An even loop is covered."""
+    the node where the last and first patches meet would carry no force (a soft core in a disk was 4 to 7 % off).
+    The default layout adds a node hat there; an even loop needs none."""
     from meshes import _els
     th = -np.linspace(0, 2 * np.pi, n + 1)[:-1]
     x, y = np.cos(th), np.sin(th)
@@ -133,4 +137,6 @@ def test_odd_closed_interface_loop_warns_about_pinned_force(n, pinned):
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=0.25, background=bg)
-    assert any(issubclass(x.category, bemcs.PinnedForceWarning) for x in w) == pinned
+    assert not any(issubclass(x.category, bemcs.PinnedForceWarning) for x in w)
+    conn = mesh.patch_connectivity("force")
+    assert ((conn[:, 0] == conn[:, 1]) & (conn[:, 1] != conn[:, 2])).sum() == (n % 2)

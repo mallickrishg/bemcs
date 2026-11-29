@@ -412,15 +412,102 @@ the pressure layer in `bemcs/pressure_layer.py`.
   - G2: a Maxwell tank with gravity (0.4 %).
   - G4: an elastic layer over Maxwell with gravity (0.1 %).
   - Both tanks relax toward isostasy.
-- **Known issue: corners of a viscous zone.** With gravity, a small positive eigenvalue sits on the pressure
-  states at the corners (G4: $7.7\times10^{-3}$ and $5.2\times10^{-3}$ for $h = 0.1$ and $0.05$). It is a slow
-  spurious growth that falls with $h$ (without gravity there is none).
-  - Its source: the node value of $P$ on a free surface is the mean of the neighbouring centres, which
-    carries an $O(h)$ error across a corner. The DtN map turns that into an $O(1)$ error in $\partial_nP$ on
-    the corner elements (about 1.5 against values up to 4.9, for any $h$).
-  - Extrapolating along each side, $1.5P(c_1) - 0.5P(c_2)$, removes both the error and the eigenvalue, but
-    the operator then stops converging: the Laplace-domain error stalls at 1.5 % without gravity and grows
-    with gravity. The true pressure is not smooth at a corner. A corner treatment is open.
+- **Growing modes, found and fixed (2026-11-29).** An elastic lid over a Maxwell zone had a positive
+  eigenvalue with **and without** gravity: G4 without gravity 0.016, 0.011, 0.0073 for $h = 0.1$, 0.05, 0.025,
+  blowing up after $t \approx 30$ while the reference levels off. With gravity it was $7.7\times10^{-3}$. Long
+  plate-flexure runs diverged. An earlier version of this section said that without gravity there is no
+  positive eigenvalue and blamed the averaged corner node value of $P$; both were wrong.
+  - **The mode.** A nearly uniform 3-D isotropic stress of the whole zone, $\mathbf t = s\mathbf n$, $P = s$. Its
+    deviatoric part is zero, so its exact rate is zero in a confined zone (walls, base and top held) and small
+    under a lid. A fully confined zone had the eigenvalue $7.7\times10^{-4}$, $1.6\times10^{-3}$,
+    $1.1\times10^{-3}$ ($h = 0.2$, 0.1, 0.05), and a Maxwell inclusion about $4\times10^{-4}$.
+  - **Cause 1: the layer's jump on mesh boundaries.** For uniform $P$ the layer is the line force
+    $\mu_0[P]\mathbf n$ around the zone. Its field is the Hessian of a polygon's potential, log-singular at
+    corners ($\sigma_{xy}$ of $-0.41$ beside a corner, $-1.03$ at it). On a mesh boundary the rows prescribe
+    material-side traction or displacement, so in the continuum a line force on the boundary changes nothing;
+    discretely the hat slip had to cancel the corner singularity and could not. $\mathbf A\mathbf y_{iso}$ was
+    0.2 to 0.3 at the corner elements, against $3\times10^{-6}$ elsewhere.
+    - **Fix:** the jump line force is dropped on mesh-boundary elements (`_layer_kernels`). Interfaces and
+      faults keep it: there it is a real interior force.
+    - Its pressure, a line-force kernel, is removed from $\hat p$ (the local law counts the whole layer).
+    - Confined zone: $\mathbf A\mathbf y_{iso}$ at round-off, top eigenvalue $10^{-9}$.
+  - **Cause 2: pinned interface nodes.**
+    - With an even number of interface elements between two breaks, or an odd closed loop, the stride-2
+      trapezoids leave one interior node uncovered. The force is pinned to zero there, and the layer's
+      interface values ($P$ through the trapezoid amplitudes) cannot reproduce a uniform $P$.
+    - **Fix:** `trapezoid_connectivity` adds a node hat $[a, a, b]$ at such a node, collocated at the free
+      centre of $a$. The layer also takes the mean of the neighbouring values at any node left uncovered.
+    - Without the hat the pinned node doubled the relaxed flexure of a plate, and a soft core in a disk was
+      4 to 7 % off.
+    - A node next to a tapered chain tip is left alone: the zero is intended there, and a hat destabilized a
+      truncated antiplane plate.
+  - **After fixes 1 and 2:** every eigenvalue of the lid tanks is at round-off, for odd and even counts, with and
+    without gravity. G4 without gravity: 0.4 % at $t = 30$, 3 % at $t = 100$. With gravity: 0.15 % to
+    $t = 300$ (`test_isotropic_state_of_a_confined_zone_does_not_relax`,
+    `test_lid_over_maxwell_without_gravity_stays_bounded`,
+    `test_lid_over_maxwell_with_gravity_settles_to_isostasy`).
+  - **Cause 3, interfaces: the isotropic part entered twice.** On an interface the relaxation also entered
+    twice: $\boldsymbol\rho$ through the `'h'` rows into $\dot F'$ (trapezoids), and $-\mu_0\mathcal P\mathbf n$
+    through the layer's jump (element ramps). The two bases differ, which left the hydrostatic state of a closed
+    viscous core with a growing rate: G7 ring $5.7\times10^{-4}$, falling only like $h$.
+    - **Fix (from session ve-instability):** the interface jump is dropped from the layer as well. The `'h'`
+      rows carry the whole line force, with right-hand side the jump of the deviatoric traction,
+      $(\mu_0/\mu_{opp})[(\boldsymbol\rho - \pi\mathbf n)_- - (\boldsymbol\rho - \pi\mathbf n)_+]$, and the
+      $\kappa\mathcal P\mathbf n$ term goes.
+    - The jump's pressure is uniform inside any polygon, so the cancellation with the local law is exact.
+    - G7: top eigenvalue $3\times10^{-16}$, error 2.3 % (N = 64) and 1.6 % (N = 128) at $t = 1000$.
+    - Faults keep their jump.
+  - **Cause 4, truncated half-spaces with gravity: the logarithm's reference length.** Displacements of a
+    source with a net force (or a net Burgers vector) grow like $a_j\ln r$, defined up to a constant. Gravity
+    reads absolute displacements. With the mesh unit as reference, a downward net force on the lid base lifts
+    the surface beyond $r = 1$, and the Robin rows feed that back: a growing rate of about $\rho gL/(4\eta)$
+    (0.097 at $L = 30\alpha$). Rescaling all lengths showed the gauge dependence (diagnosed by session
+    ve-instability).
+    - **Fix:** with gravity every displacement kernel uses $\ln(r/r_0)$, with the gauge length $r_0$ (key
+      `gauge_length` of the gravity dict, default 10 times the mesh diameter). Stable once $r_0 \gtrsim L/4$.
+    - $a_j$ comes from scaling, not from far-field evaluation, where the kernels lose precision:
+      $U_s(s\mathbf x) = s^p(U(\mathbf x) + a\ln s)$, with $p = 0$ for slip and $p = 1$ for forces and the
+      layer.
+    - Closed meshes are unaffected; their solution absorbs the translation. A free surface whose slip tapers
+      at its tips has $a_j = 0$ (G1 unchanged).
+    - Truncated lid over a Maxwell half-space, $L = 30\alpha$: every eigenvalue negative. Against the exact
+      layered solution: 1.9 %, 3.8 %, 5.0 %, 5.0 % at $t/\tau$ = 0.1, 1, 10, 100 ($h = 0.1$); 2.6 % at
+      $h = 0.025$. `test_truncated_lid_over_a_maxwell_half_space_with_gravity`.
+    - Without gravity the open lid has no relaxed state (displacement $\propto t$, question 16).
+  - **Truncation ends.** Coarse elements where a lid ends at a truncation carry a growing mode, without gravity
+    too. Grading to about $H/5$ at the ends removes it (`TruncatedPlateWarning` says so); extending the mesh far
+    from the sources is the main advice.
+  - **What is guaranteed, and what is checked (decision 2026-11-29, user).**
+    - **Structural:** the relaxed hydrostatic state of a closed zone is an exact null vector (causes 1 and 3).
+      The net-force translation is consistent with gravity (cause 4).
+    - **Resolution-dependent:** collocation has no discrete energy identity, so $\mathbf A$ is not similar to a
+      negative semi-definite matrix by construction. The remaining defects are $O(h)$ errors on modes whose
+      continuum rate is zero or small, plus under-resolution.
+    - **Resolution rules:**
+      - gauge length $r_0 \gtrsim L/4$ (the default, 10 mesh diameters, is safe);
+      - at an open lid end, elements no longer than $2H$, or graded to about $H/5$; without gravity also keep
+        the far elements at most $H$ (session ve-instability's matrix: graded ends with far elements of $4H$
+        leave modes of $10^{-4}$, below $1/\tau$; at $H$ none);
+      - grade toward corners and sharp dip changes;
+      - extend half-space meshes far from the sources.
+    - **Checks:**
+      - `check_stability` runs at construction (default up to 3000 states). It warns with
+        `SpuriousGrowthWarning`, giving the rate, where the eigenvector loads, and the likely cause (gauge
+        length, an open end, a corner).
+      - An inverted density step raises `GravityInstabilityWarning` instead: Rayleigh-Taylor growth is
+        physical.
+      - No clamping of eigenvalues: it would hide defects.
+    - **DtN of an open zone (audit, known, unchanged).** The DtN map of a circle is second order and positive
+      semi-definite. On an open truncated line it has one negative eigenvalue: $-0.10$, $-0.0135$, $-0.0023$
+      for $L = 10$, 40, 160, independent of $h$. That is the logarithmic capacity of a segment longer than one
+      mesh unit: there the double layer vanishes at the collocation points, so $D$ is the inverse of an
+      indefinite log single layer. Gauging that single layer made the coupled operator slightly worse, so
+      `dtn` is left as is.
+- **Corner accuracy (not stability).** The node value of $P$ on a free surface is the mean of the neighbouring
+  centres, which carries an $O(h)$ error across a corner for a smooth $P$. The DtN map turns that into an
+  $O(1)$ error in $\partial_nP$ on the corner elements (about 1.5 against values up to 4.9, for any $h$).
+  Extrapolating along each side ($1.5P(c_1) - 0.5P(c_2)$) stops convergence: the true pressure is not smooth
+  at a corner.
   - **Angle.** With $\mathbf u_1, \mathbf u_2$ the directions from the corner node to the two neighbouring
     centres, the averaged node value misses $P$ by about $\frac{h}{4}\nabla P\cdot(\mathbf u_1 + \mathbf u_2)$,
     and $|\mathbf u_1 + \mathbf u_2| = 2|\cos(\varphi/2)|$ for an interior angle $\varphi$. Measured on a
@@ -429,12 +516,8 @@ the pressure layer in `bemcs/pressure_layer.py`.
     convex corners (0.19 at $30°$, 0.12 at $90°$, 0.012 at $170°$; re-entrant corners somewhat less).
   - **Refinement toward corners** (sides graded from $h/4$ or $h/16$ at the corners, ratio 1.3) does not
     reduce the $O(1)$ $\partial_nP$ error, which is scale-free: an $O(h_c)$ node error over an element of
-    length $h_c$. But the error then sits on a short element, and the positive eigenvalue disappears (to
-    round-off at $h = 0.1$ and $0.05$). It barely helps opening slip without gravity (4.5 % against 5.9 % at
+    length $h_c$; the error then sits on a short element. It barely helps opening slip without gravity (4.5 % against 5.9 % at
     $h = 0.05$).
-  - **Gravity** is what turns the corner error into an instability: without gravity there is no positive
-    eigenvalue on any of these meshes. Without gravity the error shows only as lost accuracy where the
-    corner pressure is large (opening slip in a closed region).
   - **Locality.** For a surface load the corner error does not stop convergence anywhere: the displacement
     error is largest near the corner (about twice the interior value) and halves with $h$ at every distance.
     It spreads across the region only where the corner pressure is large (opening slip, 3 to 7 %).
@@ -1375,13 +1458,19 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
     - **Consequence.** The late-time response without gravity measures the mesh extent, not the physics. With
       gravity the same meshes settle to isostasy, independent of $L$. The truncated half-space itself has no
       growing eigenvalue, with or without gravity.
-17. **Plate over a truncated viscous half-space, with gravity (pre-existing, open).** An elastic lid (closed
+17. ~~**Plate over a truncated viscous half-space, with gravity.**~~ Solved (section 3.5a, causes 2 to 4): the
+    gauge length of net-force displacements, plus graded truncation ends. The record: An elastic lid (closed
     region) over a Maxwell half-space whose exposed surface is truncated at $\pm L_2$ has a growing eigenvalue
     with gravity once the plate is long.
     - Measured: none for half-widths $(L_p, L_2) = (10, 20)$ and $(10, 40)$; 0.14 for $(20, 40)$; 0.45 for $(40, 80)$.
       Without gravity the largest eigenvalue is at most 3.5e-3.
     - The mode sits at the far truncation ends of the exposed viscous surface (`TruncatedPlateWarning` region).
     - It is the same before stage 8. A closed tank has only the small corner eigenvalue (G4).
+
+18. **Symmetric Galerkin (not pursued now).** A Galerkin discretization with a symmetric energy form would
+    make $\mathbf A$ similar to a negative semi-definite matrix by construction, a structural guarantee against
+    growing modes. That would be a rewrite of the assembly. Collocation with the fixes and checks of section
+    3.5a is the current choice.
 
 ---
 

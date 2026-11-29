@@ -560,7 +560,7 @@ P_H = (lambda x, y: np.exp(0.5 * x) * np.cos(0.5 * y) + 0.3 * x * y,
 def _density_errors(ve):
     """[P] and [dP/dn] of the operator's layer for P_H sampled at its state points, against the analytic values
     at the element ramp nodes: |error| per ramp."""
-    Ddbl, Dsgl, sub = ve._pl
+    Ddbl, Dsgl, sub = ve._pl[:3]
     rows = [ve._pts[p][3][0] for p, s, e in ve._entries]
     Pk = P_H[0](ve.rows["x"][rows], ve.rows["y"][rows])
     zs = np.sign(Ddbl.sum(axis=1))  # the zone side of each ramp

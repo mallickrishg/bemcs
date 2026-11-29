@@ -151,12 +151,204 @@ def test_tank_with_gravity_relaxes_toward_isostasy(H, h, tol):
     np.testing.assert_allclose(u, ref * np.cos(k * 0.5), rtol=tol)
 
 
-def test_known_corner_eigenvalue_is_small_and_falls_with_h():
-    """Known issue (note 3.5a): with gravity, a small positive eigenvalue sits on the pressure states at the
-    corners of the viscous zone (G2 1.6e-3 then 1.0e-3, G4 7.7e-3 then 5.2e-3 for h = 0.1, 0.05). Its source is
-    the node value of P averaged across a corner (an O(1) error in dP/dn on the corner elements); extrapolating
-    along each side removes it but stops the solution converging. This records the size and trend; a fix
-    should make it fail on purpose."""
-    tops = [np.linalg.eigvals(_quiet(bemcs.ViscoelasticOperator, _viscous_tank(h, 0.5), geometry="planestrain",
-                                     nu=0.25, gravity={"g": G_}).A).real.max() for h in (0.1, 0.05)]
-    assert 0 < tops[1] < tops[0] < 1e-2
+def _confined_tank(h):
+    """The fully viscous tank with its top clamped: a confined zone (walls, base, top all held)."""
+    m = _viscous_tank(h, 0.0)
+    bt = np.array(m.bc_type, dtype=object).copy()
+    bt[np.isclose(m.els.y_centers, 0.0)] = ["u", "u"]
+    return bemcs.Mesh(m.els, labels=m.labels, bc_type=bt.tolist(), bc_value=np.zeros((m.n_els, 2)), mu_minus=1.0,
+                      mu_plus=1.0, basis=m.basis, rheology=m.rheology_table(), density=m.density_table())
+
+
+@pytest.mark.parametrize("h", [0.2, 0.1])
+def test_isotropic_state_of_a_confined_zone_does_not_relax(h):
+    """Note 3.5a: a uniform 3-D isotropic stress (t = n, P = 1) in a confined viscous zone has no deviatoric part,
+    so it is an exact null mode. Before the fix A y_iso was O(1) at the corner elements (the layer's jump line force
+    on the boundary has a corner-singular field the slip cannot cancel) and A had a positive eigenvalue (7.7e-4,
+    1.6e-3, 1.1e-3 for h = 0.2, 0.1, 0.05); now A y_iso is round-off."""
+    ve = _quiet(bemcs.ViscoelasticOperator, _confined_tank(h), geometry="planestrain", nu=0.25)
+    sp = ve._slot_points()
+    y = np.zeros(ve.n_y)
+    tr = np.asarray(ve.traction)
+    y[tr[0::2]], y[tr[1::2]] = sp[:, 3], sp[:, 4]
+    y[np.asarray(ve.pressure)] = 1.0
+    assert np.abs(ve.A @ y).max() < 1e-9
+    assert np.linalg.eigvals(ve.A).real.max() < 1e-8
+
+
+@pytest.mark.parametrize("h", [0.1, 4 / 41])
+def test_lid_over_maxwell_without_gravity_stays_bounded(h):
+    """G4 without gravity (elastic lid H = 0.5 over Maxwell in the closed tank): no positive eigenvalue, and the
+    late response follows the reference (1 % at t = 30, 4 % at t = 100). Before the fix the top eigenvalue was
+    1.6e-2 (h = 0.1) and the response blew up after t ~ 30 (note 3.5a). h = 0.1 has an even interface count (a
+    node hat covers the node the trapezoids miss), 4/41 an odd one."""
+    times = [2.0, 30.0, 100.0]
+    ref, k = _tank_reference(times, 0.5, g=1e-12)
+    ve = _quiet(bemcs.ViscoelasticOperator, _viscous_tank(h, 0.5), geometry="planestrain", nu=0.25)
+    assert np.linalg.eigvals(ve.A).real.max() < 1e-8
+    xo, yo = np.array([0.5]), np.array([-1e-6])
+    u = ve.elastic_displacement(xo, yo)[:, 1] + ve.displacement_change(ve.initial_state(), times, xo, yo)[:, 0, 1]
+    err = np.abs(u / (ref * np.cos(k * 0.5)) - 1)
+    assert (err < np.array([1e-2, 1.5e-2, 5e-2])).all(), err
+
+
+def test_lid_over_maxwell_with_gravity_settles_to_isostasy():
+    """G4 with gravity to long times: no positive eigenvalue (7.7e-3 before the fix), and the flexural relaxed
+    state of the reference is reached and kept (0.15 % at t = 100 and 300)."""
+    times = [8.0, 100.0, 300.0]
+    ref, k = _tank_reference(times, 0.5)
+    ve = _quiet(bemcs.ViscoelasticOperator, _viscous_tank(0.1, 0.5), geometry="planestrain", nu=0.25,
+                gravity={"g": G_})
+    assert np.linalg.eigvals(ve.A).real.max() < 1e-8
+    xo, yo = np.array([0.5]), np.array([-1e-6])
+    u = ve.elastic_displacement(xo, yo)[:, 1] + ve.displacement_change(ve.initial_state(), times, xo, yo)[:, 0, 1]
+    np.testing.assert_allclose(u, ref * np.cos(k * 0.5), rtol=3e-3)
+
+
+
+# An elastic lid over a Maxwell half-space, truncated (no walls, no bottom), under a Gaussian load with a net force,
+# flat gravity g = 0.01 (flexural length alpha = 1.29, tau = 2 eta / (rho g alpha) = 155). Exact layered solution
+# (lid over a Maxwell half-space, correspondence at fixed K, Talbot, as a Fourier integral) relative to x = 20 alpha:
+# rows t / tau = 0.1, 1, 10, 100; columns x / alpha = 0, 1, 2, 4 (computed once, 90 s; session ve-instability's
+# reference, plate_halfspace.py).
+HS_REF = np.array([[-0.170524, -0.13784, -0.09182, -0.051847],
+                   [-0.497907, -0.388479, -0.197631, -0.022771],
+                   [-0.544931, -0.42298, -0.20419, 0.002942],
+                   [-0.544931, -0.42298, -0.20419, 0.002942]])
+
+
+def _halfspace_lid(L, h, end_h, H=0.5, alpha=1.2911, ratio=1.08, h_max=2.0, burgers=False):
+    """Surface and lid base on [-L, L]: h near the load, growing to h_max, graded back to end_h at the ends
+    (end_h >= h_max: no grading). Maxwell (eta = 1) below the lid, or Burgers (Kelvin mu_K = 2, eta_K = 0.5)."""
+    xs, step = [0.0], h
+    while xs[-1] < L:
+        x = xs[-1]
+        if x >= 4 * alpha:
+            step = min(step * ratio, h_max)
+        xs.append(x + min(step, end_h + 0.2 * max(L - x, 0)))
+    xs = np.array(xs)
+    if xs[-1] - L > 0.5 * (xs[-1] - xs[-2]):
+        xs = xs[:-1]
+    xs = np.r_[-xs[:0:-1], xs] * (L / xs[-1])
+    from meshes import _els
+    n = len(xs) - 1
+    els = _els(np.r_[xs[:-1], xs[:-1]], np.r_[np.zeros(n), np.full(n, -H)], np.r_[xs[1:], xs[1:]],
+               np.r_[np.zeros(n), np.full(n, -H)])
+    inter = np.r_[np.zeros(n, bool), np.ones(n, bool)]
+    val = np.zeros((2 * n, 2))
+    val[:n, 1] = -np.exp(-(els.x_centers[:n] / alpha) ** 2)
+    kw = dict(labels=np.where(inter, "f", "s"), bc_type=[["h", "h"] if f else ["t", "t"] for f in inter],
+              bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"},
+              rheology={"eta_minus": np.where(inter, 1.0, np.inf), "eta_plus": np.full(2 * n, np.inf)},
+              density={"rho_minus": np.ones(2 * n), "rho_plus": np.where(inter, 1.0, 0.0)})
+    if burgers:
+        kw["rheology"].update({"mu_K_minus": np.where(inter, 2.0, np.inf), "eta_K_minus": np.where(inter, 0.5, np.inf)})
+    m0 = _quiet(bemcs.Mesh, els, **kw)
+    return _quiet(bemcs.Mesh, els, connectivity={"force": m0.split_force_trapezoids()}, **kw)
+
+
+def test_truncated_lid_over_a_maxwell_half_space_with_gravity():
+    """Note 3.5a / section 8 question 17: with the mesh unit as the reference of ln r in net-force displacements,
+    the truncated lid had a growing mode (rate ~ rho g L / (4 eta): 0.097 at L = 30 alpha) that blew up by
+    t / tau = 1. With the gauge length (10 x the mesh diameter) every eigenvalue is negative and the response
+    settles to the flexural isostasy of the exact solution: 2.3, 7.7, 10, 10 % at h = 0.2 (1.9, 3.8, 5.0, 5.0 % at
+    h = 0.1; first order)."""
+    g, alpha = 0.01, 1.2911
+    tau = 2 / (g * alpha)
+    ve = _quiet(bemcs.ViscoelasticOperator, _halfspace_lid(30 * alpha, 0.2, 0.1), geometry="planestrain", nu=0.25,
+                gravity={"g": g})
+    assert np.linalg.eigvals(ve.A).real.max() < 0
+    xo = np.r_[np.array([0.0, 1.0, 2.0, 4.0]) * alpha, 20 * alpha]
+    yo = np.full_like(xo, -1e-6)
+    times = np.array([0.1, 1.0, 10.0, 100.0]) * tau
+    u = ve.elastic_displacement(xo, yo)[:, 1][None] + ve.displacement_change(ve.initial_state(), times, xo, yo)[:, :, 1]
+    w = (u[:, :-1] - u[:, -1:]) * g  # in units of q0 / (rho g), relative to x = 20 alpha
+    err = np.abs(w - HS_REF).max(axis=1) / np.abs(HS_REF).max(axis=1)
+    assert err[0] < 4e-2 and err[1:].max() < 0.12, err
+
+
+def test_short_gauge_length_grows_and_warns():
+    """The runtime check (`check_stability`): a truncated lid with gravity and the mesh unit as the gauge length
+    grows (4e-3 at L = 10 alpha) and warns, naming the gauge; the default gauge is stable (-1.6e-2)."""
+    m = _halfspace_lid(10 * 1.2911, 0.4, 0.1)
+    with pytest.warns(bemcs.SpuriousGrowthWarning, match="gauge_length"):
+        bemcs.ViscoelasticOperator(m, geometry="planestrain", nu=0.25, gravity={"g": 0.01, "gauge_length": 1.0})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("error", bemcs.SpuriousGrowthWarning)
+        ve = bemcs.ViscoelasticOperator(m, geometry="planestrain", nu=0.25, gravity={"g": 0.01})
+    assert ve.check_stability() < 0
+
+
+def test_inverted_density_warns_as_physical_growth():
+    """Flat gravity on a free Maxwell disk: its lower half is material over void, an inverted density step
+    (Rayleigh-Taylor). The operator grows (0.31) and says the growth is physical, without calling it spurious."""
+    from test_circular_gravity import _disk
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        ve = bemcs.ViscoelasticOperator(_disk(64, 2, eta=1.0), geometry="planestrain", nu=0.25, gravity={"g": 1.0})
+    names = {w.category.__name__ for w in rec}
+    assert "GravityInstabilityWarning" in names and "SpuriousGrowthWarning" not in names
+    assert np.linalg.eigvals(ve.A).real.max() > 0.1
+
+
+def test_coarse_truncated_lid_ends_warn():
+    """Under-resolved open lid ends (elements of 4H = 2 at the truncation, no grading) carry a growing mode without
+    gravity (2.2e-2 at L = 15 alpha; gravity damps it on this mesh), and the runtime check names the truncated end
+    (note 3.5a resolution rules). Graded to H/5 the same lid has none."""
+    with pytest.warns(bemcs.SpuriousGrowthWarning, match="truncated end"):
+        bemcs.ViscoelasticOperator(_halfspace_lid(15 * 1.2911, 0.4, 2.0), geometry="planestrain", nu=0.25)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ve = bemcs.ViscoelasticOperator(_halfspace_lid(15 * 1.2911, 0.4, 0.1), geometry="planestrain", nu=0.25)
+    assert ve.check_stability() < 1e-8 * np.abs(np.linalg.eigvals(ve.A)).max()
+
+
+# Acceptance matrix (note 3.5a, decision 2026-11-29): on resolved meshes A has no positive eigenvalue beyond round-off
+# (relative to its fastest rate), with and without gravity, Maxwell and Burgers. Session ve-instability's matrix:
+# half-spaces L = 30 to 1000 alpha, tanks and shells; these are its fast cases.
+
+
+def _stable(ve, rel=1e-8):
+    w = np.linalg.eigvals(ve.A)
+    return w.real.max() <= rel * np.abs(w).max()
+
+
+@pytest.mark.parametrize("burgers", [False, True])
+@pytest.mark.parametrize("gravity, h_max", [({"g": 0.01}, 2.0), (None, 0.5)])
+def test_acceptance_truncated_lid(burgers, gravity, h_max):
+    """Truncated lid, ends graded to H/5. With gravity any far element size is fine (top rate -1.3e-2); without
+    gravity the far elements must also stay at most H (h_max = 2: +1.9e-4; h_max = 0.5: -2.7e-5)."""
+    ve = _quiet(bemcs.ViscoelasticOperator, _halfspace_lid(30 * 1.2911, 0.2, 0.1, h_max=h_max, burgers=burgers),
+                geometry="planestrain", nu=0.25, gravity=gravity)
+    assert _stable(ve)
+
+
+@pytest.mark.parametrize("burgers", [False, True])
+def test_acceptance_tank_with_gravity(burgers):
+    m = _viscous_tank(0.2, 0.5)
+    if burgers:
+        r = {k: np.asarray(v, float) for k, v in m.rheology.items()}
+        visc = np.isfinite(r["eta_minus"])
+        r["mu_K_minus"], r["eta_K_minus"] = np.where(visc, 2.0, np.inf), np.where(visc, 0.5, np.inf)
+        visc_p = np.isfinite(r["eta_plus"])
+        r["mu_K_plus"], r["eta_K_plus"] = np.where(visc_p, 2.0, np.inf), np.where(visc_p, 0.5, np.inf)
+        m = bemcs.Mesh(m.els, labels=m.labels, bc_type=m.bc_type, bc_value=m.bc_value, mu_minus=1.0, mu_plus=1.0,
+                       basis=m.basis, rheology=r, density=m.density_table())
+    ve = _quiet(bemcs.ViscoelasticOperator, m, geometry="planestrain", nu=0.25, gravity={"g": G_})
+    assert _stable(ve)
+
+
+@pytest.mark.parametrize("burgers", [False, True])
+def test_acceptance_shell_with_self_gravity(burgers):
+    """G7 ring over a viscous core, degree-2 load, self-gravity (5.7e-4 before the interface fix)."""
+    from test_circular_gravity import _ring, _grav
+    m = _ring(64, 2)
+    if burgers:
+        r = {k: np.asarray(v, float) for k, v in m.rheology.items()}
+        core = np.isfinite(r["eta_minus"])
+        r["mu_K_minus"], r["eta_K_minus"] = np.where(core, 2.0, np.inf), np.where(core, 0.5, np.inf)
+        m = bemcs.Mesh(m.els, labels=m.labels, bc_type=m.bc_type, bc_value=m.bc_value, mu_minus=1.0, mu_plus=1.0,
+                       basis=m.basis, rheology=r, density=m.density_table())
+    ve = _quiet(bemcs.ViscoelasticOperator, m, geometry="planestrain", nu=0.25, gravity=_grav(True))
+    assert _stable(ve)

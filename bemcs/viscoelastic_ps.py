@@ -26,6 +26,12 @@ from . import pressure_layer as _pl
 from .viscoelastic import TruncatedPlateWarning, ViscoelasticOperator, _factor, _rates
 
 
+class SpuriousGrowthWarning(UserWarning):
+    """The plane-strain viscoelastic operator has an eigenvalue with positive real part. A passive viscoelastic
+    medium (with stable density layering) does not grow, so the mode is a discretization defect: an unresolved
+    truncated end, a corner, or (with gravity) a gauge length that is too short. See `check_stability`."""
+
+
 def _rows_from_kernels(mesh, rows, U, S, Ur=None, row_type=None, robin=True, Uc=None):
     """Row quantities of `assemble` (plane strain) for given source kernels at the sampled points:
     U (n_pts, n_src, 2) displacement, S (n_pts, n_src, 3) reference stress (sxx, syy, sxy), Ur the
@@ -100,7 +106,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     line-force layer is under-resolved for every h)."""
 
     def __init__(self, mesh, *, geometry="planestrain", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
-                 driven=None, gravity=None, pressure_offset=0.5):
+                 driven=None, gravity=None, pressure_offset=0.5, check_stability=True):
         if nu is None:
             raise ValueError("plane strain needs nu (the elastic part keeps its bulk modulus: nu < 1/2)")
         if side not in (-1, 1):
@@ -111,6 +117,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         self.mu0 = _ba._reference_mu(mu, None)
         self.nu = nu
         self.gravity = _ba._check_gravity(gravity, geometry, mesh)
+        self._inverted = self.gravity is not None and _ba._warn_inverted_density(mesh, self.gravity, stacklevel=3)
         rh = mesh.rheology
         visc = {s: np.isfinite(rh["eta_" + k]) for s, k in ((-1, "minus"), (1, "plus"))}
         labels = np.asarray(mesh.labels)
@@ -138,7 +145,10 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 "region is open. A relaxed plate above it transmits its force without decay (TruncatedPlateWarning), "
                 "and the pressure layer of an open region drops its far boundary, which is harmless only when the "
                 "viscous pressure decays faster than 1/r: sources with a net volume (opening slip) or a net load give "
-                "a truncation error that does not vanish (note 3.5a). Close the viscous region where possible.",
+                "a truncation error that does not vanish (note 3.5a). Close the viscous region where possible; "
+                "otherwise extend the mesh far from the sources, and grade the elements down toward the truncation "
+                "(to about a fifth of the plate thickness at its ends: coarse end elements under a plate that ends "
+                "there carry a spurious growing mode).",
                 TruncatedPlateWarning, stacklevel=2)
         kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba)
         self._kw = dict(kw, gravity=self.gravity)
@@ -250,6 +260,25 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         # pressure layer: zones of viscous material, their DtN maps, and the layer densities per unit P_k
         Ddbl, Dsgl, src_els = self._pressure_layer_densities(mesh, rows, pts, entries, visc, is_t, side, dr)
         sub_src = _ba._subset_els(mesh.els, np.asarray(src_els, int))
+        # the jump part of the layer, the line force mu0 [P] n, lies on the mesh boundary where the zone meets a
+        # boundary (free surface, wall, base): there the rows prescribe the material-side traction or displacement,
+        # so a line force on the boundary itself does not change the solution, and it is dropped (note 3.5a). Kept,
+        # it carries a field that is log-singular at polygon corners (the Hessian of a polygon's potential), which
+        # the slip cannot cancel: an O(1) residual at corner elements and a growing eigenvalue for a confined zone.
+        # The layer that remains is the volume part, zero for uniform P. On interfaces the jump is dropped too: the
+        # 'h' rows carry the whole line force F'' (elastic contrast plus the jump of the deviatoric viscous traction
+        # rho - pi n), so the isotropic part does not enter twice through two bases (trapezoids for F', element
+        # ramps for the layer), which left the hydrostatic state of a closed viscous core with a growing O(h) rate
+        # (G7 ring 5.7e-4). Faults keep the jump (their faces carry the pressure jump and the fault line force).
+        bnd = [j for j, e in enumerate(src_els) if labels[e] in ("s", "f") and not self._is_fault[e]]
+        corr = None
+        if bnd:
+            ramps = np.ravel([[2 * j, 2 * j + 1] for j in bnd])
+            Fd = np.zeros((len(ramps), 2, n_r))
+            Fd[:, 1, :] = Ddbl[ramps]  # local normal direction; c_f = 1 (the H double layer of uniform P)
+            corr = (_ba.Mesh(_ba._subset_els(mesh.els, np.asarray(src_els, int)[bnd]), labels="force",
+                             basis={"force": "linear"}), Fd)
+        self._pl = (Ddbl, Dsgl, sub_src, corr)
         # the layer's line force mu0 [P] n makes the reference traction jump across a viscous free surface: its
         # rows (sampled on the element, where slip alone leaves the traction continuous) read the layer on the
         # material side
@@ -260,26 +289,20 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 off = _material_side(mesh, int(e), side) * dr * smp["L"][i]
                 px[i] += off * smp["nx"][i]
                 py[i] += off * smp["ny"][i]
-        Upl, Spl = _pl.element_kernels_pressure(px, py, sub_src, mu=self.mu0, nu=nu)
-        Ue = np.einsum("osc,sk->ock", Upl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Upl[..., 1], Dsgl)
-        Se = np.einsum("osc,sk->ock", Spl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Spl[..., 1], Dsgl)
+        Ue, Se = self._layer_kernels(px, py)
         Ur = None
         if self.gravity is not None:
-            Ur_raw, _ = _pl.element_kernels_pressure(smp["robin_x"], smp["robin_y"], sub_src, mu=self.mu0, nu=nu)
-            Ur = np.einsum("osc,sk->ock", Ur_raw[..., 0], Ddbl) + np.einsum("osc,sk->ock", Ur_raw[..., 1], Dsgl)
+            Ur = self._layer_kernels(smp["robin_x"], smp["robin_y"])[0]
         Ue_, Se_ = Ue.transpose(0, 2, 1), Se.transpose(0, 2, 1)
         sg = smp.get("selfgrav")
         Uc_pl = None
         if sg is not None:  # the layer's displacement on the density surfaces (self-gravity)
             Uc_pl = []
             for qx, qy in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"])):
-                Uq, _ = _pl.element_kernels_pressure(qx, qy, sub_src, mu=self.mu0, nu=nu)
-                Uq = np.einsum("osc,sk->ock", Uq[..., 0], Ddbl) + np.einsum("osc,sk->ock", Uq[..., 1], Dsgl)
-                Uc_pl.append(Uq.transpose(0, 2, 1))
+                Uc_pl.append(self._layer_kernels(qx, qy)[0].transpose(0, 2, 1))
         A_pl = _rows_from_kernels(mesh, rows, Ue_, Se_, None if Ur is None else Ur.transpose(0, 2, 1),
                                   Uc=Uc_pl)  # per P_k
         CT_pl = _rows_from_kernels(mesh, rows, Ue_, Se_, row_type="t", robin=False)
-        self._pl = (Ddbl, Dsgl, sub_src)
 
         # the viscous line force on faults, mu0 (rho_-/mu_- - rho_+/mu_+): zero when the traction is continuous,
         # non-zero when it jumps, on linear ramps along the fault (per rho component)
@@ -306,7 +329,6 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 n_vec = np.array([smp["nx"][i], smp["ny"][i]])
                 if t == "h":
                     mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
-                    kappa = _ba.interface_kappa(mesh.mu_minus[e], mesh.mu_plus[e], side)
                     if smp["nodal"][i] >= 0:
                         proj = np.eye(2)[c]
                     else:
@@ -314,11 +336,9 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                         proj = R[:, c]
                     for s, sgn in ((-1, 1.0), (1, -1.0)):
                         k = by_point_side.get((p, s))
-                        if k is not None:
+                        if k is not None:  # the jump of the deviatoric viscous traction rho - pi n, per side
                             Rr[r, 2 * k:2 * k + 2] += sgn * self.mu0 / mu_opp * proj
-                    k = by_point_side.get((p, side))
-                    if k is not None:  # + mu0 kappa P_side n,  P = pi / mu
-                        Rr[r, 2 * n_r + k] += self.mu0 * kappa / mu_k[k] * (proj @ n_vec)
+                            Rr[r, 2 * n_r + k] -= sgn * self.mu0 / mu_opp * (proj @ n_vec)
                 else:  # a traction component on the material side m: rho - pi n (displacement rows: nothing)
                     if typ[r] not in ("t", "t_local"):
                         continue
@@ -397,6 +417,12 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             ys_.append(rows["y"][r0] + off * smp["ny"][i])
         Pk = self._pressure_kernels(np.array(xs_), np.array(ys_))  # (n_r, n_x): reference mean stress
         Cp[:] = (mu_k / self.mu0)[:, None] * Pk
+        # the local law accounts for the whole layer; the dropped boundary line force is not in the sources, so
+        # its pressure is removed from p_hat (it is a line force, not a gradient: it needs its kernel)
+        Cpcorr = np.zeros((n_r, n_r))
+        if self._pl[3] is not None:
+            _, Sj = self._layer_kernels(np.array(xs_), np.array(ys_), jump_only=True)
+            Cpcorr = -(mu_k / self.mu0)[:, None] * (1 + nu) / 3 * (Sj[:, 0] + Sj[:, 1]) / mu_k[None, :]
         Cpfl = np.zeros((n_r, 2 * n_r))
         if self._fl is not None:  # the fault line force is not a gradient: its pressure enters p_hat
             _, Sp = self._fault_layer_kernels(np.array(xs_), np.array(ys_))
@@ -406,7 +432,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         MR = self._MinvR @ self._Lam  # x rates per state
         A = np.zeros((n_y, n_y))
         A[:2 * n_sl] = Ct @ MR + Ctpl @ Lpi + Ctfl @ Lrho + St
-        A[2 * n_sl:2 * n_sl + n_r] = Cp @ MR + Cpfl @ Lrho - g_nu * Lpi
+        A[2 * n_sl:2 * n_sl + n_r] = Cp @ MR + Cpfl @ Lrho + Cpcorr @ Lpi - g_nu * Lpi
         for k in kel:
             j = kel_of[k]
             tau = par[k][2]
@@ -464,6 +490,55 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         self.fault = np.flatnonzero(np.repeat([pts[p][2] == "f" for p in sl_p], 2))
         self._pts, self._entries, self._slots = pts, entries, slots
         self._modes = None
+        if check_stability is True and n_y <= 3000 or check_stability == "always":
+            self.check_stability(stacklevel=3)
+
+    def check_stability(self, tol=1e-8, stacklevel=2):
+        """Warn (`SpuriousGrowthWarning`) when A has an eigenvalue with real part above tol times its largest
+        rate. A passive viscoelastic medium does not grow: such a mode is a discretization defect (note 3.5a),
+        except over an inverted density step (`GravityInstabilityWarning`, a physical Rayleigh-Taylor growth).
+        Collocation has no discrete energy identity, so this is checked, not guaranteed. The warning names where
+        the growing mode lives and the likely cause. Returns the largest real part."""
+        w, V = np.linalg.eig(self.A)
+        scale = max(np.abs(w).max(), 1e-300)
+        k = int(np.argmax(w.real))
+        if w[k].real <= tol * scale or self._inverted:  # inverted density: physical growth, already warned
+            return float(w[k].real)
+        v = np.abs(V[:, k])
+        v = v / v.max()
+        info = self.state_info
+        q = int(np.argmax(v))
+        p = int(info["point"][q])
+        i, e = self._pts[p][0], self._pts[p][1]
+        x, y = self.rows["x"][self._pts[p][3][0]], self.rows["y"][self._pts[p][3][0]]
+        broad = np.mean(v > 0.3) > 0.2
+        mesh = self.mesh
+        from .domain import viscous_tips
+        tips = {int(t) for t, _ in viscous_tips(mesh, mesh.domain(geometry="planestrain", side=self.side),
+                                                include_boundaries=True)}
+        els = mesh.els
+        near = np.hypot(np.r_[els.x1, els.x2] - x, np.r_[els.y1, els.y2] - y) < 3 * els.lengths[e]
+        ends = np.r_[np.arange(mesh.n_els), np.arange(mesh.n_els)][near]
+        short_gauge = self.gravity is not None and self.gravity["gauge_length"] < 0.25 * _ba._mesh_extent(mesh)[2]
+        if short_gauge:
+            cause = (f"the gravity 'gauge_length' ({self.gravity['gauge_length']:.3g}) is below a quarter of the mesh "
+                     "extent: net-force displacements then lift the surface far away and buoyancy feeds that back; "
+                     "use the default (10 x the mesh diameter)")
+        elif broad and self.gravity is not None:
+            cause = ("it loads broadly with gravity on: check that the gravity 'gauge_length' is at least a quarter "
+                     "of the mesh extent (default 10 x the diameter), and look for an inverted density step")
+        elif tips & set(ends.tolist()) or e in tips:
+            cause = ("it sits at the truncated end of a viscous region: extend the mesh farther from the sources and "
+                     "grade the elements down toward the truncation (about a fifth of the plate thickness)")
+        else:
+            cause = ("it sits near a corner or a sharp change of dip, or on a coarse part of the mesh: grade the mesh "
+                     "toward it")
+        warnings.warn(
+            f"the viscoelastic operator has a growing mode: rate {w[k].real:.3g} against a fastest relaxation rate "
+            f"{scale:.3g}. Its largest component is a {info['kind'][q]} state at element {e} ({x:.4g}, {y:.4g}); "
+            f"{cause}. A passive medium does not grow, so this is a discretization defect (note 3.5a); long runs "
+            "will diverge like exp(rate t).", SpuriousGrowthWarning, stacklevel=stacklevel)
+        return float(w[k].real)
 
     # ------------------------------------------------------------------ construction helpers
     def _pressure_kernels(self, x, y):
@@ -522,7 +597,60 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         fl = self._fl
         U, S, _ = _ba.get_kernels(x, y, fl["mesh"], geometry="planestrain", mu=self.mu0, nu=self.nu,
                                   use_numba=self._kw["use_numba"])
-        return np.einsum("ofcd,fdr->ocr", U, fl["Fd"]), np.einsum("ofcd,fdr->ocr", S, fl["Fd"])
+        U, S = np.einsum("ofcd,fdr->ocr", U, fl["Fd"]), np.einsum("ofcd,fdr->ocr", S, fl["Fd"])
+        if self.gravity is not None:
+            U = U - self._gauge("_fl_gauge", self._fault_u_scaled)[None]
+        return U, S
+
+    def _layer_kernels(self, x, y, jump_only=False):
+        """Displacement (n, 2, n_r) and reference stress (n, 3, n_r) of the pressure layer per unit P_k: the H
+        layers of [P] and [dP/dn] minus the jump line force mu0 [P] n on mesh-boundary elements (dropped, see
+        the constructor). jump_only: that dropped line force alone."""
+        Ddbl, Dsgl, sub, corr = self._pl
+        x, y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
+        if jump_only:
+            U, S = np.zeros((len(x), 2, Ddbl.shape[1])), np.zeros((len(x), 3, Ddbl.shape[1]))
+        else:
+            Upl, Spl = _pl.element_kernels_pressure(x, y, sub, mu=self.mu0, nu=self.nu)
+            U = np.einsum("osc,sk->ock", Upl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Upl[..., 1], Dsgl)
+            S = np.einsum("osc,sk->ock", Spl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Spl[..., 1], Dsgl)
+        if corr is not None:
+            Uf, Sf, _ = _ba.get_kernels(x, y, corr[0], geometry="planestrain", mu=self.mu0, nu=self.nu,
+                                        use_numba=self._kw["use_numba"])
+            sgn = 1.0 if jump_only else -1.0
+            U = U + sgn * np.einsum("ofcd,fdk->ock", Uf, corr[1])
+            S = S + sgn * np.einsum("ofcd,fdk->ock", Sf, corr[1])
+        if self.gravity is not None and not jump_only:
+            U = U - self._gauge("_pl_gauge", self._layer_u_scaled)[None]
+        return U, S
+
+    def _layer_u_scaled(self, x, y, s):
+        """Displacement of the layer (as `_layer_kernels`, ungauged) for the geometry scaled by s."""
+        Ddbl, Dsgl, sub, corr = self._pl
+        Upl, _ = _pl.element_kernels_pressure(x, y, _ba._scaled_els(sub, s), mu=self.mu0, nu=self.nu)
+        U = np.einsum("osc,sk->ock", Upl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Upl[..., 1], Dsgl / s)
+        if corr is not None:
+            m = corr[0] if s == 1.0 else _ba.Mesh(_ba._scaled_els(corr[0].els, s), labels="force",
+                                                  basis={"force": "linear"})
+            Uf, _, _ = _ba.get_kernels(x, y, m, geometry="planestrain", mu=self.mu0, nu=self.nu,
+                                       use_numba=self._kw["use_numba"])
+            U = U - np.einsum("ofcd,fdk->ock", Uf, corr[1])
+        return U
+
+    def _fault_u_scaled(self, x, y, s):
+        fl = self._fl
+        m = fl["mesh"] if s == 1.0 else _ba.Mesh(_ba._scaled_els(fl["mesh"].els, s), labels="force",
+                                                 basis={"force": "linear"})
+        U, _, _ = _ba.get_kernels(x, y, m, geometry="planestrain", mu=self.mu0, nu=self.nu,
+                                  use_numba=self._kw["use_numba"])
+        return np.einsum("ofcd,fdr->ocr", U, fl["Fd"])
+
+    def _gauge(self, name, kernel_u):
+        """The log gauge of a source set's displacements under gravity (`bemAssembly._log_gauge`, p = 1: force
+        densities and the pressure layer), cached."""
+        if getattr(self, name, None) is None:
+            setattr(self, name, _ba._log_gauge(kernel_u, self.mesh, self.gravity["gauge_length"], 1.0))
+        return getattr(self, name)
 
     def _face_tractions(self, x, y, mu_face, point_idx, smp, Ddbl, Dsgl, sub_src):
         """True tractions (global components) at points just off a fault face, per unknown of x, per pi_k (to be
@@ -547,8 +675,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             T[1::2] = ratio * (c * nx[:, None] + b * ny[:, None])
             return T
         Tx = trac(sxx, syy, sxy)
-        _, Spl = _pl.element_kernels_pressure(x, y, sub_src, mu=self.mu0, nu=self.nu)
-        Se = np.einsum("osc,sk->ock", Spl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Spl[..., 1], Dsgl)
+        _, Se = self._layer_kernels(x, y)
         Tpl = trac(Se[:, 0], Se[:, 1], Se[:, 2])
         Tfl = None
         if self._fl is not None:
@@ -624,10 +751,8 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
 
             def group(e, s):  # node values are averaged within a boundary, or within one face of a fault
                 return ("f", s) if self._is_fault[e] else ("b",)
-            # node values of P on slip elements: the mean of the centres sharing the node. (At a corner of the zone
-            # this carries an O(h) error that the DtN map turns into an O(1) error in dP/dn on the corner elements,
-            # and a small positive eigenvalue appears with gravity. Extrapolating along each side removes both but
-            # stops the solution converging - the true pressure is not smooth at a corner. Open, note 3.5a.)
+            # node values of P on slip elements: the mean of the centres sharing the node (a uniform P stays
+            # uniform; at a corner of the zone the error of a smooth P is O(h), note 3.5a)
             node_vals = {}
             for a, (e, s) in enumerate(zs_list):
                 if labels[e] == "s" and (e, s) in slip_centre:
@@ -654,6 +779,22 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                                 + node_vals.get((node(e, 1), group(e, s)), []))
                         if vals:
                             Qq[2 * a:2 * a + 2, vals[0]] = 1.0
+            # a node of an interface that the force trapezoids leave uncovered (an even number of elements between
+            # break points, PinnedForceWarning) would pin P to zero there; for the layer, take the mean of the two
+            # neighbouring node values instead (linear interpolation), so that P keeps a partition of unity: a
+            # uniform P must give no volume force (a pinned node gave a growing eigenvalue, note 3.5a)
+            f_at = {}
+            for a, (e, s) in enumerate(zs_list):
+                if labels[e] == "f":
+                    for r_, kk in ((0, 1), (1, 0)):
+                        f_at.setdefault((node(e, kk), s), []).append((a, r_))
+            for (pt_, s_), lst in f_at.items():
+                if all(abs(Qp[2 * a + r_].sum()) < 1e-12 for a, r_ in lst):
+                    far = [Qp[2 * a + (1 - r_)] for a, r_ in lst]
+                    fill = sum(far) / len(far)
+                    for a, r_ in lst:
+                        Qp[2 * a + r_] = fill
+                        Qq[2 * a + r_] = fill
             # points moved into the zone
             xin, yin = [], []
             for k in zk:
@@ -718,10 +859,9 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     def _layer_displacement(self, x_obs, y_obs, pi, rho=None):
         """Displacement of the pressure layer for the relaxation pressures pi (n_r,) or (n_t, n_r), and of the fault
         line force for the relaxation tractions rho (2 n_r,) or (n_t, 2 n_r)."""
-        Ddbl, Dsgl, sub = self._pl
-        U, _ = _pl.element_kernels_pressure(x_obs, y_obs, sub, mu=self.mu0, nu=self.nu)
+        U, _ = self._layer_kernels(x_obs, y_obs)
         P = np.atleast_2d(pi) / self._mu_k[None, :]
-        u = np.einsum("osc,sk,tk->toc", U[..., 0], Ddbl, P) + np.einsum("osc,sk,tk->toc", U[..., 1], Dsgl, P)
+        u = np.einsum("ock,tk->toc", U, P)
         if rho is not None and self._fl is not None:
             Uf, _ = self._fault_layer_kernels(x_obs, y_obs)
             u = u + np.einsum("ocr,tr->toc", Uf, np.atleast_2d(rho))

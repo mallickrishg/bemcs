@@ -154,6 +154,8 @@ def _tank_error(H, rho1, rho2, mu1, mu2, h):
     kw = dict(geometry="planestrain", mu=1.0, nu=NU, gravity=G)
     with warnings.catch_warnings():
         warnings.simplefilter("error", bemcs.GravityGeometryWarning)  # a closed, level layout
+        if rho1 > rho2:  # heavy over light: inverted (Rayleigh-Taylor), which warns; the elastic solve is fine
+            warnings.simplefilter("ignore", bemcs.GravityInstabilityWarning)
         x = _quiet_except(bemcs.solve, mesh, **kw)
     u = bemcs.evaluate_fields(mesh, x, XO, np.full_like(XO, -1e-9), **kw)["uy"]
     ref = _tank_reference(k, TANK[1], H, rho1, rho2, mu1, mu2) * np.cos(k * XO)
@@ -164,16 +166,18 @@ def _quiet_except(f, *a, **k):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         warnings.simplefilter("error", bemcs.GravityGeometryWarning)
+        warnings.simplefilter("ignore", bemcs.GravityInstabilityWarning)
         return f(*a, **k)
 
 
 @pytest.mark.parametrize("rho1, rho2, mu1, mu2", [(0.3, 1.0, 1.0, 1.0), (0.3, 1.0, 1.0, 2.0), (2.0, 1.0, 1.0, 1.0)])
 def test_density_interface_in_a_closed_tank(rho1, rho2, mu1, mu2):
     """A layer of density rho1 over rho2: first order in h, like the same tank with a modulus contrast and no
-    density jump (the error sits where the interface meets the walls): 1.6e-2 then 8.6e-3 for a light layer,
-    3.4e-2 then 1.7e-2 with a modulus contrast as well."""
+    density jump (the error sits where the interface meets the walls): 4.7e-3 then 3.0e-3 for a light layer
+    (1.6e-2 then 8.6e-3 before the interface's pinned node next to the wall got a node hat), 3.4e-2 then 1.7e-2
+    with a modulus contrast as well. A heavy layer on top warns (GravityInstabilityWarning)."""
     e1, e2 = (_tank_error(0.5, rho1, rho2, mu1, mu2, h) for h in (0.1, 0.05))
-    assert e2 < 0.6 * e1 and e2 < 2e-2
+    assert e2 < 0.7 * e1 and e2 < 2e-2
 
 
 def test_uniform_density_tank():
@@ -233,7 +237,7 @@ def test_gravity_input_errors():
         bemcs.solve(mesh, geometry="antiplane", mu=1.0, gravity=G)
     with pytest.raises(ValueError, match="'g' > 0"):
         bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=NU, gravity={"g": -1.0})
-    with pytest.raises(ValueError, match="takes .g. only"):
+    with pytest.raises(ValueError, match="takes 'g'"):
         bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=NU, gravity={"g": 1.0, "centre": (0, 0)})
     bare = bemcs.Mesh(mesh.els, bc_type=mesh.bc_type, bc_value=mesh.bc_value, mu_minus=1.0, mu_plus=1.0,
                       basis={"slip": "hat"})

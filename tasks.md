@@ -1559,7 +1559,19 @@ Decision (2026-11-29, user): corner / dip-change defects of the viscous pressure
        - a plate over a truncated viscous half-space with gravity has a growing eigenvalue at the far truncation
          ends once the plate is long (pre-existing, open).
      - Small positive eigenvalue in the ring over a Maxwell core, falling with h.
-   - Open: question 17 (truncated plate with gravity), which traction a fault law should read (contact or face).
+   - Open: which traction a fault law should read (contact or face).
+8a. Growing modes of the plane-strain operator (2026-11-29, with sessions "Viscoelasticity with embedded faults" and
+   ve-instability; note 3.5a). Lid-over-Maxwell tanks blew up with and without gravity, as did truncated lids with
+   gravity and the G7 ring.
+   - Causes and fixes:
+     1. the layer's jump line force on mesh boundaries: a corner-singular field the slip cannot cancel; dropped there;
+     2. pinned interface nodes from the stride-2 trapezoids: a node hat [a, a, b] in `trapezoid_connectivity`, plus
+        a partition of unity in the layer;
+     3. the interface isotropic part entering twice: 'h' rows carry the deviatoric jump, and the layer's interface
+        jump is dropped;
+     4. the ln r reference of net-force displacements under gravity: `gauge_length`, with a_j from scaling.
+   - Tests: confined-zone null mode, G4 without gravity to t = 100, G4 with gravity to t = 300, truncated lid with
+     gravity against the exact layered solution, node hats (junctions, closed loops).
 8. `bemcs.operator` (one entry point for elastic and VE), named input/state blocks, stresses at observation points,
    `reduce`, time-dependent Green's functions.
 9. Examples (setup, solve, plots) and the docs page.
