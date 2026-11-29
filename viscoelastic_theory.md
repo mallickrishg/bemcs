@@ -742,6 +742,47 @@ Planned:
   `{"center": (0, 0), "g": profile_or_"self", "self_gravity": True}` (circular).
 - `modes()` (exists), `reduce(m)`, stresses at observation points.
 
+### 5.7 Long-range coupling and driving by force or torque
+
+Take an elastic layer of thickness $D$ (or a shell) over a viscous half-space (or core), cut by two faults
+far apart.
+
+- **Elastic limit:** a fault's far field is dipole-like and decays as $1/r^2$, so distant faults barely
+  interact.
+- **Relaxed limit:** the base carries no shear, so the layer is a plate (or a shell). In a cross-section,
+  equilibrium of a plate with a shear-free base gives $dN/dx = 0$ for its in-plane force $N$: **$N$ is the
+  same everywhere and does not decay**. (In map view, a 3-D thin plate decays as $1/r$.) What remains
+  between the faults is the rigid-body balance of the plate pieces:
+  - **driven by slip** (kinematic): each piece moves rigidly if the prescribed slips are compatible (on a
+    ring cut by two faults, the two slips cancel going round it); otherwise the pieces deform and a uniform
+    hoop force builds up, independent of how far apart the faults are;
+  - **driven by a force or a torque:** the load is carried by the shear on the locked faults, because the
+    base carries none. When one fault slips, its share moves to the others at once, whatever the distance.
+- **Gravity does not remove this.** Buoyancy resists vertical (radial) motion, not tangential motion: sliding
+  along the plate, or rotation of the shell, which are the motions that carry this coupling.
+
+Consequences for `bemcs`:
+
+1. **Truncated plates.** Because $N$ does not decay, the far ends of a truncated plate over a viscous region
+   act as its boundary condition at leading order, not as a $1/L$ error (the slow convergence in $L$ of the
+   antiplane relaxed plate, section 9.4, is a mild case). The ends need explicit physical conditions:
+   prescribed displacement, prescribed traction, or a closed shell. The domain analysis warns when a plate
+   over a viscous region ends at a truncation without one.
+2. **Global modes.** A shell over a relaxed core has tangential modes with no stiffness: rotation of the
+   shell in a circular domain (and, in antiplane, its translation along strike). $\mathbf A$ then has zero
+   or near-zero eigenvalues. Under kinematic driving they carry only rigid motion. Under a constant force or
+   torque there is no relaxed state: the shell moves steadily at a rate set by the viscous drag of the
+   mantle, and `asymptote` refuses the case (a zero mode carries viscous relaxation).
+3. **No distance cutoff.** The long-time fault-to-fault interaction $\mathbf K(t)$ of section 5.3 does not
+   decay with distance. Compressing or truncating far-field interactions, as is common for elastic
+   stiffness matrices, is wrong for the viscoelastic operator.
+4. **Resultant rows.** Driving a body by a constant force or torque is a mixed condition: the body's rigid
+   motion is unknown, and its resultant load is prescribed. Each driven rigid mode adds one unknown (a
+   translation or rotation rate of the body) and one row (net force or torque equals the given value), and
+   the given resultant rates become input columns of $\mathbf B$. This is the machinery of the gauge rows
+   of section 6.2 with a nonzero right-hand side: a gauge row holds a rigid motion at zero, a resultant row
+   prescribes the load that drives it. Both are built in stage 3.
+
 ---
 
 ## 6. Mesh input and domains
@@ -884,6 +925,10 @@ physics, not topology.
     background radial; `bemcs` warns otherwise;
   - self-gravity on an unbounded region warns (the truncated mesh does not conserve mass, section 4.3).
 - **Antiplane** has the same null modes and compatibility check, and no gravity.
+- **Bodies driven by a force or torque** (section 5.7): resultant rows in place of gauge rows, one per
+  driven rigid mode.
+- **Plates over viscous regions** that end at a truncation: a warning unless the ends carry an explicit
+  condition (section 5.7).
 
 A circle needs no boundary condition "at infinity" because it is closed, exactly like a box: both are
 bounded regions, and both need gauge rows only if their whole boundary is traction-only.
@@ -919,8 +964,9 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
    Maxwell case from files giving the same `A`, `G` and displacements as the in-memory input). The checks
    of section 6.1 move to stage 3.
 3. **Domains** (section 6.2), for elastic and viscoelastic, both geometries: chains, loops and regions,
-   `mesh.domain()`, automatic gauge rows for traction-only regions and cavities, the compatibility check.
-   Tests D1 to D4.
+   `mesh.domain()`, automatic gauge rows for traction-only regions and cavities, the compatibility check,
+   the property checks of section 6.1; resultant rows for bodies driven by a force or torque, and the
+   warning for plates over viscous regions that end at a truncation (section 5.7). Tests D1 to D8.
 4. **Plane strain elastic plus gravity, flat domains:** density input, Robin rows, the fault term. No
    viscosity. Tests G1.
 5. **Plane strain viscoelastic, incompressible** ($\nu = 1/2$): pressure states, no pressure-layer kernels
@@ -963,6 +1009,9 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
    meshed fluid layer is not planned.
 10. **Cavity completion sources:** where to place the interior point sources (the centroid is enough for
     a convex cavity; a non-convex one needs a point inside), and how they interact with the gravity rows.
+11. **Truncated plates:** how the domain analysis recognizes a plate over a viscous region that ends at a
+    truncation (an open chain of the layer's top and base whose ends carry no condition), and whether the
+    warning should also say how far the relaxed plate force reaches with the given end conditions.
 
 ---
 
@@ -1073,6 +1122,17 @@ invert numerically (Talbot, `mpmath.invertlaplace`, at 15 digits).
   which today fail silently.
 - **D4, viscoelastic and gravity:** the relaxation of a free Maxwell disk is gauge-independent; with radial
   gravity the null-mode counts follow section 6.2 (rotation only without self-gravity, three with it).
+- **D5, relaxed ring with two faults** (elastic ring over a Maxwell core, both geometries): when the two
+  slips cancel going round the ring, the arcs move rigidly with no stress; when they do not, the hoop force
+  is uniform and independent of the fault spacing. Both against the one-step elastic solve of the ring over
+  an inviscid core, as an identity (the eigen-asymptote).
+- **D6, shell driven by a torque** (plane strain; antiplane: a force along strike) over a Maxwell annulus
+  around a rigid or elastic core: resultant rows give steady motion at the closed-form drag of the annulus
+  (circular Couette flow), and no relaxed state.
+- **D7, distance independence:** the long-time interaction between two locked faults on a ring does not
+  depend on their separation; its elastic limit decays like $1/r^2$.
+- **D8, truncation:** a plate over a viscous half-space with free and with clamped far ends gives relaxed
+  answers that differ at leading order, and a plate whose ends carry no condition warns.
 
 ---
 

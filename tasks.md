@@ -1460,7 +1460,10 @@ examples and docs wait until the whole VE + gravity framework is built.
    `completion_sources` (point force / point rotation inside each closed traction-only loop with a net load, fields
    added by `evaluate_fields`), `NetLoadWarning`, `InconsistentSystemWarning` (least-squares residual > 5e-2 of the
    data). `ViscoelasticOperator` only warns. Still to do in this stage: detect null modes from topology and replace
-   the least-squares fallback with gauge rows.
+   the least-squares fallback with gauge rows; the property checks of note 6.1; resultant rows (a body driven by a
+   constant force or torque: its rigid-motion rate is an unknown, its net load a prescribed input; same machinery as
+   gauge rows); a warning for plates over viscous regions that end at a truncation (relaxed plates transmit their
+   in-plane force without decay, note 5.7). Tests D1-D8.
 3. Plane strain elastic + flat gravity (Robin rows, fault term `rho g s_g`).
 4. Plane strain VE, incompressible (nu = 1/2): pressure states, no pressure layer expected.
 5. Compressible plane strain: pressure layer (`H` kernels); inclusion test needs `nu_i != nu_m`.
