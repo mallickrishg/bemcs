@@ -110,7 +110,15 @@ Measured:
 
 The same kink argument applies to slip collocation on curved faults. That is not changed here.
 
-### Q.4 Open: an interface ending on a boundary
+### Q.4 An interface ending on a boundary (resolved by element-mean traction rows, 2026-12-01)
+
+**Update.** The same element mean on the traction rows of slip elements (`t_rows="mean"`) removes it: the lid is
+second order with no contrast amplification (100:1, nu = 0.25: 0.13 / 0.029 / 0.0069 % at h = 0.1 / 0.05 / 0.025;
+the homogeneous tank 0.037 / 0.010 %). The roller walls' traction rows sat next to the 90-degree corner and the
+interface end, where the kink log terms of the wall slip summed to an O(h) error at midpoints, as in Q.3. The
+experiments below (C0 slip, ghost extension, grading) addressed the wrong term.
+
+Earlier analysis (point traction rows):
 
 In the lid tank (an interface meeting roller walls), the hats remove the interior bias: 19.5 % to 6.7 % at
 $h = 0.1$. The remainder is first order and contrast-amplified, and it lies along the whole interface. Its source

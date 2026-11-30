@@ -45,7 +45,15 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
   a polygon has a log-singular stress at every kink (angle ~ h); at element midpoints these sum to an O(h) traction
   error, (1 - ln 2) h kappa_curv F per node pair, whatever the basis; the 'h' row multiplies it by the contrast. Its
   mean over the element is exact, so the interface rows are now element means (8 smoothstep-Gauss points).
-- **OPEN: interface-wall junction (user decision 2026-11-30: deferred, slip stays C1).** The remaining lid error is
+- **LIKELY RESOLVED (2026-12-01, 224b0cb; pending the full nu x mu2 table and the verifier's reproduction): the
+  interface-wall junction.** Element-mean traction rows on slip elements (`t_rows="mean"`, default) make the lid
+  second order with no contrast amplification: mu2 = 0.01, nu = 0.25: 0.13 / 0.029 / 0.0069 % (h = 0.1 / 0.05 /
+  0.025); nu = 0.45: 0.21 / 0.049 %; mu2 = 1e-3, nu = 0.45: 0.42 / 0.096 %; nu = 0 (testing session): -0.05 / -0.03
+  / -0.01 %; homogeneous tank 0.037 / 0.010 % (was 0.55 / 0.37 %). The roller walls' t_local rows were point
+  samples next to the 90-degree corner and the interface kink, where the slip layer's kink log terms sum to an
+  O(h) error (the same mechanism as Q.3). G4 slow pole +0.64 / +0.29 / +0.13 % (trapezoids +23.7 / +19.5 /
+  +15.6); W = 30 tank relaxed n = 2 about 2744 vs 2808 (trapezoids 577). The history below is kept.
+- **(history) OPEN: interface-wall junction (user decision 2026-11-30: deferred, slip stays C1).** The remaining lid error is
   first order and contrast-amplified, global along the interface (F error 7.9 / 4.3 / 2.5 % both next to the wall and
   mid-span), not the force basis. The force layer ends at the wall with F != 0; in the reference medium that end
   radiates a log-singular stress the wall slip must cancel, so the wall DD carries a singular (y log y-type) term,
