@@ -258,23 +258,24 @@ TIMES = [0.5, 2.0, 8.0, 40.0]
 @pytest.mark.parametrize("sgf", [False, True])
 def test_G6_maxwell_disk(sgf):
     """Degree 2 on a Maxwell disk (eta = 1): correspondence, Talbot; relaxed toward T / (rho g (1 - 1/n)) (2 with
-    self-gravity, 1 without). First order, like G2: 5.6e-3, 3.4e-3 for N = 64, 128 (self-gravity)."""
+    self-gravity, 1 without). Second order with force hats and element-mean rows: 1.2e-3, 3.0e-4 for N = 64, 128
+    without self-gravity, 6.0e-3, 1.5e-3 with it (first order before: 5.6e-3, 3.4e-3 with self-gravity)."""
     fac = 0.5 if sgf else 1.0
     ref = _talbot(lambda s: _disk_ur(2, MU * s / (s + MU), fac) / s, TIMES)
     errs = [np.abs(_ve_ur(_disk(N, 2, eta=1.0), _grav(sgf), TIMES)[0] - ref).max() / np.abs(ref).max()
             for N in (64, 128)]
-    assert errs[1] < 5e-3 and errs[1] < 0.75 * errs[0]
+    assert errs[1] < (2.5e-3 if sgf else 5e-4) and errs[1] < 0.3 * errs[0]
     assert abs(ref[-1] - 1 / (RHO * fac)) < 0.02 / fac
 
 
 def test_G7_elastic_ring_over_a_maxwell_core():
     """Degree 2, self-gravity, ring a = 0.6 < r < 1 over a Maxwell core: correspondence (core modulus only),
-    Talbot. First order: 2.3e-2, 1.6e-2 for N = 64, 128 (3.6e-2, 2.1e-2 before the interface fix of note 3.5a),
-    largest at late times (the ring floating on the relaxed core). The elastic start agrees to 1e-3."""
+    Talbot. Second order with force hats and element-mean rows: 2.3e-3, 5.3e-4 for N = 64, 128 (trapezoids, first
+    order: 2.3e-2, 1.6e-2; 3.6e-2, 2.1e-2 before the interface fix of note 3.5a). The elastic start agrees to 1e-3."""
     ref = _talbot(lambda s: _ring_ur(2, MU * s / (s + MU), 0.5, 0.6) / s, TIMES)
     out = [_ve_ur(_ring(N, 2), _grav(True), TIMES) for N in (64, 128)]
     errs = [np.abs(u - ref).max() / np.abs(ref).max() for u, _ in out]
-    assert errs[1] < 2e-2 and errs[1] < 0.75 * errs[0]
+    assert errs[1] < 1e-3 and errs[1] < 0.3 * errs[0]
     ve = out[1][1]
     xo, yo = _surface_points(_ring(128, 2))
     th = np.arctan2(yo, xo)
