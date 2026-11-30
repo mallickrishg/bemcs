@@ -45,8 +45,11 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
   a polygon has a log-singular stress at every kink (angle ~ h); at element midpoints these sum to an O(h) traction
   error, (1 - ln 2) h kappa_curv F per node pair, whatever the basis; the 'h' row multiplies it by the contrast. Its
   mean over the element is exact, so the interface rows are now element means (8 smoothstep-Gauss points).
-- **LIKELY RESOLVED (2026-12-01, 224b0cb; pending the full nu x mu2 table and the verifier's reproduction): the
-  interface-wall junction.** Element-mean traction rows on slip elements (`t_rows="mean"`, default) make the lid
+- **RESOLVED (2026-12-01, 224b0cb): the interface-wall (roller) junction.** Full table (testing session; h = 0.1 /
+  0.05 / 0.025): mu2 = 0.01: nu = 0 -0.05/-0.03/-0.01 %, 0.25 +0.13/+0.03/+0.01 %, 0.45 +0.21/+0.05/+0.01 %;
+  mu2 = 1e-3: nu = 0 -0.21/-0.10/-0.04 %, 0.25 +0.23/+0.05/+0.01 %, 0.45 +0.42/+0.10/+0.02 % (trapezoids at
+  mu2 = 1e-3, nu = 0.25: 45/24/13 %). What stays open in the junction family: a force chain ending on a clamped
+  ('u') slip tip (below). Element-mean traction rows on slip elements (`t_rows="mean"`, default) make the lid
   second order with no contrast amplification: mu2 = 0.01, nu = 0.25: 0.13 / 0.029 / 0.0069 % (h = 0.1 / 0.05 /
   0.025); nu = 0.45: 0.21 / 0.049 %; mu2 = 1e-3, nu = 0.45: 0.42 / 0.096 %; nu = 0 (testing session): -0.05 / -0.03
   / -0.01 %; homogeneous tank 0.037 / 0.010 % (was 0.55 / 0.37 %). The roller walls' t_local rows were point
@@ -73,6 +76,11 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
   hats give a growing mode, rate 0.18-0.22 at every end refinement (h_max 5 / 2 / 1 / 0.5), point or mean rows,
   free or tapered force tip. Trapezoids are stable only on the coarse test mesh (h_max = 1 / 0.5: 0.023 / 0.077).
   The test stays on trapezoids until the junction is treated.
+  Localized by the testing session (224b0cb): the mode sits where a force chain ends exactly on the open tip of a
+  clamped ('u') slip chain that stops inside continuous material (the wall tip is crack-like, sqrt(r), which an
+  open-tip hat cannot represent; the free force end puts a log-singular traction on the same node). Stopping the
+  interface one element short of the wall, or free ('t') wall ends, are stable. Element-mean rows do not reach it
+  (the wall rows are 'u' rows). Planned: a warning at operator build for this layout.
 - Free-end rule: every force chain end is free. Tapering clamped walls and truncations (as trapezoids did) was tried
   and reverted: no effect on the clamped-plate mode (0.216 vs 0.189 free) or on the truncated plate (identical).
 

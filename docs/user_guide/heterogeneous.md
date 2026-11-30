@@ -21,11 +21,12 @@ every chain end is free. The interface condition is imposed as a mean over each 
 (curved) interfaces second order. In plane strain refine the interface around a fault crossing (see
 {doc}`mesh_input`).
 
-**Known limitation.** Where an interface ends on a boundary (for example a layer interface meeting a wall), the
-error is first order in h and grows with the modulus contrast. Grade the elements moderately toward that junction:
-end elements of about h/4 cut a 100:1 lid's error from 6.7 % to 1.4 % (h = 0.1); much finer grading (h/16)
-over-corrects. With a
-viscoelastic region under an interface that ends on a clamped wall, the operator can have a spurious growing mode.
+**Interfaces ending on boundaries.** An interface that ends on a wall or a free surface converges at second
+order with the default element-mean rows (`h_rows="mean"`, `t_rows="mean"`), independently of the modulus
+contrast: a stiff lid over a layer 1000x softer is within 0.4 % at h = 0.1. **Known limitation:** with a
+viscoelastic region below, an interface that ends exactly on the open tip of a clamped (`"u"`) boundary inside
+continuous material can give the operator a spurious growing mode; end the interface one element short of the
+clamped boundary, or close the boundary through.
 
 ## What is solved
 
