@@ -7,16 +7,52 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 
 ## 0. OPEN PROBLEMS AND TO-DO (as of 2026-11-30): read this first
 
-**Next major task: quadratic hat forces** (user decision, branch `quadratic-forces`). The force basis becomes one
-quadratic hat per element, like slip. Trapezoids and tents are to be replaced.
-1. Derive analytic kernels for a quadratically varying line force, in antiplane and plane strain. Benchmark the
-   linear case against the existing kernels and test against known analytic and numerical solutions.
-2. Hats, one-ring hats and triple junctions as for slip. Add a free-end rule for forces, since F is nonzero
-   where an interface meets a wall or truncation.
-3. Port to numba (`use_numba=None` default), with a numba-vs-numpy test.
-4. Switch `solve`, `evaluate_fields`, the VE operators, the gravity rows and every example to the new basis.
-5. Return to VE+gravity and re-measure: the G4 slow pole, the elastic lid over μ2 = 0.01 / 1e-3, the W = 30
-   tank, the stiff inclusion, and the gate matrix.
+**In progress: quadratic hat forces** (branch `quadratic-forces`, from main 488cd43; user decision 2026-11-30).
+The force basis becomes one quadratic hat per element, like slip. Trapezoids and tents are to be replaced (deletion
+only after the user's yes). Theory: `heterogeneous_theory.md` section Q.
+
+| Step | State |
+|---|---|
+| 1. Kernels, quadratic line force, both geometries | **done.** `bemcs/force_quadratic.py` (closed-form moments shared with the pressure layer, endpoint-factored; Gauss-Legendre beyond 4 w). `tests/test_force_quadratic.py`: mpmath point-source quadrature to 1e-11 down to 1e-6 L from the nodes and on the element; linear/constant reproduce the old kernels to rounding (the old closed form loses ~1e-13 at R/w = 100, the new one does not); jump, equilibrium, reversal. An independent sympy derivation (subagent) agrees to <= 1.5e-14 everywhere, 1e-8 L from nodes included. |
+| 2. Hat basis, free-end rule | **done.** `bemcs/force_hats.py`: B-splines in arc length per chain (cut at junctions and fault crossings); interior hats = slip one-ring hats (bit-identical); free ends fold the tip B-spline in through the blossom, so the span holds every quadratic up to the end (linear on 2 elements, constant on 1). |
+| 3. Numba | **done** (default backend; numba vs numpy 1e-13 test). |
+| 4. Default everywhere | **partly.** Wired: kernels, transforms, layout, `assemble`/`solve` 'h' rows, `evaluate_fields`. Element-averaged 'h' rows (`h_rows="mean"`, default for hats). **Waiting:** the gravity rows and VE operators, until branch `fix-density-jump` (session 4c1818) is on main and this branch is rebased (agreed with session 920786c7). Mesh default, tests, examples: next. |
+| 5. Verify | **in progress**, table below. |
+| 6. VE + gravity re-measure | after the rebase. |
+
+Findings so far (lid: `_tank`, mu2 = 0.01, nu = 0.25; error of surface u_y):
+
+| Case | trapezoid | hat |
+|---|---|---|
+| Isolated chain, linear F_n: shear bias at centres | -0.28 h F' (nu = 0) | 1e-17 |
+| Inclusion mu_i = 100, inside stress, n = 64 / 128 / 256 | 73 / 35 / 17 % | 8.9 / 2.2 / 0.53 % (2nd order, with mean 'h' rows) |
+| Inclusion mu_i = 4, n = 256 | 3.6e-3 | 1.2e-4 |
+| Lid, h = 0.1 / 0.05 / 0.025 | 19.5 / 10.5 / - % | 6.7 / 3.5 / 1.9 % (1st order: junction) |
+
+Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error):
+
+| Variant | nu = 0 | nu = 0.25 | nu = 0.45 |
+|---|---|---|---|
+| hats, C1 wall slip (current) | 12 / 7.0 / - % | 6.7 / 3.5 / 1.9 % | 0.99 / 1.3 / - % |
+| wall slip C0 at the junctions (+1 collocation point each, soft side) | 0.08 / 0.70 / 0.89 % | 0.43 / 0.31 / 0.24 % | 2.1 / 1.8 / 1.4 % |
+| same, extra point on the stiff side | | 3.2 / 1.5 / 0.65 % | |
+| ghost force extension 0.5 past each wall (no break) | 1.8 / 0.28 / 0.28 % | 4.0 / 1.6 / 0.58 % | 9.1 / 4.9 / 2.8 % |
+| grading to h/4 at the junctions (C1) | | 0.15 / 0.03 / 0.06 % | |
+| grading to h/16 ... h/256 | | 3.0-3.5 / 1.1-1.4 / 0.43-0.58 % | |
+| homogeneous tank (floor, corners) | 0.55 / 0.37 / 0.25 % | same | same |
+
+- **Curved interfaces (new finding).** Hats alone were still first order on the circle: a continuous force density on
+  a polygon has a log-singular stress at every kink (angle ~ h); at element midpoints these sum to an O(h) traction
+  error, (1 - ln 2) h kappa_curv F per node pair, whatever the basis; the 'h' row multiplies it by the contrast. Its
+  mean over the element is exact, so the interface rows are now element means (8 smoothstep-Gauss points).
+- **OPEN: interface-wall junction (user decision 2026-11-30: deferred, slip stays C1).** The remaining lid error is
+  first order and contrast-amplified, global along the interface (F error 7.9 / 4.3 / 2.5 % both next to the wall and
+  mid-span), not the force basis. The force layer ends at the wall with F != 0; in the reference medium that end
+  radiates a log-singular stress the wall slip must cancel, so the wall DD carries a singular (y log y-type) term,
+  not just the slope kink of the boundary displacement (eps_yy jumps by the contrast). Neither C0 wall slip nor a
+  ghost extension is robust across nu (table); grading is erratic. Needs an analysis of the end singularity meeting a
+  boundary (enrichment or a matched end function) before any fix.
+- The homogeneous tank itself is first order (0.55 / 0.37 / 0.25 %), from its corners; not contrast-amplified.
 
 **Why (diagnosis in `viscoelastic_theory.md` §3.5b "Open").** At a stiff/soft interface the error is O(h) times the
 contrast, from two sources:
