@@ -1080,9 +1080,23 @@ _ELEMENT_BASIS = {"slip": "quadratic", "force": "linear"}
 _NODES = {"slip": 3, "force": 2}  # nodes per element of the element basis
 _BASES = {
     "slip": ("quadratic", "constant", "hat"),
-    "force": ("linear", "constant", "trapezoid", "nodal"),
+    "force": ("hat", "quadratic", "linear", "constant", "trapezoid", "nodal"),
 }
 _PATCH_BASES = ("hat", "trapezoid")
+# force bases built on the quadratic-force element DOFs (node values at x1, midpoint, x2; `force_quadratic`); the
+# others ("linear", "constant", "trapezoid", "nodal") on the linear ramps
+_QUADRATIC_FORCE = ("quadratic", "hat")
+
+
+def _element_nodes(kind, basis):
+    """Element-basis DOFs per element (and direction) under `basis`: 3 for slip and for quadratic forces, 2 for the
+    linear-ramp force bases."""
+    return 3 if kind == "slip" or basis in _QUADRATIC_FORCE else 2
+
+
+def _is_element_basis(kind, basis):
+    """The basis is the element basis itself (identity transform): quadratic slip, linear or quadratic force."""
+    return basis == _ELEMENT_BASIS[kind] or (kind == "force" and basis == "quadratic")
 _BC_TYPES = ("s", "u", "u_local", "t", "t_local", "h")
 _BC_FOR = {"slip": ("s", "u", "u_local", "t", "t_local"), "force": ("h", "u", "u_local", "t", "t_local")}
 # accepted spellings of the global types; stored (and written back) as "u" and "t"
@@ -1967,10 +1981,12 @@ def nodal_force_coefficients(els, layout, *, geometry):
     return T[:, 0, :, 0] if geometry == "antiplane" else T
 
 
-def patch_elements(els, basis, connectivity=None):
+def patch_elements(els, basis, connectivity=None, kind="slip"):
     """Element at the centre of each patch: the middle element of each connectivity
-    row; by default every non-tip element for hats (one-ring) and every other
+    row; by default every non-tip element for slip hats (one-ring), every element for force hats, and every other
     element along each chain for trapezoids (`trapezoid_connectivity`)."""
+    if kind == "force" and basis == "hat":
+        return np.arange(len(els.x_centers))
     if basis == "nodal":
         return nodal_force_layout(els)["owner"]
     if connectivity is not None:
@@ -2089,13 +2105,20 @@ def trapezoid_coefficients(els, connectivity=None, *, geometry, breaks=None, tol
 
 
 def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=None):
-    """Transform T from element-basis DOFs to the requested basis (see tasks.md 7.2)."""
+    """Transform T from element-basis DOFs to the requested basis (see tasks.md 7.2). Force hats act on the
+    quadratic-force element DOFs (`force_hats.force_hat_coefficients`, breaks: where a chain is cut, e.g. fault
+    crossings); the other force bases on the linear ramps."""
     n_els = len(els.x_centers)
-    n_nodes = _NODES[kind]
-    if basis == _ELEMENT_BASIS[kind]:
+    n_nodes = _element_nodes(kind, basis)
+    if _is_element_basis(kind, basis):
         return _per_element_transform(n_els, n_nodes, np.eye(n_nodes), geometry)
     if basis == "constant":
         return _per_element_transform(n_els, n_nodes, np.ones(n_nodes), geometry)
+    if kind == "force" and basis == "hat":
+        if connectivity is not None:
+            raise ValueError("force hats follow the mesh topology (one per force element); they take no connectivity")
+        from .force_hats import force_hat_coefficients
+        return force_hat_coefficients(els, geometry=geometry, breaks=breaks)
     if basis == "hat":
         return hat_coefficients(els, connectivity, geometry=geometry)
     if basis == "nodal":
@@ -2343,12 +2366,14 @@ def values_on_elements(els, coefs, *, kind, geometry, n_eval=10, frame="global")
     antiplane (n,) ; plane strain (n, 2) in global (x, y) or local (t, n) frame.
     """
     n_els = len(els.x_centers)
-    n_nodes = _NODES[kind]
     pe = 1 if geometry == "antiplane" else 2
+    n_nodes = np.asarray(coefs).size // max(1, n_els * pe)  # force: 2 (linear ramps) or 3 (quadratic node values)
     c = np.asarray(coefs, dtype=float).ravel().reshape(n_els, n_nodes, pe)
     t = (np.arange(n_eval) + 0.5) / n_eval * 2 - 1  # in (-1, 1), as s / w
     if kind == "slip":
         P = _core.slip_functions(t, 1.0)  # (n_eval, 3)
+    elif n_nodes == 3:  # quadratic force: Lagrange at s = -w, 0, w
+        P = np.stack((t * (t - 1) / 2, 1 - t * t, t * (t + 1) / 2), axis=1)
     else:
         P = np.stack(((1 + t) / 2, (1 - t) / 2), axis=1)  # ramps 0, 1
     vals = np.einsum("pk,ekc->epc", P, c)  # (n_els, n_eval, pe)
@@ -2384,25 +2409,30 @@ def _source_kernels(kind, x_obs, y_obs, els, geometry, mu, nu, basis, connectivi
     if use_numba and not _HAS_NUMBA_KERNEL[(geometry, kind)]:
         raise NotImplementedError(f"no numba kernel for {geometry} {kind}; use use_numba=False")
 
-    element_kernels = element_kernels_slip if kind == "slip" else element_kernels_force
+    if kind == "slip":
+        element_kernels = element_kernels_slip
+    elif basis in _QUADRATIC_FORCE:
+        from .force_quadratic import element_kernels_force_quadratic as element_kernels
+    else:
+        element_kernels = element_kernels_force
     U, S = element_kernels(
         x_obs, y_obs, els, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba
     )
-    if basis != _ELEMENT_BASIS[kind]:
+    if not _is_element_basis(kind, basis):
         T = transform if transform is not None else basis_transform(
             els, kind=kind, basis=basis, geometry=geometry, connectivity=connectivity
         )
         U, S = _apply_transform(U, S, T, geometry)
 
-    n_nodes = _NODES[kind]
-    if basis == _ELEMENT_BASIS[kind]:
+    n_nodes = _element_nodes(kind, basis)
+    if _is_element_basis(kind, basis):
         index, node = np.repeat(np.arange(n_els), n_nodes), np.tile(np.arange(n_nodes), n_els)
     elif basis == "constant":
         index, node = np.arange(n_els), np.full(n_els, -1)
     elif index is not None:  # given by the caller (a Mesh's nodal force layout)
         node = np.full(len(index), -1)
     else:  # patch bases: connectivity row, or the element of a one-ring patch
-        index = patch_elements(els, basis, connectivity)
+        index = patch_elements(els, basis, connectivity, kind=kind)
         index = np.arange(len(index)) if connectivity is not None else index
         node = np.full(len(index), -1)
 
@@ -2481,17 +2511,18 @@ def get_slip_kernels(
 
 
 def get_force_kernels(
-    x_obs, y_obs, els, *, geometry, mu, nu=None, basis="linear", connectivity=None,
+    x_obs, y_obs, els, *, geometry, mu, nu=None, basis="hat", connectivity=None,
     use_numba=None,
 ):
     """Displacement and stress kernels of line-force sources on all elements of `els`.
 
     Most users should build a `Mesh` and call `get_kernels` instead.
 
-    basis : {"linear", "constant", "trapezoid"}
-        "linear": 2 ramps per element, (w+s)/2w and (w-s)/2w; "constant": 1 per
-        element (sum of the ramps); "trapezoid": 1 per 3-element patch in
-        `connectivity`.
+    basis : {"hat", "quadratic", "linear", "constant", "trapezoid", "nodal"}
+        "hat" (the default): one quadratic hat per element, C1 piecewise-quadratic force along each chain with free
+        ends (`force_hats`); "quadratic": 3 node values per element (x1, midpoint, x2; `force_quadratic`);
+        "linear": 2 ramps per element, (w+s)/2w and (w-s)/2w; "constant": 1 per element (sum of the ramps);
+        "trapezoid": 1 per 3-element patch in `connectivity`.
 
     Other parameters and returns are as in `get_slip_kernels`; `use_numba`
     works in both geometries.
@@ -2547,12 +2578,16 @@ class CoefficientLayout:
         for k, c in self.columns.items():
             b = self.basis[k]
             what = {
-                "quadratic": "3 per element: slip at s = -2w/3, 0, +2w/3",
+                "quadratic": "3 per element: slip at s = -2w/3, 0, +2w/3" if k == "slip"
+                else "3 per element: force at x1, midpoint, x2",
                 "constant": "1 per element: constant value",
                 "linear": "2 per element: ramps (w+s)/2w, (w-s)/2w",
                 "hat": "1 per hat: amplitude of the hat with unit slip at its element's centre "
+                "(neighbouring hats also contribute there)" if k == "slip" else
+                "1 per force element: amplitude of its quadratic hat, unit force at the element's centre "
                 "(neighbouring hats also contribute there)",
                 "trapezoid": "1 per trapezoid: force on its middle element (only that trapezoid covers it)",
+                "nodal": "1 per node (tent) or half-hat",
             }[b]
             n_src = (c.stop - c.start) // pe
             lines.append(f"  x[{c.start}:{c.stop}] {k}, {b} basis, {n_src} source coefficients ({what})")
@@ -2980,6 +3015,9 @@ class Mesh:
                                      "one patch; repeated patches make the system singular)")
             elif c is not None:
                 raise ValueError(f"connectivity[{k!r}] is only used with patch bases, not {b!r}")
+            if k == "force" and b == "hat" and c is not None:
+                raise ValueError("force hats follow the mesh topology (one hat per force element): give no force "
+                                 "connectivity")
             self.basis[k], self.connectivity[k] = b, c
         for k in set(basis) | set(connectivity):
             if k not in self.kinds:
@@ -3232,6 +3270,8 @@ class Mesh:
             raise ValueError(f"{kind} uses the {b!r} basis, which has no patches")
         if self.connectivity[kind] is not None:
             return self.connectivity[kind].copy()
+        if kind == "force" and b == "hat":
+            raise ValueError("force hats have no connectivity rows: one hat per force element (`force_hats`)")
         sub, idx, _ = self.subset(kind)
         local = one_ring_connectivity(sub) if b == "hat" else trapezoid_connectivity(sub)
         return np.where(local >= 0, idx[local], -1)
@@ -3327,7 +3367,8 @@ class Mesh:
             if self.basis[kind] == "nodal":
                 self._cache[key] = nodal_force_coefficients(sub, self.nodal_layout(), geometry=geometry)
             else:
-                breaks = self.trapezoid_restart_points() if self.basis[kind] == "trapezoid" else None
+                breaks = (self.trapezoid_restart_points()
+                          if kind == "force" and self.basis[kind] in ("trapezoid", "hat") else None)
                 self._cache[key] = basis_transform(sub, kind=kind, basis=self.basis[kind], geometry=geometry,
                                                    connectivity=conn, breaks=breaks)
         return self._cache[key]
@@ -3356,10 +3397,10 @@ class Mesh:
             return len(self.nodal_layout()["owner"])
         if b in _PATCH_BASES and self.connectivity[kind] is None:  # default patches
             sub, _, _ = self.subset(kind)
-            return len(patch_elements(sub, b))
+            return len(patch_elements(sub, b, kind=kind))
         if b in _PATCH_BASES:
             return len(self.connectivity[kind])
-        return n if b == "constant" else n * _NODES[kind]
+        return n if b == "constant" else n * _element_nodes(kind, b)
 
     def columns(self, kind, *, geometry):
         """Slice of one source type in the flattened coefficient vector."""
@@ -3386,8 +3427,8 @@ class Mesh:
         for k in self.kinds:
             sub, idx, conn = self.subset(k)
             b = self.basis[k]
-            if b == _ELEMENT_BASIS[k]:
-                nn = _NODES[k]
+            if _is_element_basis(k, b):
+                nn = _element_nodes(k, b)
                 el, nd = np.repeat(idx, nn), np.tile(np.arange(nn), len(idx))
             elif b == "constant":
                 el, nd = idx, np.full(len(idx), -1)
@@ -3395,7 +3436,7 @@ class Mesh:
                 el = idx[self.nodal_layout()["owner"]]
                 nd = np.full(len(el), -1)
             else:
-                el = idx[patch_elements(sub, b, conn)]
+                el = idx[patch_elements(sub, b, conn, kind=k)]
                 nd = np.full(len(el), -1)
             columns[k] = self.columns(k, geometry=geometry)
             kind += [k] * (len(el) * pe)
@@ -3414,17 +3455,21 @@ class Mesh:
 
     def node_values(self, x, kind, *, geometry, frame="local"):
         """Slip at s = -w, 0, +w of every element of that type, shape (n, 3, n_dir), or
-        force at the start and end node, shape (n, 2, n_dir), from a solution x in any
-        basis (quadratic, constant, hat; linear, trapezoid). frame: "local" (t, n) or
-        "global" (x, y); antiplane has n_dir = 1."""
+        force at (x1, midpoint, x2), shape (n, 3, n_dir), for the quadratic force bases (hat, quadratic), or at the
+        start and end node, shape (n, 2, n_dir), for the linear ones (linear, constant, trapezoid, nodal), from a
+        solution x. frame: "local" (t, n) or "global" (x, y); antiplane has n_dir = 1."""
         sub, _, _ = self.subset(kind)
         c = self.element_coefficients(x, kind, geometry=geometry)
+        nn = _element_nodes(kind, self.basis[kind])
         if kind == "slip":
             M, _ = slip_node_matrices(sub, geometry=geometry, reference=frame)
+        elif nn == 3:
+            from .force_hats import force_node_matrix_quadratic
+            M = force_node_matrix_quadratic(sub, geometry=geometry, reference=frame)
         else:
             M = force_node_matrix(sub, geometry=geometry, reference=frame)
         pe = 1 if geometry == "antiplane" else 2
-        return (M @ c).reshape(len(sub.x_centers), _NODES[kind], pe)
+        return (M @ c).reshape(len(sub.x_centers), nn, pe)
 
     # --- continuity (general, element-DOF formulation) ------------------------------
 
@@ -3464,7 +3509,7 @@ class Mesh:
             raise ValueError(f"geometry must be one of {_GEOMETRIES}, got {geometry!r}")
         blocks, info = [], {k: [] for k in ("kind", "node_type", "quantity", "element", "x", "y")}
         n_cols = self.n_columns(geometry=geometry)
-        if "force" in self.kinds and self.basis["force"] == "linear":
+        if "force" in self.kinds and self.basis["force"] in ("linear", "quadratic"):
             raise ValueError(
                 "force sources use the trapezoid basis; the general element-DOF form "
                 "(basis 'linear' with continuity rows) is not supported for force"
@@ -3495,7 +3540,7 @@ class Mesh:
         x = np.asarray(x, dtype=float).ravel()
         x, _ = _split_reactions(self, x, geometry)
         a = x[self.columns(kind, geometry=geometry)]
-        if self.basis[kind] == _ELEMENT_BASIS[kind]:
+        if _is_element_basis(kind, self.basis[kind]):
             return a
         T = self.transform(kind, geometry=geometry)
         if geometry == "antiplane":
@@ -3866,7 +3911,7 @@ def _collocation_points(mesh):
         elif b == "constant":
             local = np.arange(len(idx))
         else:
-            local = patch_elements(sub, b, conn)
+            local = patch_elements(sub, b, conn, kind=k)
         for le in local:
             e = int(idx[le])
             for key, v in (("owner", e), ("x", els.x_centers[e]), ("y", els.y_centers[e]),
@@ -4638,9 +4683,9 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     n_cols = mesh.n_columns(geometry=geometry)
     if "slip" in mesh.kinds and mesh.basis["slip"] not in ("quadratic", "hat", "constant"):
         raise ValueError(f"slip basis {mesh.basis['slip']!r} is not supported by solve")
-    if "force" in mesh.kinds and mesh.basis["force"] not in ("nodal", "trapezoid"):
-        raise ValueError("solve uses the nodal or the trapezoid force basis: "
-                         "Mesh(basis={'force': 'nodal'}) (recommended) or {'force': 'trapezoid'}")
+    if "force" in mesh.kinds and mesh.basis["force"] not in ("hat", "nodal", "trapezoid"):
+        raise ValueError("solve uses the force hats (the default, Mesh(basis={'force': 'hat'})); the older "
+                         "'nodal' and 'trapezoid' bases are still accepted")
 
     # collocation points and the operators giving slip / force density there
     rec = _collocation_points(mesh)
@@ -4660,13 +4705,16 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             T = T if geometry == "antiplane" else T.reshape(T.shape[0] * 2, -1)
             if k == "slip":
                 M, _ = slip_node_matrices(sub, geometry=geometry, reference="local")
+            elif mesh.basis[k] in _QUADRATIC_FORCE:
+                from .force_hats import force_node_matrix_quadratic
+                M = force_node_matrix_quadratic(sub, geometry=geometry, reference="local")
             else:
                 M = force_node_matrix(sub, geometry=geometry, reference="local")
             cache[k] = (sub, T, M, mesh.columns(k, geometry=geometry))
         sub, T, M, cols = cache[k]
         op = np.zeros((pe, n_cols))
-        if k == "slip":
-            op[:, cols] = M[pe * (3 * le + 1) : pe * (3 * le + 2)] @ T  # centre node, local frame
+        if k == "slip" or mesh.basis[k] in _QUADRATIC_FORCE:  # centre node (3 per element), local frame
+            op[:, cols] = M[pe * (3 * le + 1) : pe * (3 * le + 2)] @ T
         elif rec["nodal"][i_pt] < 0:  # trapezoids: force density at the element centre, local frame
             op[:, cols] = 0.5 * (M[pe * 2 * le : pe * (2 * le + 1)] + M[pe * (2 * le + 1) : pe * (2 * le + 2)]) @ T
         else:  # nodal: force density at the collocation point, global frame
