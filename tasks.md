@@ -49,7 +49,10 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
   0.05 / 0.025): mu2 = 0.01: nu = 0 -0.05/-0.03/-0.01 %, 0.25 +0.13/+0.03/+0.01 %, 0.45 +0.21/+0.05/+0.01 %;
   mu2 = 1e-3: nu = 0 -0.21/-0.10/-0.04 %, 0.25 +0.23/+0.05/+0.01 %, 0.45 +0.42/+0.10/+0.02 % (trapezoids at
   mu2 = 1e-3, nu = 0.25: 45/24/13 %). What stays open in the junction family: a force chain ending on a clamped
-  ('u') slip tip (below). Element-mean traction rows on slip elements (`t_rows="mean"`, default) make the lid
+  ('u') slip tip (below). Reproduced by the verifier entry for entry. Residual R1 (not blocking): the nu = 0 column
+  converges at only ~1.2 and grows 4x from mu2 = 0.01 to 1e-3 (a small leftover junction term where the (1 - 2 nu)
+  coupling peaks): 0.04 % at h = 0.025 and 1000:1. W = 30 n = 4 (6 % of n = 2) is +9.8 % late at h = 0.2 (main
+  +20.6 %); h = 0.1 pending. Element-mean traction rows on slip elements (`t_rows="mean"`, default) make the lid
   second order with no contrast amplification: mu2 = 0.01, nu = 0.25: 0.13 / 0.029 / 0.0069 % (h = 0.1 / 0.05 /
   0.025); nu = 0.45: 0.21 / 0.049 %; mu2 = 1e-3, nu = 0.45: 0.42 / 0.096 %; nu = 0 (testing session): -0.05 / -0.03
   / -0.01 %; homogeneous tank 0.037 / 0.010 % (was 0.55 / 0.37 %). The roller walls' t_local rows were point
