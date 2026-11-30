@@ -77,11 +77,9 @@ basis functions are the quadratic B-splines:
   inside its support). So $c_{tip} = \sum_{q \le p} a_q c_q$, and hat $q$ carries $a_q$ times the tip B-spline. The
   span contains every quadratic up to the end: on 3 or more elements; linears on 2; constants on 1. Trapezoids
   could not represent a linear anywhere; tapering $F$ to zero at a crossing cost 10-20x in plane strain.
-- **Tapered ends.** A `Mesh` with boundary conditions keeps free ends only where its chains end at
-  `trapezoid_restart_points`: a traction or roller surface (`force_open_ends`), a junction, a crossing or overlap
-  end. Other tips are tapered (the tip B-spline is dropped, $F = 0$ there), as with trapezoids: an interface ending
-  on a clamped boundary or at a truncation. Kernel-level calls (`force_hat_coefficients` without `tapered`) keep
-  every end free.
+- **No tapering.** Every chain end is free, clamped walls and truncations included. Tapering those
+  ($F = 0$, as trapezoids did) was tried: it changed neither the clamped-plate growing mode (0.216 tapered vs
+  0.189 free) nor the truncated plate (identical). `force_hat_coefficients(tapered=...)` keeps the option.
 
 Checks: on a straight chain with prescribed $F_n = 1 + 0.5x$, the shear bias at the centres is 1e-17 (trapezoids:
 $-0.28\,hF'$ at $\nu = 0$). Exact quadratic reproduction on non-uniform chains, including the ends.

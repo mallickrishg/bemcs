@@ -120,10 +120,9 @@ def segment_spline_values(lengths, closed, free=(True, True)):
 
 def force_hat_coefficients(els, *, geometry, breaks=None, tapered=None, tol=1e-9):
     """Transform from quadratic-force element DOFs (node values at x1, midpoint, x2 of every element) to force hats,
-    one per element, in element order. Chain ends are free, except chain tips listed in `tapered` ((k, 2)
-    points), where F = 0 (`Mesh` tapers the tips that are not break points: an interface ending on a clamped
-    boundary or at a truncation, as the trapezoids did; a free value there gave a growing mode in the
-    viscoelastic operator of a plate with clamped ends). Returns (3 n, n) in antiplane and (3 n, 2, n, 2) [dof, local direction of the
+    one per element, in element order. Chain ends are free (`Mesh` uses free ends everywhere), except chain tips
+    listed in `tapered` ((k, 2) points), where F = 0 (an option; tapering at clamped walls and truncations was
+    measured and helped neither the clamped-plate growing mode nor the truncated plate). Returns (3 n, n) in antiplane and (3 n, 2, n, 2) [dof, local direction of the
     dof's element, hat, local direction of the hat's element] in plane strain."""
     from .bemAssembly import _chains
     n_els = len(els.x_centers)

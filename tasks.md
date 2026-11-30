@@ -65,8 +65,8 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
   hats give a growing mode, rate 0.18-0.22 at every end refinement (h_max 5 / 2 / 1 / 0.5), point or mean rows,
   free or tapered force tip. Trapezoids are stable only on the coarse test mesh (h_max = 1 / 0.5: 0.023 / 0.077).
   The test stays on trapezoids until the junction is treated.
-- Free-end rule revised: free at `trapezoid_restart_points` (traction/roller surfaces, junctions, crossings), tapered
-  (F = 0) at other tips (clamped boundaries, truncations), as the trapezoids were.
+- Free-end rule: every force chain end is free. Tapering clamped walls and truncations (as trapezoids did) was tried
+  and reverted: no effect on the clamped-plate mode (0.216 vs 0.189 free) or on the truncated plate (identical).
 
 **Why (diagnosis in `viscoelastic_theory.md` §3.5b "Open").** At a stiff/soft interface the error is O(h) times the
 contrast, from two sources:

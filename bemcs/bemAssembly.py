@@ -3380,7 +3380,6 @@ class Mesh:
                 breaks = (self.trapezoid_restart_points()
                           if kind == "force" and self.basis[kind] in ("trapezoid", "hat") else None)
                 self._cache[key] = basis_transform(sub, kind=kind, basis=self.basis[kind], geometry=geometry,
-                                                   taper_tips=kind == "force" and self.bc_type is not None,
                                                    connectivity=conn, breaks=breaks)
         return self._cache[key]
 
