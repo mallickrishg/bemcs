@@ -51,7 +51,9 @@ def _surface(h, L, rho, rho_out=0.0):
     xs = graded(h, L=L, flat=4.0)
     els = _els(xs[:-1], 0 * xs[:-1], xs[1:], 0 * xs[1:])
     n = len(xs) - 1
-    q = np.exp(-els.x_centers**2)
+    # element means of the load (traction rows are element means): exp(-x^2) averaged over each element
+    from scipy.special import erf
+    q = np.sqrt(np.pi) / 2 * (erf(xs[1:]) - erf(xs[:-1])) / (xs[1:] - xs[:-1])
     dens = {"element": list(range(n)), "side": ["minus"] * n, "rho": [rho] * n}
     if rho_out:
         dens = {k: v + w for (k, v), w in zip(dens.items(), (list(range(n)), ["plus"] * n, [rho_out] * n))}

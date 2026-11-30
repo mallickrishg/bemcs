@@ -2920,7 +2920,10 @@ class Mesh:
         "u_local" on slip elements are sampled on the -n side (`solve(side=)`), which
         must be the inside of the body on a boundary.
     bc_value : (n_els,) or (n_els, 2) array
-        Prescribed values (ignored for "h").
+        Prescribed values (ignored for "h"). Traction values ("t", "t_local") are element means (the traction
+        rows are imposed as means over each element, `solve(t_rows="mean")`): exact for a piecewise-constant
+        load; a smooth load given by its values at the element centres is O(h^2) off (pass the element means
+        for full accuracy). Slip and displacement values are at the element centres.
     mu_minus, mu_plus : (n_els,) arrays
         Shear modulus on the -n and +n side of each element (n = element unit
         normal). Required by `solve`. Interface ("h") elements: the two materials.
@@ -4842,6 +4845,43 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
         if len(it_):
             t_mean = _element_mean_points(rec, it_, els, colloc, side * off, nx, ny)
             Tg, Tl = _apply_mean_tractions(mesh, t_mean, Tg, Tl, nx, ny, sx, sy, pe, kq)
+    if gravity is not None and (h_mean is not None or t_mean is not None):
+        # a mean row imposes the element mean of (true traction + chi n): chi = g u_e + phi_1 is averaged over the
+        # same points (the interface rows' chi_h at the sampled points, the Robin rows' chi_r at the Robin points)
+        def _mean_chi(mm, sel, shift):
+            """Element means of chi (per source column) and of the background's chi at the points of `mm` for its
+            rows `sel` (positions within mm["rows"]), moved along n by `shift` (per row)."""
+            r = mm["rows"][sel]
+            qx = (mm["x"][sel] + (shift * nx[r])[:, None]).ravel()
+            qy = (mm["y"][sel] + (shift * ny[r])[:, None]).ravel()
+            Uq, _, _ = get_kernels(qx, qy, mesh, **kq)
+            Uq = Uq - gshift[None]
+            phq = sg["phi"](qx, qy) if sg is not None else None
+            fq = _gravity_field(gravity, qx, qy)
+            n_q = mm["x"].shape[1]
+            c = np.tensordot(mm["w"], _chi_rows(fq, Uq, phq, sigma).reshape(len(r), n_q, -1), axes=([0], [1]))
+            cb = None
+            if background is not None:
+                cb = _chi_rows(fq, _bg_u(qx, qy), phq, sig_bg)[:, 0].reshape(len(r), n_q) @ mm["w"]
+            return r, c, cb
+        chi_h, chi_r = np.array(chi_h), np.array(chi_r)
+        if background is not None:
+            chi_bg_h, chi_bg_r = np.array(chi_bg_h), np.array(chi_bg_r)
+        if h_mean is not None:
+            sel = np.flatnonzero(drho[colloc[h_mean["rows"]]] != 0)
+            if len(sel):
+                r, c, cb = _mean_chi(h_mean, sel, np.zeros(len(sel)))
+                chi_h[r] = c
+                if cb is not None:
+                    chi_bg_h[r] = cb
+        if t_mean is not None:
+            sel = np.flatnonzero(robin[colloc[t_mean["rows"]]] != 0)
+            if len(sel):
+                r0 = t_mean["rows"][sel]
+                r, c, cb = _mean_chi(t_mean, sel, (rs * roff - side * off)[r0])
+                chi_r[r] = c
+                if cb is not None:
+                    chi_bg_r[r] = cb
     mu_side = np.where(side < 0, mesh.mu_minus, mesh.mu_plus)[colloc]
     # background (remote) field: its contribution to each row moves to the right-hand side
     if background is not None:
