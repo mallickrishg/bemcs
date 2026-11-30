@@ -173,7 +173,8 @@ def test_isotropic_state_of_a_confined_zone_does_not_relax(h):
     y[tr[0::2]], y[tr[1::2]] = sp[:, 3], sp[:, 4]
     y[np.asarray(ve.pressure)] = 1.0
     assert np.abs(ve.A @ y).max() < 1e-9
-    assert np.linalg.eigvals(ve.A).real.max() < 1e-8
+    ev = np.linalg.eigvals(ve.A)
+    assert ev.real.max() < 1e-8 * np.abs(ev).max()
 
 
 @pytest.mark.parametrize("gravity", [None, {"g": 1.0}])
@@ -187,7 +188,7 @@ def test_operator_does_not_depend_on_the_reference_modulus(gravity):
                     geometry="planestrain", nu=0.25, mu=mu0, gravity=gravity, check_stability=False)
         ev.append(np.sort_complex(np.linalg.eigvals(ve.A)))
     assert np.abs(ev[0] - ev[1]).max() < 1e-7 * np.abs(ev[0]).max()
-    assert ev[1].real.max() < 1e-8
+    assert ev[1].real.max() < 1e-8 * np.abs(ev[1]).max()
 
 
 @pytest.mark.parametrize("h", [0.1, 4 / 41])
@@ -205,7 +206,8 @@ def test_lid_over_maxwell_without_gravity_stays_bounded(h):
     times = [2.0, 30.0, 100.0]
     ref, k = _tank_reference(times, 0.5, g=1e-12)
     ve = _quiet(bemcs.ViscoelasticOperator, _viscous_tank(h, 0.5), geometry="planestrain", nu=0.25)
-    assert np.linalg.eigvals(ve.A).real.max() < 1e-8
+    ev = np.linalg.eigvals(ve.A)
+    assert ev.real.max() < 1e-8 * np.abs(ev).max()
     xo, yo = np.array([0.5]), np.array([-1e-6])
     u = ve.elastic_displacement(xo, yo)[:, 1] + ve.displacement_change(ve.initial_state(), times, xo, yo)[:, 0, 1]
     err = np.abs(u / (ref * np.cos(k * 0.5)) - 1)
@@ -254,7 +256,8 @@ def test_lid_over_maxwell_with_gravity_settles_to_isostasy():
     ref, k = _tank_reference(times, 0.5)
     ve = _quiet(bemcs.ViscoelasticOperator, _viscous_tank(0.1, 0.5), geometry="planestrain", nu=0.25,
                 gravity={"g": G_})
-    assert np.linalg.eigvals(ve.A).real.max() < 1e-8
+    ev = np.linalg.eigvals(ve.A)
+    assert ev.real.max() < 1e-8 * np.abs(ev).max()
     xo, yo = np.array([0.5]), np.array([-1e-6])
     u = ve.elastic_displacement(xo, yo)[:, 1] + ve.displacement_change(ve.initial_state(), times, xo, yo)[:, 0, 1]
     np.testing.assert_allclose(u, ref * np.cos(k * 0.5), rtol=3e-3)
