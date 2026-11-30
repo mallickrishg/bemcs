@@ -1077,6 +1077,7 @@ def _force_antiplane_numpy(x_obs, y_obs, x_centers, y_centers, half_lengths, rot
 _GEOMETRIES = ("antiplane", "planestrain")
 _KINDS = ("slip", "force")  # block order along the source axis at level 1
 _ELEMENT_BASIS = {"slip": "quadratic", "force": "linear"}
+_DEFAULT_BASIS = {"slip": "quadratic", "force": "hat"}  # Mesh defaults
 _NODES = {"slip": 3, "force": 2}  # nodes per element of the element basis
 _BASES = {
     "slip": ("quadratic", "constant", "hat"),
@@ -2866,9 +2867,10 @@ class Mesh:
         Source type of every element. If omitted, it follows bc_type: elements
         with bc_type "h" are force elements, all others slip elements.
     basis : dict, optional
-        {"slip": ..., "force": ...}. Defaults: "quadratic" slip, "linear" force.
+        {"slip": ..., "force": ...}. Defaults: "quadratic" slip, "hat" force (one quadratic hat per force
+        element, `force_hats`).
         For `solve`: slip "quadratic" (general form with continuity rows) or
-        "hat" (one-ring hats); force "trapezoid".
+        "hat" (one-ring hats); force "hat" (the default; "trapezoid" and "nodal" are the older bases).
     connectivity : dict, optional
         {"slip": (n, 3) int, "force": (m, 3) int} with *global* element
         indices. Optional for "hat" and "trapezoid"; defaults from the mesh
@@ -3001,7 +3003,7 @@ class Mesh:
         self.basis = {}
         self.connectivity = {}
         for k in self.kinds:
-            b = basis.get(k, _ELEMENT_BASIS[k])
+            b = basis.get(k, _DEFAULT_BASIS[k])
             if b not in _BASES[k]:
                 raise ValueError(f"basis {b!r} is not available for {k}; choose from {_BASES[k]}")
             c = connectivity.get(k)
@@ -4371,7 +4373,9 @@ def _gauged_kernels(mesh, gravity, geometry, mu, nu, use_numba):
     key = ("log_gauge", geometry, float(mu), float(nu), gravity["gauge_length"])
     if key not in mesh._cache:
         kinds = mesh.kinds
-        conn = {k: mesh.patch_connectivity(k) for k in kinds if mesh.basis[k] in _PATCH_BASES}
+        # force hats follow the topology (no connectivity rows); the scaled mesh rebuilds them
+        conn = {k: mesh.patch_connectivity(k) for k in kinds
+                if mesh.basis[k] in _PATCH_BASES and not (k == "force" and mesh.basis[k] == "hat")}
         lab = np.asarray(mesh.labels)
         scaled = {}
 
@@ -4672,7 +4676,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     mean(F - kappa t) = 0 (`mean_rule`, H_MEAN_POINTS points); "point" at the element centre. On a polygon a
     continuous force density leaves a log-singular stress at every kink of angle theta ~ h; at a midpoint these sum
     to an O(h) traction error (2 theta (1 - ln 2) per element) that the 'h' row multiplies by the contrast, while
-    their mean over the element is exact (heterogeneous_theory.md section Q.3). Straight interfaces are unaffected.
+    their mean over the element is exact (quadratic_forces_theory.md section Q.3). Straight interfaces are unaffected.
 
     Returns (A, b, rows) with rows a dict of per-row arrays: element, component,
     type ("s", "u", "u_local", "t", "t_local", "h" or "continuity").
@@ -5595,11 +5599,11 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
           return_driven=False, gravity=None, h_rows="mean"):
     """Solve a BEM problem defined by a Mesh with boundary conditions.
 
-    Force basis: trapezoids ("trapezoid", the default choice throughout bemcs) or the
-    continuous piecewise-linear "nodal" basis (tents, second order on straight interfaces
-    in plane strain; an option). A force chain that reaches the free surface has an open
-    end there (`Mesh.force_open_ends`); a fault cutting through an interface is a crossing
-    (`Mesh.fault_crossings`), handled by restarting the trapezoids.
+    Force basis: quadratic hats ("hat", the default): one per force element, a C1
+    piecewise-quadratic force density along each chain with free ends wherever a chain ends
+    (a free surface, a wall, a junction) and cut at fault crossings (`Mesh.fault_crossings`),
+    where the density jumps (`force_hats`). The interface rows are element means
+    (`h_rows`). The older trapezoids ("trapezoid") and tents ("nodal") are still accepted.
 
     The formulation follows the mesh bases:
 
@@ -5608,8 +5612,9 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
       direction on every non-tip element;
     - slip "hat": the reduced form, one-ring hats (or the given connectivity), one
       BC row per direction at the centre of each hat element;
-    - force "trapezoid" (the only force basis): one row per direction at the centre
-      of each trapezoid's middle element.
+    - force "hat": one row per direction and force element, the mean over the element
+      of the interface condition; force "trapezoid": at the centre of each trapezoid's
+      middle element; "nodal": at each node (half-hats at their element's centre).
 
     Rows are exact: slip ("s") and force density ("h") at a collocation centre come
     from the basis transforms. "u", "u_local", "t", "t_local" and "h" rows sample the
@@ -6076,7 +6081,7 @@ def plot_fields(mesh, x, *, geometry, mu=None, nu=None, xlim, ylim, n=(100, 100)
 # Green's functions of a whole mesh
 # =============================================================================
 
-_GF_BASIS = {"slip": "hat", "force": "trapezoid"}
+_GF_BASIS = {"slip": "hat", "force": "hat"}
 _MEAN_WEIGHTS = np.array([3 / 8, 1 / 4, 3 / 8])  # element average of the quadratic slip nodes
 
 
@@ -6254,11 +6259,12 @@ def get_greens_functions(mesh, x_obs, y_obs, *, geometry, nu=None, connectivity=
         Poisson's ratio (plane strain).
     connectivity : optional, with a mesh file
         None: bemcs builds the patches (one-ring slip hats, including triple junctions;
-        force trapezoids with free ends at open ends and junctions). Otherwise one
+        force hats, one per force element, with free ends at chain ends, junctions and crossings). Otherwise one
         connectivity file, a list of files (the slip or force kind of each is inferred), or
         {"slip": path, "force": path}.
     basis : dict, optional, with a mesh file
-        Default {"slip": "hat", "force": "trapezoid"}; e.g. {"force": "nodal"}.
+        Default {"slip": "hat", "force": "hat"}; e.g. {"force": "trapezoid"} (force hats take no connectivity
+        file).
     mu_obs : optional
         Shear modulus at the observation points that the stresses are scaled to:
         None (default) from the mesh (`Mesh.modulus_at`), a callable mu(x, y), a number,

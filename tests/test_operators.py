@@ -180,7 +180,7 @@ def test_mesh_continuity_operator_blocks(els_curved, geometry):
 
 def test_mesh_continuity_operator_rejects_linear_force(els_curved):
     """Force sources are solved with trapezoids only (decided 2026-11-16)."""
-    mesh = bemcs.Mesh(els_curved, ["s", "s", "f", "f"])  # default force basis: linear
+    mesh = bemcs.Mesh(els_curved, ["s", "s", "f", "f"], basis={"force": "linear"})
     with pytest.raises(ValueError, match="trapezoid"):
         mesh.continuity_operator(geometry="planestrain")
 

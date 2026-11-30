@@ -1,4 +1,4 @@
-"""Quadratic hat basis for line forces: one hat per force element (heterogeneous_theory.md section Q.2).
+"""Quadratic hat basis for line forces: one hat per force element (quadratic_forces_theory.md section Q.2).
 
 Along every chain of force elements (`bemAssembly._chains`, split at junctions of three or more force elements and
 at the `breaks`, e.g. fault crossings) the force density is a C1 piecewise-quadratic spline in arc length, with
@@ -99,18 +99,9 @@ def segment_spline_values(lengths, closed):
         return V
     knots = np.r_[t[0], t[0], t, t[-1], t[-1]]  # open (clamped) knot vector, n + 2 B-splines
     nb = n + 2
-    vals = np.zeros((n, 3, nb))
-    for i in range(nb):
-        c = np.zeros(nb)
-        c[i] = 1.0
-        spl = BSpline(knots, c, 2, extrapolate=False)
-        for k in range(n):
-            for j, frac in enumerate((0.0, 0.5, 1.0)):
-                s = t[k] + frac * lengths[k]
-                v = spl(s)
-                if np.isnan(v):  # the right end of the knot span (extrapolate=False gives nan at t[-1])
-                    v = BSpline(knots, c, 2, extrapolate=True)(s)
-                vals[k, j, i] = float(v)
+    x = (t[:-1, None] + np.array([0.0, 0.5, 1.0])[None] * lengths[:, None]).ravel()
+    x[-1] = t[-1]  # exactly the last knot
+    vals = BSpline.design_matrix(x, knots, 2, extrapolate=True).toarray().reshape(n, 3, nb)
     # B-spline i (0 .. n + 1) has knots knots[i : i + 4]; coefficient = blossom at (knots[i + 1], knots[i + 2])
     pairs = [(knots[i + 1], knots[i + 2]) for i in range(nb)]
     deg = min(2, n - 1)
@@ -146,10 +137,9 @@ def force_hat_coefficients(els, *, geometry, breaks=None, tol=1e-9):
             V = segment_spline_values(lengths, seg_closed)  # (element k, walk node j, hat p)
             for p, ep in enumerate(seg):
                 scale = 1.0 / V[p, 1, p]  # unit value at the hat's own centre
-                for k, ek in enumerate(seg):
+                for k in np.flatnonzero(np.abs(V[:, :, p]).max(axis=1) > 0):
+                    ek = seg[k]
                     col = V[k, :, p] * scale
-                    if not np.any(col):
-                        continue
                     if not fwd[k]:
                         col = col[::-1]  # walk order -> (x1, mid, x2)
                     rot = 1.0 if pe == 1 else R[ek].T @ R[ep]  # hat direction (local to ep) in ek's frame

@@ -107,13 +107,18 @@ def test_lopsided_trapezoids_at_a_crossing_give_a_spurious_net_force():
 
 def test_traction_is_continuous_at_interface_collocation_points():
     _, _, mesh, x, rows = _surface_error(1.63, 0.1, L=100.0)
-    xk = mesh.els.x_centers[rows["element"][rows["type"] == "h"]]
-    xk = xk[np.abs(xk) < 2]
+    """The interface rows hold as element means (the force density steps at the fault crossing, so the centre
+    values of the two elements next to it differ at O(h))."""
+    e = rows["element"][rows["type"] == "h"]
+    e = e[np.abs(mesh.els.x_centers[e]) < 2]
+    q, w = bemcs.bemAssembly.mean_rule(bemcs.bemAssembly.H_MEAN_POINTS)
+    xk = (mesh.els.x_centers[e][:, None] + q[None] * mesh.els.half_lengths[e][:, None]).ravel()
     mf = lambda X, Y: np.where(Y > -LAYERED_H, LAYERED_MU1, LAYERED_MU2)  # noqa: E731
     kw = dict(geometry="antiplane", mu=1.0, mu_field=mf)
     above = bemcs.evaluate_fields(mesh, x, xk, np.full_like(xk, -LAYERED_H + 1e-7), **kw)["syz"]
     below = bemcs.evaluate_fields(mesh, x, xk, np.full_like(xk, -LAYERED_H - 1e-7), **kw)["syz"]
-    assert np.abs(above - below).max() < 1e-4 * np.abs(above).max()
+    jump = ((above - below).reshape(len(e), -1)) @ w
+    assert np.abs(jump).max() < 1e-4 * np.abs(above).max()
 
 
 # ----------------------------------------------------------------------------

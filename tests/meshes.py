@@ -56,7 +56,7 @@ def layered_slip(depth, D):
     return np.where(depth < D, np.cos(0.5 * np.pi * depth / D) ** 2, 0.0)
 
 
-def layered_mesh(D, h, L=300.0, ratio=1.08, h_max=5.0, lopsided=False):
+def layered_mesh(D, h, L=300.0, ratio=1.08, h_max=5.0, lopsided=False, force_basis="hat"):
     """Vertical fault from the surface to depth D (no node on the interface), free surface
     and interface on [-L, L]: spacing h for |x| < 2, then log-spaced up to h_max. Force
     trapezoids restarting at the fault crossing (`Mesh.split_force_trapezoids`, what a user
@@ -79,13 +79,14 @@ def layered_mesh(D, h, L=300.0, ratio=1.08, h_max=5.0, lopsided=False):
     bemcs.standardize_els_geometry(els, reorder=False)
     mu_f = np.where(zc > -H, MU1, MU2)
     conn = None
-    if not lopsided:
-        conn = {"force": layered_mesh(D, h, L, ratio, h_max, lopsided=True).split_force_trapezoids()}
+    if not lopsided and force_basis == "trapezoid":  # hats are cut at the crossing by default
+        conn = {"force": layered_mesh(D, h, L, ratio, h_max, lopsided=True, force_basis="trapezoid")
+                .split_force_trapezoids()}
     return bemcs.Mesh(els, bc_type=["s"] * n_f + ["t"] * n + ["h"] * n, connectivity=conn,
                       bc_value=np.r_[layered_slip(-zc, D), np.zeros(2 * n)],
                       mu_minus=np.r_[mu_f, np.full(n, MU1), np.full(n, MU2)],
                       mu_plus=np.r_[mu_f, np.full(n, MU1), np.full(n, MU1)],
-                      basis={"slip": "quadratic", "force": "trapezoid"})
+                      basis={"slip": "quadratic", "force": "trapezoid" if lopsided else force_basis})
 
 
 # ----------------------------------------------------------------------------
@@ -96,7 +97,7 @@ CONTACT_MU1, CONTACT_MU2, CONTACT_D = 1.0, 4.0, 1.0
 CONTACT_SURFACE = np.r_[-np.geomspace(5, 0.02, 12), np.geomspace(0.02, 5, 12)]  # surface points
 
 
-def contact_mesh(dist, h, L=300.0, ratio=1.08, h_max=5.0):
+def contact_mesh(dist, h, L=300.0, ratio=1.08, h_max=5.0, force_basis="hat"):
     """Fault at x = 0 (0..CONTACT_D), free surface on [-L, L], vertical contact at x = dist from
     the surface to depth L; spacing h near the fault, log-spaced beyond (dist a multiple of h)."""
     MU1, MU2, D = CONTACT_MU1, CONTACT_MU2, CONTACT_D
@@ -120,7 +121,7 @@ def contact_mesh(dist, h, L=300.0, ratio=1.08, h_max=5.0):
     mu_plus = np.where(bc == "t", side, np.where(bc == "h", MU2, MU2 if dist == 0 else MU1))
     value = np.where(bc == "s", np.cos(0.5 * np.pi * (-els.y_centers) / D) ** 2, 0.0)
     return bemcs.Mesh(els, bc_type=bc, bc_value=value, mu_minus=mu_minus, mu_plus=mu_plus,
-                      basis={"slip": "hat", "force": "trapezoid"})
+                      basis={"slip": "hat", "force": force_basis})
 
 
 # ----------------------------------------------------------------------------
@@ -131,13 +132,13 @@ INCLUSION_A, INCLUSION_NU, INCLUSION_MU_M = 1.0, 0.27, 1.0
 INCLUSION_STRESS = (0.6, -0.3, 0.45)  # remote true stress in the matrix (sxx, syy, sxy)
 
 
-def inclusion_mesh(n, mu_i):
+def inclusion_mesh(n, mu_i, force_basis="hat"):
     """n elements, clockwise (unit normal out of the inclusion: -n side = inclusion),
     closed exactly (the last node is the first)."""
     t = np.linspace(0, 2 * np.pi, n + 1)[:-1]
     x1, y1 = INCLUSION_A * np.cos(-t), INCLUSION_A * np.sin(-t)
     els = _els(x1, y1, np.roll(x1, -1), np.roll(y1, -1))
-    return bemcs.Mesh(els, bc_type=["h"] * n, mu_minus=mu_i, mu_plus=INCLUSION_MU_M, basis={"force": "trapezoid"})
+    return bemcs.Mesh(els, bc_type=["h"] * n, mu_minus=mu_i, mu_plus=INCLUSION_MU_M, basis={"force": force_basis})
 
 
 def ring(r, n=12):
@@ -161,7 +162,7 @@ def dundurs_fault(case):
     return np.array([0.0, -0.9]), np.deg2rad(40.0), 0.5
 
 
-def dundurs_mesh(case, h, mu2):
+def dundurs_mesh(case, h, mu2, force_basis="hat"):
     """Fault ("s", hats, cos^2 slip) below the interface y = 0 ("h", out to 300); material 1
     (DUNDURS_MU1) below, mu2 above."""
     c, ang, a = dundurs_fault(case)
@@ -178,7 +179,7 @@ def dundurs_mesh(case, h, mu2):
     # interface elements run left to right: -n is below (material 1)
     return bemcs.Mesh(els, bc_type=["s"] * n_f + ["h"] * n_i, bc_value=value, mu_minus=DUNDURS_MU1,
                       mu_plus=np.r_[np.full(n_f, DUNDURS_MU1), np.full(n_i, mu2)],
-                      basis={"slip": "hat", "force": "trapezoid"})
+                      basis={"slip": "hat", "force": force_basis})
 
 
 def dundurs_points(case):
@@ -211,7 +212,7 @@ def crossing_profile(s):
     return np.cos(0.5 * np.pi * (s - c) / a) ** 2, -(np.pi / (2 * a)) * np.sin(np.pi * (s - c) / a)
 
 
-def crossing_mesh(dip, h, mu2, force="trapezoid", half_hats=True):
+def crossing_mesh(dip, h, mu2, force="hat", half_hats=True):
     """Fault ("s", hats) through the interface ("h", spacing h near the fault, log-spaced to
     300); the crossing is a node of both. Trapezoids from `split_force_trapezoids`;
     half_hats=False drops the half-hats at the crossing (force tapered to zero there)."""

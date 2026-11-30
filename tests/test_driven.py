@@ -49,7 +49,7 @@ def _ring(n, eta=None):
         kw["rheology"] = {"eta_minus": np.r_[np.full(nc, eta), np.full(ni, eta), np.full(no, inf)]}
     mesh = bemcs.Mesh(_els(x1, y1, x2, y2), labels=np.where(bc == "h", "f", "s"), bc_type=bc,
                       bc_value=np.zeros(len(bc)), mu_minus=1.0, mu_plus=1.0,
-                      basis={"slip": "hat", "force": "trapezoid"}, **kw)
+                      basis={"slip": "hat", "force": "hat"}, **kw)
     return mesh, np.arange(nc + ni, nc + ni + no)
 
 
@@ -175,7 +175,7 @@ def _plate(D, h, L, ends=None, m=4):
     hh = typ == "h"
     kw = dict(labels=np.where(hh, "f", "s"), bc_type=typ,
               bc_value=np.r_[m0.bc_value[:, 0], np.zeros(len(typ) - m0.n_els)], mu_minus=1.0, mu_plus=1.0,
-              basis={"slip": "quadratic", "force": "trapezoid"},
+              basis={"slip": "quadratic", "force": "trapezoid"},  # VE on hats: after the rebase
               rheology={"eta_minus": np.where(hh | below, 1.0, np.inf), "eta_plus": np.where(below, 1.0, np.inf)})
     mesh = _quiet(bemcs.Mesh, els, **kw)
     return _quiet(bemcs.Mesh, els, connectivity={"force": mesh.split_force_trapezoids()}, **kw)

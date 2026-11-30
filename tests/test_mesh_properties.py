@@ -221,7 +221,7 @@ def test_from_csv_reads_the_companion_files(tmp_path):
 def _layered_in_memory(D, h, L):
     """Elastic lid over a viscoelastic half-space, fault through the interface: the half-space side of
     the interface is Burgers, the fault elements below the interface are Maxwell (both sides)."""
-    m0 = layered_mesh(D, h, L=L)
+    m0 = layered_mesh(D, h, L=L, force_basis="trapezoid")  # VE on hats: after the rebase
     typ = m0.bc_type[:, 0]
     below = (typ == "s") & (m0.els.y_centers < -LAYERED_H)
     hh = typ == "h"
@@ -311,7 +311,7 @@ def test_reorder_flags_a_partly_flipped_loop(tmp_path):
     pd.DataFrame({"x1": els.x1, "z1": els.y1, "x2": els.x2, "z2": els.y2, "BC_type": "h", "value": 0.0,
                   "mu_minus": 3.0, "mu_plus": 1.0}).to_csv(mesh_path, index=False)
     with pytest.warns(bemcs.ReorderedElementsWarning, match="head to head or tail to tail"):
-        _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, reorder=True, basis={"force": "trapezoid"})
+        _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, reorder=True, basis={"force": "hat"})
 
 
 def _quiet_except_reorder(f, *a, **k):
@@ -364,7 +364,7 @@ def test_reorder_gives_the_same_viscoelastic_operator(tmp_path):
 
 LOOP_N = 24
 LOOP = {
-    "h": {"mu": (3.0, 1.0), "rho": (3.0, 1.0), "basis": {"force": "trapezoid"},
+    "h": {"mu": (3.0, 1.0), "rho": (3.0, 1.0), "basis": {"force": "trapezoid"},  # VE on hats: after the rebase
           "rheology": ("burgers", 2.0, 1.5, 0.6), "outside_rheology": None},
     "t": {"mu": (1.0, 1.0), "rho": (None, 2.7), "basis": {"slip": "hat"},
           "rheology": ("maxwell", 2.0, None, None), "outside_rheology": ("maxwell", 2.0, None, None)},

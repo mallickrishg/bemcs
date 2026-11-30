@@ -41,7 +41,7 @@ def _bimaterial_mesh(mu_below, mu_above, geometry):
     mu_plus = np.r_[np.full(n_f, mu_below), np.full(n_i, mu_above)]
     return bemcs.Mesh(
         els, bc_type=bc_type, bc_value=slip, mu_minus=mu_minus, mu_plus=mu_plus,
-        basis={"slip": "hat", "force": "trapezoid"},
+        basis={"slip": "hat", "force": "hat"},
     ), n_f
 
 
@@ -86,7 +86,7 @@ def _traction_mismatch(n_int, where):
         els, bc_type=["s"] * n_f + ["h"] * n_i, bc_value=value,
         mu_minus=np.r_[np.full(n_f, mu1), np.full(n_i, mu1)],
         mu_plus=np.r_[np.full(n_f, mu1), np.full(n_i, mu2)],
-        basis={"slip": "hat", "force": "trapezoid"},
+        basis={"slip": "hat", "force": "hat"},
     )
     x = bemcs.solve(mesh, geometry="planestrain", mu=MU0, nu=NU)
     sub, idx, _ = mesh.subset("force")
@@ -112,11 +112,11 @@ def _traction_mismatch(n_int, where):
 
 
 def test_planestrain_true_traction_is_continuous_at_collocation_points():
-    """The 'h' rows make the true traction continuous where they are imposed, while
+    """The 'h' rows make the true traction continuous (as element means; at the centres to O(h^2)), while
     the reference-medium traction jumps by ~150%."""
     mismatch, ref_jump = _traction_mismatch(400, "collocation")
     assert ref_jump > 1.0
-    assert mismatch < 1e-5
+    assert mismatch < 5e-5  # measured 1.9e-5 at the centres (point rows: 1e-6)
 
 
 def test_planestrain_traction_continuity_converges_between_collocation_points():
@@ -190,16 +190,16 @@ def test_general_and_one_ring_forms_agree(geometry):
 def test_solve_requires_moduli_on_both_sides():
     els, n_f, n_i = fault_and_interface(n_int=20, L=2.0)
     mesh = bemcs.Mesh(els, bc_type=["s"] * n_f + ["h"] * n_i, bc_value=np.ones(n_f + n_i),
-                      basis={"slip": "hat", "force": "trapezoid"})
+                      basis={"slip": "hat", "force": "hat"})
     with pytest.raises(ValueError, match="both sides"):
         bemcs.solve(mesh, geometry="antiplane", mu=1.0)
 
 
-def test_solve_requires_trapezoid_force():
+def test_solve_rejects_element_force_bases():
     els, n_f, n_i = fault_and_interface(n_int=20, L=2.0)
     mesh = bemcs.Mesh(els, bc_type=["s"] * n_f + ["h"] * n_i, bc_value=np.ones(n_f + n_i),
-                      basis={"slip": "hat"}, mu_minus=1.0, mu_plus=2.0)
-    with pytest.raises(ValueError, match="trapezoid"):
+                      basis={"slip": "hat", "force": "linear"}, mu_minus=1.0, mu_plus=2.0)
+    with pytest.raises(ValueError, match="force hats"):
         bemcs.solve(mesh, geometry="antiplane", mu=1.0)
 
 
@@ -257,7 +257,7 @@ def test_layout_and_helpers(geometry, slip_basis):
     mesh = bemcs.Mesh(
         els, bc_type=["s"] * n_f + ["h"] * n_i, bc_value=np.r_[np.ones(n_f), np.zeros(n_i)],
         mu_minus=2.0, mu_plus=np.r_[np.full(n_f, 2.0), np.full(n_i, 1.0)],
-        basis={"slip": slip_basis, "force": "trapezoid"},
+        basis={"slip": slip_basis, "force": "hat"},
     )
     x, layout = bemcs.solve(mesh, geometry=geometry, mu=MU0, nu=NU, return_info=True)
     assert layout.n == x.size == mesh.n_columns(geometry=geometry)
@@ -286,7 +286,8 @@ def test_layout_and_helpers(geometry, slip_basis):
     np.testing.assert_allclose(nv[0, 0], 0, atol=1e-10)
     np.testing.assert_allclose(nv[-1, 2], 0, atol=1e-10)
     fv = mesh.node_values(x, "force", geometry=geometry)
-    assert fv.shape == (n_i, 2, pe)
+    assert fv.shape == (n_i, 3, pe)  # force hats: (x1, midpoint, x2)
+    np.testing.assert_allclose(fv[1:, 0], fv[:-1, 2], atol=1e-12)  # continuous along the interface
 
 
 def core_slip(t):

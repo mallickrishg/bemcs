@@ -94,7 +94,7 @@ BURGERS = {"eta": 1.0, "mu_K": 2.0, "eta_K": 0.5}
 
 
 def _inclusion(n, rh):
-    m0 = inclusion_mesh(n, 3.0)
+    m0 = inclusion_mesh(n, 3.0, force_basis="trapezoid")
     return bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=3.0, mu_plus=INCLUSION_MU_M, basis={"force": "trapezoid"},
                       rheology={k + "_minus": v for k, v in rh.items()})
 
@@ -102,7 +102,7 @@ def _inclusion(n, rh):
 def _layered(D, h, rh, L=100.0):
     """Compliant lid (mu 1) over a stiff (mu 4) viscous half-space, fault to depth D (through the interface for
     D > 1): the interface and the fault elements below it are viscous."""
-    m0 = layered_mesh(D, h, L=L)
+    m0 = layered_mesh(D, h, L=L, force_basis="trapezoid")
     typ = m0.bc_type[:, 0]
     below = m0.els.y_centers < -LAYERED_H + 1e-9
     minus, plus = (typ == "h") | ((typ == "s") & below), (typ == "s") & below
@@ -586,7 +586,7 @@ def test_operator_layer_densities_on_an_interface_converge():
     one-point map with averaged node values was first order (5.3e-2 then 2.7e-2, 1.3e-1 then 6.4e-2)."""
     out = []
     for n in (48, 96):
-        m0 = inclusion_mesh(n, 3.0)
+        m0 = inclusion_mesh(n, 3.0, force_basis="trapezoid")
         mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=3.0, mu_plus=1.0, basis={"force": "trapezoid"},
                           rheology={"eta_minus": 1.0})
         out.append([e.max() for e in _density_errors(_quiet(bemcs.ViscoelasticOperator, mesh,

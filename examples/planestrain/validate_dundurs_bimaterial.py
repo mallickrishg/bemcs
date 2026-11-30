@@ -5,7 +5,7 @@
 # prescribed slip, shear and opening, tapering smoothly to zero at both tips.
 #
 # - The fault is a line of slip elements (`'s'`, one-ring hats).
-# - The interface is a line of force elements (`'h'`, trapezoids, the default force basis), out to
+# - The interface is a line of force elements (`'h'`, quadratic force hats, the default force basis), out to
 #   |x| = L with log-spaced elements.
 # - Every element lists the shear modulus on its -n and +n side. The interface runs left to right,
 #   so its unit normal points up: mu_minus = MU1 (below), mu_plus = MU2 (above).
@@ -16,8 +16,7 @@
 # traction along the interface (solved below; the residual confirms the ansatz). The fault's slip s(xi)
 # is a dislocation density -s'(xi) along the fault, so its exact field is a quadrature over the fault.
 #
-# The script compares the BEM with the exact stresses, and the trapezoids with the optional "nodal"
-# (tent) force basis, which is second order on straight interfaces in plane strain.
+# The script compares the BEM with the exact stresses, and the force hats with the older trapezoid basis.
 
 # %% imports
 import numpy as np
@@ -137,7 +136,7 @@ def graded(h, L, flat=2.0, ratio=1.08, h_max=5.0):
     return np.r_[-r[:0:-1], r]
 
 
-def fault_mesh(h=H_EL, force_basis="trapezoid", mu2=MU2):
+def fault_mesh(h=H_EL, force_basis="hat", mu2=MU2):
     n_f = int(round(2 * HALF / h))
     xi = np.linspace(-HALF, HALF, n_f + 1)
     P = CENTRE + xi[:, None] * T_F
@@ -189,9 +188,9 @@ fig.tight_layout()
 plt.show()
 
 # %% solve and compare the stress fields
-x_trap = bemcs.solve(mesh, geometry=geometry, mu=mu, nu=NU)
+x_hat = bemcs.solve(mesh, geometry=geometry, mu=mu, nu=NU)
 X, Y = np.meshgrid(np.linspace(-2.0, 2.0, 161), np.linspace(-2.2, 1.2, 137))
-f = bemcs.evaluate_fields(mesh, x_trap, X, Y, geometry=geometry, mu=mu, nu=NU, mu_field=mu_field)
+f = bemcs.evaluate_fields(mesh, x_hat, X, Y, geometry=geometry, mu=mu, nu=NU, mu_field=mu_field)
 bem = np.array([f["sxx"], f["syy"], f["sxy"]])
 ex, _ = exact_stress(X, Y)
 # mask points close to the fault (the exact quadrature and the BEM near field) for the maps
@@ -203,7 +202,7 @@ fig, axes = plt.subplots(2, 3, figsize=(16, 9))
 names = (r"$\sigma_{xx}$", r"$\sigma_{yy}$", r"$\sigma_{xy}$")
 for k in range(3):
     vmax = np.percentile(np.abs(ex[k][~near]), 98)
-    for row, (field, label) in enumerate(((bem[k], "BEM (trapezoids)"), (ex[k], "exact (Dundurs)"))):
+    for row, (field, label) in enumerate(((bem[k], "BEM (force hats)"), (ex[k], "exact (Dundurs)"))):
         ax = axes[row, k]
         im = ax.pcolormesh(X, Y, np.ma.masked_where(near, field), cmap="RdBu_r", vmin=-vmax, vmax=vmax,
                            shading="auto")
@@ -218,12 +217,12 @@ plt.show()
 
 # %% profiles above and below the interface, and convergence
 xp = np.linspace(-2.0, 2.0, 201)
-x_nod = bemcs.solve(fault_mesh(force_basis="nodal"), geometry=geometry, mu=mu, nu=NU)
-mesh_nod = fault_mesh(force_basis="nodal")
+mesh_nod = fault_mesh(force_basis="trapezoid")
+x_nod = bemcs.solve(mesh_nod, geometry=geometry, mu=mu, nu=NU)
 profiles = {}
 for yp in (0.3, -0.3):
     ex_p, _ = exact_stress(xp, np.full_like(xp, yp))
-    fp_t = bemcs.evaluate_fields(mesh, x_trap, xp, np.full_like(xp, yp), geometry=geometry, mu=mu, nu=NU,
+    fp_t = bemcs.evaluate_fields(mesh, x_hat, xp, np.full_like(xp, yp), geometry=geometry, mu=mu, nu=NU,
                                  mu_field=mu_field)
     fp_n = bemcs.evaluate_fields(mesh_nod, x_nod, xp, np.full_like(xp, yp), geometry=geometry, mu=mu, nu=NU,
                                  mu_field=mu_field)
@@ -236,11 +235,11 @@ P = np.r_[CENTRE + 0.9 * np.c_[np.cos(th), np.sin(th)], np.c_[np.linspace(-2, 2,
 P = P[np.abs(P[:, 1]) > 0.2]
 ex_c, _ = exact_stress(P[:, 0], P[:, 1])
 h_list = [0.1, 0.05, 0.025]
-conv = {"trapezoid": [], "nodal": [], "no contrast (trapezoid)": []}
+conv = {"hat": [], "trapezoid": [], "no contrast (hat)": []}
 ex_hom = None
 for h in h_list:
-    for name, fb, m2 in (("trapezoid", "trapezoid", MU2), ("nodal", "nodal", MU2),
-                         ("no contrast (trapezoid)", "trapezoid", MU1)):
+    for name, fb, m2 in (("hat", "hat", MU2), ("trapezoid", "trapezoid", MU2),
+                         ("no contrast (hat)", "hat", MU1)):
         m = fault_mesh(h, fb, m2)
         xh = bemcs.solve(m, geometry=geometry, mu=mu, nu=NU)
         fh = bemcs.evaluate_fields(m, xh, P[:, 0], P[:, 1], geometry=geometry, mu=mu, nu=NU,
@@ -259,8 +258,8 @@ for ax, yp in zip(axes[:2], (0.3, -0.3)):
     ex_p, tr, nd = profiles[yp]
     for k, (name, col) in enumerate(zip(names, ("C0", "C1", "C2"))):
         ax.plot(xp, ex_p[k], "-", color=col, lw=1.6, label=f"{name} exact")
-        ax.plot(xp[::6], tr[k][::6], "o", color=col, ms=3.5, mfc="none", label=f"{name} trapezoids")
-        ax.plot(xp[::6], nd[k][::6], "x", color=col, ms=4, label=f"{name} nodal (tents)")
+        ax.plot(xp[::6], tr[k][::6], "o", color=col, ms=3.5, mfc="none", label=f"{name} force hats")
+        ax.plot(xp[::6], nd[k][::6], "x", color=col, ms=4, label=f"{name} trapezoids")
     ax.set_xlabel("x")
     ax.set_ylabel("true stress")
     ax.grid(alpha=0.3)
@@ -273,12 +272,12 @@ for name, style in zip(conv, ("o-", "s-", "^--")):
     ax.loglog(h_list, conv[name], style, label=name)
 h = np.array(h_list)
 ax.loglog(h, conv["trapezoid"][0] * h / h[0], "k:", lw=1, label="first order")
-ax.loglog(h, conv["nodal"][0] * (h / h[0]) ** 2, "k--", lw=1, label="second order")
+ax.loglog(h, conv["hat"][0] * (h / h[0]) ** 2, "k--", lw=1, label="second order")
 ax.set_xlabel("element length")
 ax.set_ylabel("max relative stress error")
 ax.grid(alpha=0.3, which="both")
 ax.legend(fontsize=8)
-ax.set_title("convergence: trapezoids first order with a contrast,\ntents (nodal) second order", fontsize=10)
+ax.set_title("convergence with a contrast: force hats against the older trapezoids", fontsize=10)
 fig.tight_layout(rect=(0, 0.07, 1, 1))
 plt.show()
 print("convergence (h = 0.1, 0.05, 0.025):")
@@ -288,7 +287,6 @@ for name, e in conv.items():
 # %% [markdown]
 # **Reading the figures.** The BEM stresses match the exact bimaterial solution on both sides of the
 # interface. Without a contrast the fault alone converges very fast (about 1e-5 at h = 0.05). With a
-# contrast the default trapezoids converge at first order in plane strain: they hold the force constant
-# over each collocated element, and on the interface a tangential force produces a normal traction
-# through a 1/x kernel, which turns that into an O(h) error (tasks.md P1b). The optional "nodal" (tent)
-# force basis is second order on straight interfaces like this one.
+# contrast the trapezoids converge at first order in plane strain: they cannot represent a linear force
+# density, and on the interface a tangential force produces a normal traction through a 1/x kernel, which
+# turns that into an O(h) error (quadratic_forces_theory.md Q.0). The quadratic force hats represent it.

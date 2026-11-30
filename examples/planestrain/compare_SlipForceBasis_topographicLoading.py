@@ -1,7 +1,7 @@
 # %% [markdown]
 # # Topographic loading: slip basis vs force basis
 # The same plane-strain boundary-value problem solved twice: once with quadratic slip elements on the
-# boundary, and once with trapezoidal force elements, to compare the two source bases.
+# boundary, and once with quadratic force hats, to compare the two source bases.
 #
 # The domain is a closed polygon: a smooth (logistic) topographic step on top, and vertical sides and a
 # flat bottom below it. A Gaussian normal traction acts on the topography; the sides and bottom are fixed
@@ -62,9 +62,8 @@ bc_value = np.where(on_top[:, None], np.c_[np.zeros(n_els), load], 0.0)
 meshes = {
     # (1) quadratic slip on every element (general form with continuity rows)
     "slip": bemcs.Mesh(els, labels="slip", bc_type=bc_type, bc_value=bc_value, mu_minus=mu, mu_plus=mu),
-    # (2) trapezoidal force patches (default connectivity: centred on every other element around the
-    #     closed loop); BCs at the centres of their middle elements
-    "force": bemcs.Mesh(els, labels="force", basis={"force": "trapezoid"}, bc_type=bc_type,
+    # (2) quadratic force hats, one per element around the closed loop; BCs at the element centres
+    "force": bemcs.Mesh(els, labels="force", basis={"force": "hat"}, bc_type=bc_type,
                         bc_value=bc_value, mu_minus=mu, mu_plus=mu),
 }
 fig, ax = plt.subplots(figsize=(12, 3))

@@ -107,7 +107,7 @@ def test_reference_constants_stay_accurate_next_to_the_interface():
 
 
 def test_split_layout_has_a_half_hat_on_each_side_of_the_crossing():
-    mesh = crossing_mesh(60, 0.1, 4.0)
+    mesh = crossing_mesh(60, 0.1, 4.0, force="trapezoid")
     conn = mesh.connectivity["force"]
     half = conn[(conn[:, 0] == conn[:, 1]) & (conn[:, 1] == conn[:, 2]), 0]
     assert len(half) == 2
@@ -154,7 +154,7 @@ def test_half_hats_at_the_crossing_converge(dip, mu2):
 
 
 def test_tapering_to_zero_at_the_crossing_is_much_worse():
-    assert 10 * _error(60, 0.05, 4.0) < _error(60, 0.05, 4.0, half_hats=False)  # 7.5e-3 vs 1.4e-1
+    assert 10 * _error(60, 0.05, 4.0, force="trapezoid") < _error(60, 0.05, 4.0, force="trapezoid", half_hats=False)  # 7.5e-3 vs 1.4e-1
 
 
 # ----------------------------------------------------------------------------
@@ -162,7 +162,7 @@ def test_tapering_to_zero_at_the_crossing_is_much_worse():
 # ----------------------------------------------------------------------------
 
 
-def _refined(dip, h, mu2, M):
+def _refined(dip, h, mu2, M, force_basis="hat"):
     """Like `crossing_mesh`, with force elements h / M within |x - XC| < 1."""
     base = crossing_mesh(dip, h, mu2, force="nodal")
     els0, nf = base.els, len(base.elements("slip"))
@@ -177,7 +177,9 @@ def _refined(dip, h, mu2, M):
     n_i = len(xs) - 1
     kw = dict(bc_type=["s"] * nf + ["h"] * n_i, bc_value=np.r_[base.bc_value[:nf], np.zeros((n_i, 2))],
               mu_minus=np.r_[base.mu_minus[:nf], np.full(n_i, MU1)], mu_plus=np.r_[base.mu_plus[:nf], np.full(n_i, mu2)],
-              basis={"slip": "hat", "force": "trapezoid"})
+              basis={"slip": "hat", "force": force_basis})
+    if force_basis == "hat":  # cut at the crossing by default
+        return bemcs.Mesh(els, **kw)
     return bemcs.Mesh(els, connectivity={"force": bemcs.Mesh(els, **kw).split_force_trapezoids()}, **kw)
 
 

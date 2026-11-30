@@ -57,7 +57,7 @@ H_EL = 0.05  # element length on the fault and near it
 #
 # The free surface and the interface extend to |x| = 200 with log-spaced elements. No connectivity
 # file is given, so bemcs builds the basis patches: slip hats (including the triple junction where
-# the fault meets the free surface) and force trapezoids.
+# the fault meets the free surface) and force hats (one per force element).
 
 
 def graded(h, L=200.0, flat=2.0, ratio=1.08, h_max=5.0):

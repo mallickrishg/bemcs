@@ -46,7 +46,7 @@ def _limit_mismatch(geometry, ratio, n_int):
     value = _slip_bc(n_f, n_i, geometry)
     het = bemcs.Mesh(
         els, bc_type=["s"] * n_f + ["h"] * n_i, bc_value=value, mu_minus=1.0,
-        mu_plus=np.r_[np.ones(n_f), np.full(n_i, ratio)], basis={"slip": "hat", "force": "trapezoid"},
+        mu_plus=np.r_[np.ones(n_f), np.full(n_i, ratio)], basis={"slip": "hat", "force": "hat"},
     )
     boundary = "u" if ratio > 1 else "t"  # rigid: u = 0; free: traction-free
     hom = bemcs.Mesh(els, bc_type=["s"] * n_f + [boundary] * n_i, bc_value=value,
@@ -62,11 +62,12 @@ def _limit_mismatch(geometry, ratio, n_int):
 def test_high_contrast_limits_match_rigid_and_free_boundaries(geometry, limit, ratio):
     coarse = _limit_mismatch(geometry, ratio, 200)  # h = 0.1
     fine = _limit_mismatch(geometry, ratio, 400)  # h = 0.05
-    # measured (h = 0.1 -> 0.05): plane strain rigid 5.0e-3 -> 2.5e-3, free 7.3e-2 -> 3.1e-2;
-    # antiplane rigid ~1.3e-3, free 5.2e-3 -> 4.2e-3 (a floor from the reference solve)
-    assert fine < (0.05 if geometry == "planestrain" else 0.01)
-    if geometry == "planestrain":
-        assert fine < 0.6 * coarse  # first-order convergence
+    # measured with force hats (h = 0.2 / 0.1 / 0.05): plane strain rigid 6.7e-4 / 6.6e-4 / 6.5e-4, free
+    # 5.8e-3 / 5.7e-3 / 5.7e-3; antiplane rigid 5.2e-4 / 5.1e-4 / 5.0e-4, free 4.2e-3 / 3.9e-3 / 3.9e-3: an
+    # h-independent floor (finite contrast, truncated ends), already reached at h = 0.2. Trapezoids were first
+    # order above it (plane strain rigid 5.0e-3 -> 2.5e-3, free 7.3e-2 -> 3.1e-2).
+    assert fine < (1e-2 if geometry == "planestrain" else 6e-3)
+    assert fine < 1.05 * coarse
 
 
 def _bimaterial(geometry, mu_below, mu_above, *, reverse_interface=False, mirror=False, n_int=200):
@@ -93,7 +94,7 @@ def _bimaterial(geometry, mu_below, mu_above, *, reverse_interface=False, mirror
     mesh = bemcs.Mesh(
         e, bc_type=["s"] * n_f + ["h"] * n_i, bc_value=value,
         mu_minus=np.r_[np.full(n_f, mu_fault), mu_minus_i], mu_plus=np.r_[np.full(n_f, mu_fault), mu_plus_i],
-        basis={"slip": "hat", "force": "trapezoid"},
+        basis={"slip": "hat", "force": "hat"},
     )
     return mesh, bemcs.solve(mesh, geometry=geometry, mu=1.0, nu=NU)
 

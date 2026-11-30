@@ -260,7 +260,7 @@ def test_free_maxwell_disk_relaxation_is_gauge_independent(monkeypatch):
     bc = np.r_[["t"] * n, ["h"] * m, ["s"] * k]
     eta_minus = np.r_[np.full(n, np.inf), np.ones(m), np.full(k, np.inf)]  # clockwise: inside is -n
     mesh = bemcs.Mesh(els, labels=np.where(bc == "h", "f", "s"), bc_type=bc, bc_value=slip, mu_minus=1.0,
-                      mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"}, rheology={"eta_minus": eta_minus})
+                      mu_plus=1.0, basis={"slip": "hat", "force": "hat"}, rheology={"eta_minus": eta_minus})
     assert mesh.domain(geometry="antiplane").n_modes == 1
     gauged = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
     assert gauged.border is not None

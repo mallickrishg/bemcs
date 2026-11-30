@@ -9,7 +9,7 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 
 **In progress: quadratic hat forces** (branch `quadratic-forces`, from main 488cd43; user decision 2026-11-30).
 The force basis becomes one quadratic hat per element, like slip. Trapezoids and tents are to be replaced (deletion
-only after the user's yes). Theory: `heterogeneous_theory.md` section Q.
+only after the user's yes). Theory: `quadratic_forces_theory.md` section Q.
 
 | Step | State |
 |---|---|
@@ -52,6 +52,13 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
   not just the slope kink of the boundary displacement (eps_yy jumps by the contrast). Neither C0 wall slip nor a
   ghost extension is robust across nu (table); grading is erratic. Needs an analysis of the end singularity meeting a
   boundary (enrichment or a matched end function) before any fix.
+  - Candidate remedy (the user's idea, relayed 2026-11-30; needs the user's go-ahead): a **mixed one-ring junction**.
+    Where a force chain ends on a slip chain, build the ring from both kinds. The wall slip gradient may jump
+    there, and the jump is tied to the force hat's end value by a row that cancels the log coefficient of the
+    stress (as the triple-junction rows do), not by collocation. The C0 experiment above is the uncoupled version
+    (slope jump fixed by an extra collocation point); the coupled one is untested. Acceptance: the lid at
+    mu2 = 0.01 / 1e-3 and nu = 0 / 0.25 / 0.45; the wall-cut load (exact 0, now 0.065 at h = 0.1); edge-matrix E9
+    at h = 0.2 (one spurious growing mode, +1.8e-4, at a middle interface-roller junction).
 - The homogeneous tank itself is first order (0.55 / 0.37 / 0.25 %), from its corners; not contrast-amplified.
 
 **Why (diagnosis in `viscoelastic_theory.md` §3.5b "Open").** At a stiff/soft interface the error is O(h) times the
@@ -91,9 +98,10 @@ At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
 - **Baseline for the quadratic-forces comparison**: `BASELINE.md` in side-session notes
   `local_1c438518…/baseline_main_0ee4a24/` (trapezoids on 0ee4a24: bias, inclusion, elastic lid × μ2 × ν × h,
   G4 pole, W = 30 tank, density cases), with `run_baseline.sh` to produce the "after" column.
-- **Interface–wall junctions** (user, 2026-11-30): extend the one-ring hats to mixed junctions. Where a force
-  chain ends on a slip chain, the slip gradient may jump, coupled to the force end value, so the log-singular
-  stresses cancel. This is part of the quadratic-forces step 2.
+- **Interface–wall junctions**: see "OPEN: interface-wall junction" above (measurements, the failed uncoupled
+  fixes, and the coupled mixed one-ring junction as the candidate remedy).
+- No gravity, L = 1000 / HMAX = 2: the growth goes away only with elements graded down at +-L (the warning fires
+  otherwise). Mesh guidance, not a bug.
 - No gravity, half-space L = 1000 with HMAX = 100 (a flagged mesh): 32 growing modes, against 3 before the case-C
   fix.
 - The lid tank's zero eigenvalue is 2e-9 (was 1e-13).

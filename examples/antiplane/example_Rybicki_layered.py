@@ -27,9 +27,9 @@
 # A tapered slip s(d) is a superposition of these: u(x) = integral of -s'(d) G(x, d) over d.
 #
 # **Input files.** Run `ConstructMesh.py` in this folder first. For each fault it writes a mesh file
-# (geometry and moduli of every element) and two connectivity files that carry the boundary
-# conditions: one row per slip hat (`s` on the fault, `t` on the free surface; the hats at the
-# fault-surface triple junction list the third branch in `e4`) and one row per force trapezoid (`h`).
+# (geometry, boundary condition and moduli of every element) and a connectivity file with one row per
+# slip hat (the hats at the fault-surface triple junction list the third branch in `e4`). The interface
+# carries one quadratic force hat per element, built from the mesh.
 
 # %% imports
 import numpy as np
@@ -77,10 +77,8 @@ def image_series(x, D, mu1=MU1, mu2=MU2, n_quad=400):
 # %% read the meshes and solve
 solutions = {}
 for name, (path, D) in CASES.items():
-    # mesh file + connectivity files with the boundary conditions (see ConstructMesh.py)
-    mesh = bemcs.Mesh.from_csv(f"{path}.csv", basis=BASIS,
-                               connectivity={"slip": f"{path}_slip_connectivity.csv",
-                                             "force": f"{path}_force_connectivity.csv"})
+    # mesh file + slip connectivity file (see ConstructMesh.py)
+    mesh = bemcs.Mesh.from_csv(f"{path}.csv", basis=BASIS, connectivity={"slip": f"{path}_slip_connectivity.csv"})
     print(f"{name}: fault crossings on the interface: {mesh.fault_crossings.tolist()}")
     x = bemcs.solve(mesh, geometry=geometry, mu=mu)
     solutions[name] = (mesh, x, D)
@@ -119,9 +117,6 @@ h_list = [0.1, 0.05, 0.025]
 L_list = [10.0, 30.0, 100.0, 300.0, 1000.0]
 conv = {name: [surface_error(D, h=h) for h in h_list] for name, (_, _, D) in solutions.items()}
 trunc = {name: [surface_error(D, L=Lh) for Lh in L_list] for name, (_, _, D) in solutions.items()}
-# bemcs's default force layout: plain stride-2 trapezoids through the crossing (lopsided).
-# solve warns about this (TrapezoidCrossingWarning) and suggests the fix used above.
-trunc_default = [surface_error(D_CROSS, L=Lh, lopsided=True) for Lh in L_list]
 
 # %% plot
 fig, axes = plt.subplots(2, 2, figsize=(13, 10))
@@ -159,8 +154,6 @@ ax.set_title(f"(c) convergence with the element length near the fault\n"
 ax = axes[1, 1]
 for i, (name, err) in enumerate(trunc.items()):
     ax.loglog(L_list, err, "o-", color=f"C{i}", label=name)
-ax.loglog(L_list, trunc_default, "s--", color="C1", mfc="none",
-          label="fault through the interface, default trapezoids (stride through the crossing)")
 ax.set_xlabel("half-width L of the free surface and the interface / H")
 ax.set_ylabel("max |BEM - exact| for |x| < 5 H")
 ax.grid(alpha=0.3, which="both")
@@ -179,14 +172,6 @@ plt.show()
 # (tapered) ends, so the comparison with the half-space solution needs them to end far from the
 # fault. Log-spaced elements make that cheap: beyond ~100 H the truncation no longer affects the error
 # near the fault, and the default is 1000 H.
-#
-# (d) **Layout of the force trapezoids at the crossing.** The force connectivity files restart the
-# trapezoid stride where the fault crosses the interface, so collocation points flank the crossing on
-# both sides. The dashed curve uses bemcs's default layout instead: plain stride-2 trapezoids run
-# through the crossing, with a collocation point on one side only, and `solve` warns about it. The
-# problem is antisymmetric in x, so the true interface force density is odd and its net force is zero;
-# the lopsided layout breaks that and leaves a net force of ~0.02, whose far field grows like log r: a
-# nearly uniform offset of the surface displacement, 1-2% and growing with L.
 
 # %% true stress and traction continuity, fault through the interface
 mesh, x, D = solutions["fault through the interface"]
@@ -224,8 +209,7 @@ ax.set_title(r"(e) fault through the interface: true stress ($\mu_1$ above, $\mu
 ax = axes[1]
 ax.plot(xi, above, "-", lw=1.5, label=r"$\sigma_{yz}$ just above the interface ($\mu_1$)")
 ax.plot(xi, below, "--", lw=1.5, label=r"$\sigma_{yz}$ just below ($\mu_2$)")
-ax.plot(xk, above_k, "ko", ms=4, mfc="none", label="collocation points (centres of the\n"
-        "trapezoids' middle elements)")
+ax.plot(xk, above_k, "ko", ms=4, mfc="none", label="interface element centres")
 ax.axvline(0, color="0.5", lw=0.8)
 ax.text(0.01, ax.get_ylim()[0] * 0.9, "fault", color="0.4", fontsize=8)
 ax.set_xlabel("x / H")
@@ -246,8 +230,6 @@ print("max traction mismatch for 0.1 < |x| < 0.6: %.1e of the peak"
 # %% [markdown]
 # **The crossing point.** Across the fault the normal traction on the interface steps in proportion
 # to the slip gradient, and the step differs above and below the interface (mu_1 vs mu_2), so the
-# equivalent force density steps at the crossing. The split layout gives the force a free value on
-# each side of the crossing (a half-hat on each neighbouring element, collocated at its centre), so
-# the traction is continuous at those collocation points too (f). Between collocation points the
-# trapezoids leave wiggles of a few percent of the peak traction (their plateaus), which shrink with
-# the element length. In plane strain the free values at the crossing matter much more (tasks.md P2).
+# equivalent force density steps at the crossing. The force hats are cut there (each side has a free
+# force value at the crossing), and the interface condition holds as a mean over every interface
+# element, the two next to the crossing included (f).

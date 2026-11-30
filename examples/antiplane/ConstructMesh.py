@@ -5,24 +5,20 @@
 # - `D_IN` < H: the fault stays inside the layer;
 # - `D_CROSS` > H: the fault cuts through the layer-half-space interface.
 #
-# **Three files per mesh.** The elements are in a mesh file; the basis functions, and the boundary
-# condition each one carries, are in two connectivity files:
+# **Two files per mesh.** The elements and their boundary conditions are in a mesh file; the slip hats
+# are in a connectivity file:
 #
-# - `<name>.csv`, one row per element: `x1, z1, x2, z2, label, mu_minus, mu_plus` (geometry, source
-#   type `s` slip or `f` force, and moduli);
-# - `<name>_slip_connectivity.csv`, one row per slip hat: `e1, e2, e3, e4, BC_type, value`;
-# - `<name>_force_connectivity.csv`, one row per force trapezoid: `e1, e2, e3, BC_type, value`.
+# - `<name>.csv`, one row per element: `x1, z1, x2, z2, label, BC_type, value, mu_minus, mu_plus`
+#   (geometry, source type `s` slip or `f` force, boundary condition, moduli):
+#   - fault, `s`: prescribed slip `slip_profile(depth)` (1 at the surface, tapering to 0 at depth D);
+#   - free surface, `t`: traction-free;
+#   - interface, `h`: material interface; elements run left to right, so the unit normal points up:
+#     `mu_minus` = MU2 (below), `mu_plus` = MU1 (above);
+# - `<name>_slip_connectivity.csv`, one row per slip hat: `e1, e2, e3, e4, BC_type, value` (the hat's
+#   centre element is `e2`; its condition, repeated from the mesh file, is imposed at the centre of `e2`).
 #
-# Element indices are 0-based rows of the mesh file. The centre of a patch is `e2`, and the row's
-# boundary condition is imposed at the centre of `e2`:
-# - fault hats, `s`: prescribed slip `slip_profile(depth)` (1 at the surface, tapering to 0 at depth D);
-# - free-surface hats, `t`: traction-free;
-# - interface trapezoids, `h`: material interface; elements run left to right, so the unit normal
-#   points up: `mu_minus` = MU2 (below), `mu_plus` = MU1 (above).
-#
-# Elements that are the centre of no patch (tips, and the ends of the trapezoids) get no condition.
-# The `label` column matters for the last interface element at x = +L: the stride-2 trapezoids leave
-# it out (its force is zero), so no connectivity row says it is a force element.
+# Element indices are 0-based rows of the mesh file. The interface carries one quadratic force hat per
+# element (bemcs's default force basis), built from the mesh topology: it needs no connectivity file.
 #
 # **The triple junction.** The fault breaks the free surface at x = 0, where three slip elements meet:
 # the two surface elements on either side and the top fault element. Their hats have a third
@@ -36,21 +32,16 @@
 # elements would put collocation points within 0.1 element lengths of the other line
 # (`CollocationProximityWarning`).
 #
-# **Force trapezoids.** Here the trapezoid stride restarts at the node where the fault crosses the
-# interface, so collocation points flank the crossing on both sides, and each side gets a free force
-# value at the crossing (a half-hat);
-# `mesh.split_force_trapezoids()` builds that layout. bemcs's default layout uses trapezoids on every
-# other element from one end of the interface: that stride runs through the crossing, and `bemcs.solve`
-# warns (`TrapezoidCrossingWarning`) because the interface then carries a spurious net force whose far
-# field grows like log r. The example shows that case for comparison (`layered_mesh(..., lopsided=True)`).
+# **Force hats at the crossing.** Where the fault crosses the interface the force density steps, so the
+# force hats are cut there (`mesh.fault_crossings`): each side has a free force value at the crossing.
 #
 # The fault does not get a node on the interface: it crosses it inside one of its elements, and the
 # interface has a node there. (A node shared by the fault and the interface would be treated as an
 # open, clamped node for both, forcing zero slip at the crossing.)
 #
 # Running this file writes the mesh files `fault_in_layer.csv` and `fault_through_interface.csv` and
-# their connectivity files `*_slip_connectivity.csv` and `*_force_connectivity.csv`, read by
-# `example_Rybicki_layered.py`, which also imports the parameters and `layered_mesh` from here.
+# their connectivity files `*_slip_connectivity.csv`, read by `example_Rybicki_layered.py`, which also
+# imports the parameters and `layered_mesh` from here.
 
 # %% imports
 import numpy as np
@@ -108,7 +99,7 @@ def mesh_table(D, h=H_EL, L=L):
     })
 
 
-BASIS = {"slip": "hat", "force": "trapezoid"}  # both are patch bases: one connectivity file each
+BASIS = {"slip": "hat", "force": "hat"}  # slip hats from a connectivity file; force hats from the topology
 
 
 def _els(t):
@@ -118,45 +109,36 @@ def _els(t):
     return els
 
 
-def connectivity_tables(t, lopsided=False):
-    """The slip-hat and force-trapezoid connectivity tables (DataFrames, BC columns included) of the
-    element table t. Slip: the one-ring hats, with the third branch of the triple junction in e4.
-    Force: the trapezoids restarted at the fault crossing (`split_force_trapezoids`), or with
-    lopsided=True bemcs's plain stride-2 layout through the crossing (comparison)."""
+def connectivity_table(t):
+    """The slip-hat connectivity table (DataFrame, BC columns included) of the element table t: the
+    one-ring hats, with the third branch of the triple junction in e4."""
     m = bemcs.Mesh(_els(t), bc_type=t["BC_type"].to_numpy(), bc_value=t["value"].to_numpy(),
                    mu_minus=t["mu_minus"].to_numpy(), mu_plus=t["mu_plus"].to_numpy(), basis=BASIS)
-    if not lopsided:
-        m = bemcs.Mesh(m.els, bc_type=m.bc_type, bc_value=m.bc_value, mu_minus=m.mu_minus,
-                       mu_plus=m.mu_plus, basis=BASIS, connectivity={"force": m.split_force_trapezoids()})
-    return {k: m.connectivity_table(k, geometry="antiplane") for k in ("slip", "force")}
+    return m.connectivity_table("slip", geometry="antiplane")
 
 
-def layered_mesh(D, h=H_EL, L=L, lopsided=False):
-    """The same mesh as a bemcs.Mesh, without going through files: geometry and moduli per element,
-    boundary conditions on the connectivity rows (as in the files)."""
+def layered_mesh(D, h=H_EL, L=L):
+    """The same mesh as a bemcs.Mesh, without going through files."""
     t = mesh_table(D, h, L)
-    return bemcs.Mesh(_els(t), labels=t["label"].to_numpy(),
-                      mu_minus=t["mu_minus"].to_numpy(), mu_plus=t["mu_plus"].to_numpy(),
-                      basis=BASIS, connectivity=connectivity_tables(t, lopsided))
+    return bemcs.Mesh(_els(t), labels=t["label"].to_numpy(), bc_type=t["BC_type"].to_numpy(),
+                      bc_value=t["value"].to_numpy(), mu_minus=t["mu_minus"].to_numpy(),
+                      mu_plus=t["mu_plus"].to_numpy(), basis=BASIS, connectivity={"slip": connectivity_table(t)})
 
 
 def write_files(name, D):
-    """<name>.csv (elements: geometry and moduli) and its two connectivity files."""
+    """<name>.csv (elements: geometry, boundary conditions and moduli) and its slip connectivity file."""
     t = mesh_table(D)
-    t[["x1", "z1", "x2", "z2", "label", "mu_minus", "mu_plus"]].to_csv(f"{name}.csv", index=False)
-    tables = connectivity_tables(t)
-    for kind, table in tables.items():
-        table.to_csv(f"{name}_{kind}_connectivity.csv", index=False)
-    return t, tables
+    t[["x1", "z1", "x2", "z2", "label", "BC_type", "value", "mu_minus", "mu_plus"]].to_csv(f"{name}.csv", index=False)
+    table = connectivity_table(t)
+    table.to_csv(f"{name}_slip_connectivity.csv", index=False)
+    return t, table
 
 
 # %% write the mesh files
 if __name__ == "__main__":
     for name, D in (("fault_in_layer", D_IN), ("fault_through_interface", D_CROSS)):
-        t, tables = write_files(name, D)
-        slip = tables["slip"]
-        print(f"wrote {name}.csv, {name}_slip_connectivity.csv and {name}_force_connectivity.csv: fault "
-              f"depth {D}, layer thickness {H}, mu {MU1} over {MU2}; {len(slip)} slip hats, "
-              f"{len(tables['force'])} force trapezoids")
+        t, slip = write_files(name, D)
+        print(f"wrote {name}.csv and {name}_slip_connectivity.csv: fault depth {D}, layer thickness {H}, "
+              f"mu {MU1} over {MU2}; {len(slip)} slip hats, {(t['label'] == 'f').sum()} force hats")
         print("  hats at the triple junction (e4 is the third branch):")
         print(slip[slip["e4"] >= 0].to_string(index=False))

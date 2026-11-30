@@ -54,3 +54,13 @@ not use.
 Item notes (scripts, raw numbers) are in the side-session notes: `speed_audit_core.md`, `speed_audit_ve.md`.
 
 ## Additions (append below: date, session, item, file:line, measurement, risk)
+
+- 2026-11-30, quadratic-forces: **element-averaged interface rows** (`assemble(h_rows="mean")`, bemAssembly
+  `assemble`, block after `Tl = traction_kernels(...)`). They evaluate all kernels at 8 points per 'h' element:
+  a 621-element layered mesh (plane strain) took 1.6x the point-collocated solve. Only the sources next to the
+  row's element need the mean (their kink log singularities). For far sources the centre value differs by
+  O(h^2), so averaging near sources only (centre value plus near-source corrections) would cost about
+  n_h x 8 x (a few elements). Risk: the near/far split must keep every source with a kink at the row's nodes.
+- 2026-11-30, quadratic-forces: `force_hats.force_hat_coefficients` returns a dense (3n, 2, n, 2) transform,
+  like the slip hats (#7). It is 384 MB at 2000 force elements, though building it takes only 0.2 s. A sparse
+  per-chain store would make this O(n).

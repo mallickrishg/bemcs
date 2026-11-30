@@ -1,4 +1,4 @@
-"""Line forces with a quadratic density on each straight element (heterogeneous_theory.md section Q).
+"""Line forces with a quadratic density on each straight element (quadratic_forces_theory.md section Q).
 
 The force density on element e (half-length w, local coordinate s in [-w, w]) is
 

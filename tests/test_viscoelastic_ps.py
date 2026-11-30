@@ -45,7 +45,7 @@ def _interior(t, mu_tilde):
 
 
 def _errors(n, rheology, mu_tilde, times):
-    m0 = inclusion_mesh(n, MU_I)
+    m0 = inclusion_mesh(n, MU_I, force_basis="trapezoid")
     mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "trapezoid"},
                       rheology=rheology)
     ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU)
@@ -82,7 +82,7 @@ def test_burgers_inclusion_relaxes_like_the_correspondence_solution():
 
 
 def test_plane_strain_needs_nu():
-    m0 = inclusion_mesh(24, MU_I)
+    m0 = inclusion_mesh(24, MU_I, force_basis="trapezoid")
     mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "trapezoid"},
                       rheology={"eta_minus": 1.0})
     with pytest.raises(ValueError, match="needs nu"):

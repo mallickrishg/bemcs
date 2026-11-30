@@ -33,7 +33,7 @@ def _quiet(f, *a, **k):
 
 
 def _inclusion(n, **rheology):
-    m0 = inclusion_mesh(n, MU_I)
+    m0 = inclusion_mesh(n, MU_I, force_basis="trapezoid")
     mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=INCLUSION_MU_M,
                       basis={"force": "trapezoid"}, rheology=rheology)
     return mesh, _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
@@ -55,7 +55,7 @@ def _decay(ve, y0, t):
 def _layered(D, h, eta, hats=False, L=300.0):
     """Elastic layer (H) over a Maxwell half-space, one shear modulus: the fault elements below the
     interface and the half-space side of the interface are viscous."""
-    m0 = layered_mesh(D, h, L=L)
+    m0 = layered_mesh(D, h, L=L, force_basis="trapezoid")
     typ = m0.bc_type[:, 0]
     below = m0.els.y_centers < -LAYERED_H + 1e-9
     eta_minus = np.where(typ == "h", eta, np.where((typ == "s") & below, eta, np.inf))
@@ -73,7 +73,7 @@ def _layered(D, h, eta, hats=False, L=300.0):
 
 
 def test_rheology_input_and_errors(tmp_path):
-    m0 = inclusion_mesh(12, MU_I)
+    m0 = inclusion_mesh(12, MU_I, force_basis="trapezoid")
     kw = dict(bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=INCLUSION_MU_M, basis={"force": "trapezoid"})
     mesh = bemcs.Mesh(m0.els, rheology={"eta_minus": 2.0}, **kw)
     assert set(mesh.rheology) == set(bemcs.bemAssembly.RHEOLOGY_KEYS)
@@ -325,7 +325,7 @@ def test_layered_maxwell_closed_form_equals_the_laplace_inversion():
 
 def _layered_burgers(D, h, eta_m, mu_k, eta_k):
     """`_layered` with a Burgers half-space (the interface and the fault elements below it)."""
-    m0 = layered_mesh(D, h)
+    m0 = layered_mesh(D, h, force_basis="trapezoid")
     typ = m0.bc_type[:, 0]
     below = m0.els.y_centers < -LAYERED_H + 1e-9
     minus = (typ == "h") | ((typ == "s") & below)
@@ -404,7 +404,7 @@ def _relaxed_u(D, L, h=0.1):
 def _soft_halfspace_u(D, L, mu2, h=0.1):
     """The same mesh solved elastically with a half-space of modulus mu2 (fault elements below the
     interface in it): the relaxed viscoelastic state in the limit mu2 -> 0."""
-    m0 = layered_mesh(D, h, L=L)
+    m0 = layered_mesh(D, h, L=L, force_basis="trapezoid")
     typ = m0.bc_type[:, 0]
     below = m0.els.y_centers < -LAYERED_H + 1e-9
     soft_fault = (typ == "s") & below
@@ -464,7 +464,7 @@ def test_uniform_maxwell_medium_has_no_viscous_source():
     relaxation terms cancel and the faults (in a uniform region) are passive. The surface displacement
     stays at its coseismic value (antiplane dislocation fields do not depend on mu) and every traction
     decays as exp(-alpha t)."""
-    m0 = layered_mesh(1.63, 0.1)
+    m0 = layered_mesh(1.63, 0.1, force_basis="trapezoid")
     typ = m0.bc_type[:, 0]
     mesh = bemcs.Mesh(m0.els, labels=m0.labels, bc_type=typ, bc_value=m0.bc_value[:, 0], connectivity=m0.connectivity,
                       mu_minus=1.0, mu_plus=1.0, basis=m0.basis, rheology={"eta_minus": 1.0, "eta_plus": 1.0})
@@ -476,7 +476,7 @@ def test_uniform_maxwell_medium_has_no_viscous_source():
 
 def _contact_ve(dist, h, eta2):
     """`contact_mesh` with block 2 (x > dist, the +n side of the contact) Maxwell."""
-    m0 = contact_mesh(dist, h)
+    m0 = contact_mesh(dist, h, force_basis="trapezoid")
     typ = m0.bc_type[:, 0]
     surface_2 = (typ == "t") & (m0.els.x_centers > dist + 1e-9)
     fault_on_contact = (typ == "s") & (dist == 0)

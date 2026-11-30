@@ -92,7 +92,7 @@ mesh = bemcs.Mesh(
     bc_value=np.where(bc_type == "s", slip_profile(-els.y_centers), 0.0),
     mu_minus=mu_minus,
     mu_plus=mu_plus,
-    basis={"slip": "hat", "force": "trapezoid"},
+    basis={"slip": "hat", "force": "hat"},
 )
 print(mesh)
 
