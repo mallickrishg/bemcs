@@ -1,7 +1,43 @@
 # bemcs – capability review and heterogeneous-elasticity tasks
 
-Branch: `het-planestrain`. Status is based on reading the code. Run everything in the `bemcs` conda env
-(`conda run -n bemcs python ...`); the base env's numpy is broken (missing `libgfortran`) and must not be used.
+Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading the code. Run everything in the
+`bemcs` conda env (`conda run -n bemcs python ...`); never use the base env.
+
+---
+
+## 0. OPEN PROBLEMS AND TO-DO (as of 2026-11-30): read this first
+
+**Next major task: quadratic hat forces** (user decision, branch `quadratic-forces`). The force basis becomes one
+quadratic hat per element, like slip. Trapezoids and tents are to be replaced.
+1. Derive analytic kernels for a quadratically varying line force, in antiplane and plane strain. Benchmark the
+   linear case against the existing kernels and test against known analytic and numerical solutions.
+2. Hats, one-ring hats and triple junctions as for slip. Add a free-end rule for forces, since F is nonzero
+   where an interface meets a wall or truncation.
+3. Port to numba (`use_numba=None` default), with a numba-vs-numpy test.
+4. Switch `solve`, `evaluate_fields`, the VE operators, the gravity rows and every example to the new basis.
+5. Return to VE+gravity and re-measure: the G4 slow pole, the elastic lid over μ2 = 0.01 / 1e-3, the W = 30
+   tank, the stiff inclusion, and the gate matrix.
+
+**Why (diagnosis in `viscoelastic_theory.md` §3.5b "Open").** At a stiff/soft interface the error is O(h) times the
+contrast, from two sources:
+- The trapezoid basis cannot represent a linear F, which gives a shear-traction bias of about
+  0.56 (1-2ν)/(2(1-ν)) h F_n′ that the 'h' row multiplies by κ.
+- The interface–wall junctions; grade toward them.
+
+At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
+
+**Other open items**
+- **VE gravity at internal density jumps: not yet verified against a reference.** Six cases are queued with the
+  testing session: a light lid over a dense Maxwell layer, a small Δρ, an inverted (Rayleigh–Taylor) rate, a
+  dipping interface, a circular core–mantle jump with self-gravity, and a fault across a density interface.
+- No gravity, half-space L = 1000 with HMAX = 100 (a flagged mesh): 32 growing modes, against 3 before the case-C
+  fix.
+- The lid tank's zero eigenvalue is 2e-9 (was 1e-13).
+- Faults A/C with gravity at late times are truncation-limited at L = 60; L = 120 halves the error. This is user
+  guidance, not a defect.
+- Speed-ups: the plan is in `speed_audit.md`. Do them on their own branch after VE+gravity is verified. Item 1
+  (`assemble`'s per-point `M[rows] @ T`) is 80–87 % of a large build.
+- Closed: the half-space 1.7 % at t/τ = 0.1 was the reference's k grid.
 
 ---
 

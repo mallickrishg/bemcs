@@ -669,10 +669,39 @@ a new sampling of $P$. Tests: `tests/test_pressure_layer_quadratic.py` and `test
       sensitive to abrupt size ratios.
     - This is a near-degenerate pole. Any $O(h)$ stiffness error at the interface is multiplied by
       $\mu_{\rm lid}/|\tilde\mu^*|$. With gravity the buoyancy restoring force removes the degeneracy (0.15 %).
-      Open defect, to fix after the 2026-11-30 commit: the extra stiffness is first order in $h$ and scales like
-      $k^2h$, which looks like a spurious membrane about one element thick at the lid–soft interface. A W = 30 tank
-      without gravity relaxes to about 1/5 of the thin-plate amplitude at $h = 0.2$. Until it is fixed,
-      corner-local refinement helps.
+      A W = 30 tank without gravity relaxes to about 1/5 of the thin-plate amplitude at $h = 0.2$.
+    - **Cause (elastic, found 2026-11-30, two sessions cross-checked).** It is not a skin. The soft layer's own
+      response is exact; it receives only about 80 % of the load because the lid plus the interface are too stiff.
+      The single-reference-medium formulation makes the interface force $F \approx \mu_0 t(1/\mu_2-1/\mu_1)$
+      cancel, inside the lid, the large fields of the soft region's sources, so any $O(h)$ error in $F$ reaches the
+      lid times the contrast. There are two independent $O(h)$ sources:
+      1. **Trapezoid force basis (interior).** Flat middles cannot represent a linear $F$. On a straight interface
+         with prescribed $F_n$, the collocated shear traction is biased by
+         $\approx -0.56\,\frac{1-2\nu}{2(1-\nu)}\,h\,F_n'$, the same on both sides (the Hilbert coupling of the
+         line-force kernel; the ratios 1 : 0.67 : 0.18 at $\nu$ = 0, 0.25, 0.45 match exactly). The 'h' row
+         multiplies it by $\kappa\approx 99$: a spurious tangential membrane. At the lid base the shear is 1.8× the
+         exact value.
+      2. **Interface–wall junctions.** The force layer ends abruptly, and its log-singular end stress is not
+         cancelled by the wall hats. The lid carries about 6 % of the load through the wall at $h = 0.1$ (exact 0).
+         This part depends on $\nu$, and grading toward the junction cures it (19.5 % → 10 % at $h = 0.1$).
+      - Contrast scaling (trapezoids, the exact/bemcs amplitude minus 1, $h$ = 0.1 / 0.05): 2.5 / 1.1 % at
+        $\mu_2 = 0.1$, 24 / 12 % at 0.01, 74 / 31 % at $10^{-3}$. A stiff circular inclusion (100:1, no walls)
+        is also first order (17 % stress inside at 256 elements).
+      - Scripts and data: side-session notes `elastic_contrast/findings.md` and `stiff_lid_crosscheck.md`.
+    - **Decision (user, 2026-11-30): switch entirely to quadratic hat forces** (one hat per element, like slip:
+      C¹, reproducing linear and quadratic $F$, with junctions handled as for slip). The work goes on branch
+      `quadratic-forces`, followed by a return to this problem to re-measure the pole, the elastic analogue and
+      the W = 30 tank. The end/junction rule for forces (a nonzero $F$ at a wall) needs its own free-end variant.
+  - Half-space constant 1.7 % error at $t/\tau = 0.1$: **closed**. It was the reference's $k$ grid; a grid twice as
+    fine gives 0.48 %, and bemcs is unchanged (gate_report_c1.md).
+  - No gravity, half-space $L = 1000$ with HMAX = 100 (a mesh that already warns): growing modes went from 3 to 32
+    (+6e-4) after the case-C sample clipping. **Open.**
+  - The lid tank's zero eigenvalue moved from 1e-13 to 2e-9 after the case-C fix. **Open** (watch it).
+  - **Not yet verified:** gravity at a density jump on an *internal* VE interface. Only the elastic case is checked
+    against a reference (GRAVITY_CASES). The testing session has the cases: a light lid over a dense Maxwell
+    layer, a small $\Delta\rho$, an inverted (Rayleigh–Taylor) rate, a dipping interface, a circular core–mantle
+    jump with self-gravity, and a fault across a density interface. Formulation: keep one unknown line force per
+    interface, with the elastic-contrast, buoyancy and viscous terms derived and assembled separately.
   - $\partial_nP$ at corners is first order (it was $O(1)$); grading toward corners (3.5a decision) helps now.
 
 ### 3.6 Faults inside the viscoelastic region
