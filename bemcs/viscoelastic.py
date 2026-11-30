@@ -121,7 +121,9 @@ def _clamped_force_tips(mesh):
         return {q: es for q, es in count.items() if len(es) == 1}
     f_tips = tips(mesh.elements("force"))
     s_tips = tips(mesh.elements("slip"))
-    return [q for q in f_tips if q in s_tips and np.isin(mesh.bc_type[s_tips[q][0]], ("u", "u_local")).any()]
+    # fully clamped tips only (every component a displacement condition): the growth was measured there; a roller
+    # (one traction component) is not known to grow
+    return [q for q in f_tips if q in s_tips and np.isin(mesh.bc_type[s_tips[q][0]], ("u", "u_local")).all()]
 
 
 def _warn_clamped_force_tips(mesh, stacklevel):

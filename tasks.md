@@ -7,7 +7,37 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 
 ## 0. OPEN PROBLEMS AND TO-DO (as of 2026-11-30): read this first
 
-**In progress: quadratic hat forces** (branch `quadratic-forces`, from main 488cd43; user decision 2026-11-30).
+**Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
+reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.
+
+| Case | Trapezoids (before) | Force hats + element-mean rows (after) |
+|---|---|---|
+| Isolated chain, linear F_n: shear bias at centres | -0.28 h F' (nu = 0) | 1e-17 |
+| Inclusion mu_i = 100, inside stress, n = 64/128/256 | 73 / 35 / 17 % | 8.9 / 2.2 / 0.53 % |
+| Inclusion mu_i = 4 / 0.25 / 0.01, n = 256 | 3.6e-3 / ~2e-3 / ~6e-3 | 1.2e-4 / 4.6e-5 / 8.5e-5 |
+| Lid mu2 = 0.01, nu = 0.25, h = 0.1/0.05/0.025 | 19.5 / 10.5 / ~6 % | 0.13 / 0.03 / 0.01 % |
+| Lid mu2 = 1e-3, nu = 0 / 0.25 / 0.45, h = 0.1 -> 0.025 | 45 -> 13 % (nu = 0.25) | 0.40 -> 0.025 / 0.18 -> 0.019 / 0.49 -> 0.017 % |
+| G4 slow pole, h = 0.1/0.05/0.025 (exact 3.967e-3) | +23.7 / +19.5 / +15.6 % | +1.09 / +0.23 / +0.07 % |
+| W = 30 tank, n = 2 relaxed (t/tau 300) / exact | 577 / 2794 (0.21) | 2624 / 2794 (0.94) |
+| Density 1 (light lid / Maxwell), late, h = 0.2/0.1/0.05 | 0.09 / 0.05 / 0.02 % | 0.03 / 0.01 / 0.00 % |
+| Density 2 (small drho), late | 0.60 / 0.21 / 0.17 % | 0.10 / 0.03 / 0.01 % |
+| Density 3a (dense lid / Maxwell), late | 2.7 / 1.2 / 0.8 % | 0.64 / 0.15 / 0.06 % |
+| Density 3b RT growth rate (exact 0.12928) | 0.12838 / 0.12895 / 0.12912 | 0.1295 / 0.1293 / 0.1293 |
+| Density v2 (Maxwell / Maxwell), late | 0.01 / 0.01 / 0.00 % | 0.07 / 0.01 / 0.00 % |
+| Density v3 (inverted Maxwell), late | 0.35 / 0.18 / 0.11 % | 0.01 / 0.02 / 0.02 % |
+| Ring core rho 1.05, self-gravity, late, N = 64/128/256 | 3.06 / 1.74 / 0.92 % | 0.23 / 0.05 / 0.01 % (on 224b0cb) |
+| G6 Maxwell disk (self-gravity), N = 64/128 | 5.6e-3 / 3.4e-3 | 6.0e-3 / 1.5e-3 (2nd order) |
+| G7 ring over Maxwell core, N = 64/128 | 2.3e-2 / 1.6e-2 | 2.3e-3 / 5.3e-4 |
+| Edge matrix late (E1, E2, E6, E9, E10), h = 0.2 / 0.1 | 0.8-2.4 % / 0.6-1.6 % | 0.05-0.21 % / 0.00-0.08 %; E9 junction growth gone |
+| Savage-Prescott layered Maxwell (antiplane), h = 0.1/0.05 | 9.4e-4 / 4.3e-4 | 4.8e-5 / 4.4e-5 (floor) |
+| Fault in closed viscous tank, h = 0.1 | 4.7e-2 .. 7.4e-2 | 2.4e-3 .. 4.0e-3 |
+
+What did not improve: the antiplane clamped-plate growing mode (interface ending on a clamped tip; hats 0.19,
+trapezoids stable only on the coarse test mesh; ClampedTipWarning); G4 and W = 30 at h = 0.1-0.2 are a little
+better with every row a mean (h_rows/t_rows = "all": G4 +0.64 %, W = 30 0.98) than with the default (means only
+near singular points), which keeps flat free surfaces superconvergent (G1).
+
+**Done, verified, not merged: quadratic hat forces** (branch `quadratic-forces`, rebased on main 017dbee; user decision 2026-11-30).
 The force basis becomes one quadratic hat per element, like slip. Trapezoids and tents are to be replaced (deletion
 only after the user's yes). Theory: `quadratic_forces_theory.md` section Q.
 

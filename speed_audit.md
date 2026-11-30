@@ -64,3 +64,6 @@ Item notes (scripts, raw numbers) are in the side-session notes: `speed_audit_co
 - 2026-11-30, quadratic-forces: `force_hats.force_hat_coefficients` returns a dense (3n, 2, n, 2) transform,
   like the slip hats (#7). It is 384 MB at 2000 force elements, though building it takes only 0.2 s. A sparse
   per-chain store would make this O(n).
+- 2026-12-01, quadratic-forces: `bemAssembly._element_intersections` (called by `_near_singular_nodes` in every
+  `assemble` with mean rows) is an O(n^2) pair test in chunks of 256 rows; cheap at a few thousand elements but it
+  should be cached on the Mesh (geometry only) or use a sweep. Risk: none (pure geometry).
