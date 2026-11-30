@@ -3901,6 +3901,7 @@ def mean_rule(n_q):
 
 
 H_MEAN_POINTS = 8  # quadrature points of the element-averaged interface rows (`assemble(h_rows="mean")`)
+MEAN_REACH = 2.0  # element-mean rows within this many element lengths of a singular node (`_near_singular_nodes`)
 _QUAD_FORCE_MEAN = np.array([1.0, 4.0, 1.0]) / 6  # mean over an element of N_0, N_1, N_2 (node values x1, mid, x2)
 
 _KINK_TOL = 1e-6  # radians: a nodal collocation node where the interface bends more is a kink
@@ -4813,14 +4814,19 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     # kink; its sum is O(h) at element midpoints and exact as a mean over the element (quadratic_forces_theory.md
     # Q.3). Interface rows of force hats (h_rows) and traction rows of slip elements (t_rows) are imposed as means.
     # With _row_type="t" (the traction states of `ViscoelasticOperator`) the same points read the same mean.
+    # "mean" (default) averages only the rows within MEAN_REACH element lengths of a singular node (a kink, junction,
+    # tip or crossing: where the log terms live); on straight runs the centre collocation is kept (superconvergent,
+    # and consistent with traction loads given at the centres); "all" averages every row; "point" none.
     h_mean = t_mean = None
     for name, val in (("h_rows", h_rows), ("t_rows", t_rows)):
-        if val not in ("mean", "point"):
-            raise ValueError(f"{name} must be 'mean' or 'point', got {val!r}")
+        if val not in ("mean", "all", "point"):
+            raise ValueError(f"{name} must be 'mean', 'all' or 'point', got {val!r}")
     kq = dict(geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
-    if (h_rows == "mean" and _row_type in (None, "t") and "force" in mesh.kinds
+    if (h_rows != "point" and _row_type in (None, "t") and "force" in mesh.kinds
             and mesh.basis["force"] in _QUADRATIC_FORCE and len(colloc)):
         ih = np.flatnonzero((rec["kind"] == "force") & (mesh.bc_type[colloc] == "h").all(axis=1))
+        if h_rows == "mean":
+            ih = ih[_near_singular_nodes(els, colloc[ih], MEAN_REACH)]
         if len(ih):
             h_mean = _element_mean_points(rec, ih, els, colloc, side * off, nx, ny)
             Tg, Tl = _apply_mean_tractions(mesh, h_mean, Tg, Tl, nx, ny, sx, sy, pe, kq)
@@ -4836,9 +4842,11 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                 op[:, cols_f] = sum(_QUAD_FORCE_MEAN[j] * Mf[pe * (3 * le + j): pe * (3 * le + j + 1)]
                                     for j in range(3)) @ Tf
                 ops[i] = op
-    if t_rows == "mean" and _row_type in (None, "t") and "slip" in mesh.kinds and len(colloc):
+    if t_rows != "point" and _row_type in (None, "t") and "slip" in mesh.kinds and len(colloc):
         # any traction component (a roller's t_local too; its u_local row reads U, which is unchanged)
         it_ = np.flatnonzero((rec["kind"] == "slip") & np.isin(mesh.bc_type[colloc], ("t", "t_local")).any(axis=1))
+        if t_rows == "mean":
+            it_ = it_[_near_singular_nodes(els, colloc[it_], MEAN_REACH)]
         if len(it_):
             t_mean = _element_mean_points(rec, it_, els, colloc, side * off, nx, ny)
             Tg, Tl = _apply_mean_tractions(mesh, t_mean, Tg, Tl, nx, ny, sx, sy, pe, kq)
@@ -4959,6 +4967,40 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     rows = {k: np.array(v) for k, v in rows.items()}
     rows["_sample"] = sample
     return np.array(A), np.array(b), rows
+
+
+def _near_singular_nodes(els, owners, reach):
+    """Boolean per element in `owners`: its centre is within (reach + 1/2) element lengths of a singular node of the
+    whole mesh, a node not shared by exactly two collinear elements (a kink, a junction, a chain tip, a crossing or
+    an overlap). There the stress of a continuous slip or force layer has log terms whose sum is O(h) at midpoints
+    and exact as an element mean; on straight runs midpoint collocation is superconvergent and consistent with
+    centre-valued loads, so `assemble` keeps it there (proposed and measured by the testing session)."""
+    x1, y1, x2, y2 = (np.asarray(v, float) for v in (els.x1, els.y1, els.x2, els.y2))
+    at = {}
+    for e in range(len(x1)):
+        for q in ((x1[e], y1[e]), (x2[e], y2[e])):
+            at.setdefault(q, []).append(e)
+    sing = []
+    for q, es in at.items():
+        if len(es) != 2:
+            sing.append(q)
+            continue
+        a, b = es
+        ta = np.array([x2[a] - x1[a], y2[a] - y1[a]])
+        tb = np.array([x2[b] - x1[b], y2[b] - y1[b]])
+        if abs(ta @ tb) < (1 - 1e-10) * np.linalg.norm(ta) * np.linalg.norm(tb):
+            sing.append(q)
+    owners = np.asarray(owners, int)
+    if not len(sing) or not len(owners):
+        return np.zeros(len(owners), bool)
+    S = np.array(sing, float)
+    xc, yc = 0.5 * (x1 + x2)[owners], 0.5 * (y1 + y2)[owners]
+    L = np.hypot(x2 - x1, y2 - y1)[owners]
+    d = np.full(len(owners), np.inf)
+    for k in range(0, len(S), 512):  # chunks: n_owners x 512
+        Sk = S[k: k + 512]
+        d = np.minimum(d, np.hypot(Sk[:, 0][None] - xc[:, None], Sk[:, 1][None] - yc[:, None]).min(axis=1))
+    return d < (reach + 0.5) * L * (1 + 1e-9)
 
 
 def _element_mean_points(rec, sel, els, colloc, offset, nx, ny):
@@ -5711,12 +5753,13 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         kink_offset element lengths off the interface, on the sampled side (default
         0.5; 0 disables). Straight nodes use the usual tiny offset `dr`. Curved
         interfaces converge at first order either way (tasks.md P1c).
-    h_rows : {"mean", "point"}
-        Force hats only: interface rows as the mean over their element (default; second order on curved,
-        polygonal interfaces) or at the element centre (first order there). See `assemble`.
-    t_rows : {"mean", "point"}
-        Traction rows ("t", "t_local") on slip elements: the same choice (default "mean"; a curved free surface or
-        cavity is second order with it, first order at the centres).
+    h_rows : {"mean", "all", "point"}
+        Force hats only: interface rows as the mean over their element within MEAN_REACH (2) element lengths of a
+        kink, junction, tip or crossing and at the centre elsewhere (default "mean"; second order on curved,
+        polygonal interfaces and at junctions), every row a mean ("all"), or every row at the centre ("point";
+        first order at kinks and junctions). See `assemble`.
+    t_rows : {"mean", "all", "point"}
+        Traction rows ("t", "t_local") on slip elements: the same choice (default "mean").
     background : callable, optional
         A known reference-medium field (e.g. `uniform_background` for a remote
         stress). The total field is background + BEM: boundary conditions ("u", "u_local", "t",
