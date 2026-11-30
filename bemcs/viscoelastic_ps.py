@@ -314,8 +314,17 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         slot_for = lambda p, s: slot_of[(p, None)]  # noqa: E731
         n_sl = len(slots)
         f_pts = [p for p in range(n_pts) if pts[p][2] == "f"]
-        jump_of = {p: j for j, p in enumerate(f_pts)}
-        n_J = 2 * len(f_pts)
+        # interface points on a density jump: sigma'.n jumps there by J = -[rho] (g u_e + phi_1) n (tau.n is
+        # continuous), so a viscous side other than the sampled one relaxes under t + J, not t. J is a state, as
+        # at faults, with its rate from the buoyancy term of the whole field (sources and layers).
+        g_pts = []
+        if self.gravity is not None:
+            drho_e = _ba._gravity_roles(mesh)[3]
+            far = {p for (p, s, e) in entries if s != side}
+            g_pts = [p for p in range(n_pts) if pts[p][2] == "h" and drho_e[pts[p][1]] != 0 and p in far]
+        j_pts = f_pts + g_pts
+        jump_of = {p: j for j, p in enumerate(j_pts)}
+        n_J = 2 * len(j_pts)
         n_y = 2 * n_sl + n_r + 3 * n_K + n_J
         it = lambda q: (2 * q, 2 * q + 1)  # noqa: E731  (q: a slot)
         ip = lambda k: 2 * n_sl + k  # noqa: E731
@@ -538,7 +547,39 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         G = np.zeros((n_y, Bv.shape[1]))
         G[:2 * n_sl] = Ct @ self._MinvB
         G[2 * n_sl:2 * n_sl + n_r] = Cp @ self._MinvB
-        CJ = None
+        CJ = np.zeros((n_J, n_x)) if n_J else None
+        if g_pts:  # J = -[rho] chi n: chi of the sources (rows' own chi_h) and of the layers (per relaxation rate)
+            gi = [pts[p][0] for p in g_pts]
+            gx, gy = np.asarray(smp["x"], float)[gi], np.asarray(smp["y"], float)[gi]
+            sgs = smp.get("selfgrav")
+            fld = (smp["field_h"][0][gi], smp["field_h"][1][gi], smp["field_h"][2][gi])
+            phi_g = None if smp["phi_h"] is None else smp["phi_h"][gi]
+            chi_x = np.zeros((len(g_pts), n_x))
+            chi_x[:, :smp["chi_h"].shape[1]] = smp["chi_h"][gi]
+            for c_, s_ in enumerate(self._reactions):  # reaction columns: their field's chi
+                fs = _ba._source_field(geometry, s_["x"], s_["y"], s_["amplitude"], self.mu0, nu)
+                ua = lambda qx, qy: np.stack([np.asarray(fs(qx, qy)["ux"], float) * np.ones(len(qx)),  # noqa: E731
+                                              np.asarray(fs(qx, qy)["uy"], float) * np.ones(len(qx))], axis=1)[:, None, :]
+                sig_ = _ba._surface_mass(sgs, ua(sgs["xm"], sgs["ym"]), ua(sgs["xp"], sgs["yp"])) if sgs is not None else None
+                chi_x[:, smp["chi_h"].shape[1] + c_] = _ba._chi_rows(fld, ua(gx, gy), phi_g, sig_)[:, 0]
+            Ug, _ = self._layer_kernels(gx, gy)
+            sig_pl = _ba._surface_mass(sgs, *Uc_pl) if sgs is not None else None
+            chi_pl = _ba._chi_rows(fld, Ug.transpose(0, 2, 1), phi_g, sig_pl) / mu_k[None, :]  # per pi
+            chi_fl = None
+            if self._fl is not None:
+                Ugf, _ = self._fault_layer_kernels(gx, gy)
+                sig_fl = _ba._surface_mass(sgs, *Uc_fl) if sgs is not None else None
+                chi_fl = _ba._chi_rows(fld, Ugf.transpose(0, 2, 1), phi_g, sig_fl)  # per rho
+            drho_e = _ba._gravity_roles(mesh)[3]
+            for q, p in enumerate(g_pts):
+                i, e = pts[p][0], pts[p][1]
+                j = jump_of[p]
+                for c in range(2):
+                    w = -drho_e[e] * (smp["nx"][i] if c == 0 else smp["ny"][i])
+                    CJ[2 * j + c] = w * chi_x[q]
+                    A[2 * n_sl + n_r + 3 * n_K + 2 * j + c] = w * (chi_x[q] @ MR + chi_pl[q] @ Lpi
+                                                                  + (0 if chi_fl is None else chi_fl[q] @ Lrho))
+                    G[2 * n_sl + n_r + 3 * n_K + 2 * j + c] = w * (chi_x[q] @ self._MinvB)
         if f_pts:  # dJ/dt: the elastic jump of the true traction across each fault point
             fx, fy, fmu, fi = [], [], [], []
             for p in f_pts:
@@ -550,28 +591,29 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                     fmu.append((mesh.mu_minus if s < 0 else mesh.mu_plus)[e])
                     fi.append(i)
             Tx2 = self._face_tractions(np.array(fx), np.array(fy), np.array(fmu), fi, smp, Ddbl, Dsgl, sub_src)[0]
-            CJ = np.zeros((n_J, n_x))
+            nf = 2 * len(f_pts)
             for j in range(len(f_pts)):  # rows 4j..4j+1: face -, 4j+2..4j+3: face +
                 CJ[2 * j:2 * j + 2] = Tx2[4 * j + 2:4 * j + 4] - Tx2[4 * j:4 * j + 2]
-            A[n_y - n_J:] = CJ @ MR
-            G[n_y - n_J:] = CJ @ self._MinvB
+            o = n_y - n_J
+            A[o:o + nf] = CJ[:nf] @ MR
+            G[o:o + nf] = CJ[:nf] @ self._MinvB
         self._CJ = CJ
         self.A, self.G = A, G
         self.n_pts, self.n_slots, self.n_r, self.n_K, self.n_y = n_pts, n_sl, n_r, n_K, n_y
         self.n_p = 2 * n_sl + n_r  # tractions and pressures (the non-Kelvin states)
         self._Lpi, self._mu_k = Lpi, mu_k
         kind = (["traction"] * (2 * n_sl) + ["pressure"] * n_r + ["kelvin_traction"] * (2 * n_K) + ["kelvin_pressure"] * n_K
-                + ["fault_jump"] * n_J)
+                + ["fault_jump"] * (2 * len(f_pts)) + ["density_jump"] * (2 * len(g_pts)))
         sl_p = np.array([p for p, s in slots])
         self.state_info = {
             "kind": np.array(kind),
             "point": np.r_[np.repeat(sl_p, 2), [q[0] for q in entries], np.repeat([entries[k][0] for k in kel], 2),
-                           [entries[k][0] for k in kel], np.repeat(f_pts, 2)].astype(int),
+                           [entries[k][0] for k in kel], np.repeat(j_pts, 2)].astype(int),
             "side": np.r_[np.repeat([s or 0 for p, s in slots], 2), [q[1] for q in entries],
                           np.repeat([entries[k][1] for k in kel], 2), [entries[k][1] for k in kel],
                           np.zeros(n_J)].astype(int),
             "component": np.r_[np.tile([0, 1], n_sl), -np.ones(n_r), np.tile([0, 1], n_K), -np.ones(n_K),
-                               np.tile([0, 1], len(f_pts))].astype(int),
+                               np.tile([0, 1], len(j_pts))].astype(int),
             "element": np.array([pts[p][1] for p in sl_p]),
             "x": np.array([rows["x"][pts[p][3][0]] for p in sl_p]), "y": np.array([rows["y"][pts[p][3][0]] for p in sl_p]),
         }

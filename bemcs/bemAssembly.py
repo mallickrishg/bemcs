@@ -4821,7 +4821,8 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                        "L": L, "owner": colloc}
     if gravity is not None:
         rows["_sample"].update({"robin_x": rx, "robin_y": ry, "gravity": gravity, "field_h": field_h,
-                                "field_r": field_r, "selfgrav": sg, "phi_h": phi_h, "phi_r": phi_r})
+                                "field_r": field_r, "selfgrav": sg, "phi_h": phi_h, "phi_r": phi_r,
+                                "chi_h": chi_h})  # g u_e + phi_1 per source column at the sampled points
     if "slip" in mesh.kinds and mesh.basis["slip"] == "quadratic" and _row_type is None:
         Ac, info = mesh.continuity_operator(geometry=geometry)
         A.extend(Ac)

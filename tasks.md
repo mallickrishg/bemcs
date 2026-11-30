@@ -27,9 +27,27 @@ contrast, from two sources:
 At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
 
 **Other open items**
-- **VE gravity at internal density jumps: not yet verified against a reference.** Six cases are queued with the
-  testing session: a light lid over a dense Maxwell layer, a small Δρ, an inverted (Rayleigh–Taylor) rate, a
-  dipping interface, a circular core–mantle jump with self-gravity, and a fault across a density interface.
+- **VE gravity at internal density jumps: verified, and a bug fixed (2026-11-30, branch `fix-density-jump`).**
+  - **Bug.** σ'·n jumps across a density interface by J = −[ρ](g u_g + φ₁) n. The plane-strain VE operator used
+    the one sampled traction for both sides, so a viscous side other than the sampled one relaxed under the wrong
+    traction.
+  - **Before the fix:**
+    - two Maxwell layers, ρ 0.5 over 1: 41 % at t/τ = 20, the same at every h;
+    - an inverted step: no Rayleigh–Taylor growth;
+    - an elastic lid over Maxwell with the interface normal pointing into the viscous layer: 80 %.
+  - **Fix.** J is a state, as at faults. Its rate comes from the buoyancy of the sources and the layers.
+  - **After the fix (h = 0.2 / 0.1):**
+    - two Maxwell layers: 0.47 % / 0.24 % at t/τ = 0.5, 1e-4 by t/τ = 20;
+    - inverted step: growth rates 0.1284 / 0.1289 against 0.1293 exact (mode 2);
+    - flipped orientation: identical to within 0.1 %.
+  - **Tests.** `tests/test_ve_density_jump.py`.
+  - **Passing (testing session's matrix):** elastic-over-viscous cases with Δρ = 0.5, 0.05 and an elastic dense
+    lid, order about 1, ≤ 1 %; the ring with core ρ = 2 and self-gravity, 1.6 / 0.9 / 0.5 %; fault C across a ρ
+    jump.
+  - **Not yet re-run after the fix:** the 20°-dipping interface (`GravityGeometryWarning` does not fire at 20°,
+    which needs a decision), Burgers, and a small-Δρ ring.
+  - **Open.** `GravityInstabilityWarning` fires for an *elastic* dense lid over a Maxwell layer and says the
+    layout "grows". That layout has no positive root, so the warning overstates it.
 - No gravity, half-space L = 1000 with HMAX = 100 (a flagged mesh): 32 growing modes, against 3 before the case-C
   fix.
 - The lid tank's zero eigenvalue is 2e-9 (was 1e-13).

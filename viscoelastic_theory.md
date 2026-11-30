@@ -697,11 +697,28 @@ a new sampling of $P$. Tests: `tests/test_pressure_layer_quadratic.py` and `test
   - No gravity, half-space $L = 1000$ with HMAX = 100 (a mesh that already warns): growing modes went from 3 to 32
     (+6e-4) after the case-C sample clipping. **Open.**
   - The lid tank's zero eigenvalue moved from 1e-13 to 2e-9 after the case-C fix. **Open** (watch it).
-  - **Not yet verified:** gravity at a density jump on an *internal* VE interface. Only the elastic case is checked
-    against a reference (GRAVITY_CASES). The testing session has the cases: a light lid over a dense Maxwell
-    layer, a small $\Delta\rho$, an inverted (Rayleigh–Taylor) rate, a dipping interface, a circular core–mantle
-    jump with self-gravity, and a fault across a density interface. Formulation: keep one unknown line force per
-    interface, with the elastic-contrast, buoyancy and viscous terms derived and assembled separately.
+  - **Density jump on an internal VE interface: fixed 2026-11-30.**
+    - **The jump.** Across a welded density interface $\tau\cdot\mathbf n$ is continuous, so
+      $[\sigma'\cdot\mathbf n] = \mathbf J = -[\rho](gu_g+\phi_1)\mathbf n$.
+    - **What was wrong.** The operator has one traction state per interface point, sampled on `side`, and used it
+      for the relaxation of both sides. That is right only where $\sigma'\cdot\mathbf n$ is continuous (equal
+      densities, or one viscous side that is the sampled side).
+    - **Symptoms.**
+      - Two Maxwell layers with $\rho$ 0.5 over 1 drifted to 41 % at $t/\tau = 20$, independent of $h$.
+      - An inverted step did not grow.
+      - An elastic lid over Maxwell with the interface normal pointing into the viscous layer was 80 % wrong late.
+    - **Fix.** As at faults, $\mathbf J$ is a state, and the far side relaxes under $\mathbf t \pm \mathbf J$.
+      - Its rate is $-[\rho]\,\dot\chi\,\mathbf n$.
+      - $\chi = gu_e + \phi_1$ comes from the sources: the rows' own `chi_h` from `assemble`, including the
+        reaction columns. It also comes from the pressure layer (per $\pi$) and the fault line force (per $\rho$).
+      - The initial value is the elastic $\chi$.
+    - **Results.**
+      - Two Maxwell layers relax to isostasy, $u_y = -q/(\rho_{lid}g)$.
+      - Inverted-step growth rates 0.1284 / 0.1289 at $h$ = 0.2 / 0.1 against 0.1293 (fixed-$K$ propagator).
+      - The orientation no longer matters.
+      - `tests/test_ve_density_jump.py`; the testing session's report is `density_jump_matrix.md`.
+    - **Formulation choice.** Keep one unknown line force per interface, with the elastic-contrast, buoyancy and
+      viscous terms derived and assembled separately.
   - $\partial_nP$ at corners is first order (it was $O(1)$); grading toward corners (3.5a decision) helps now.
 
 ### 3.6 Faults inside the viscoelastic region
