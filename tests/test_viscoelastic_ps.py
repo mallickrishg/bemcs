@@ -275,7 +275,7 @@ HS_REF = np.array([[-0.170524, -0.13784, -0.09182, -0.051847],
                    [-0.544931, -0.42298, -0.20419, 0.002942]])
 
 
-def _halfspace_lid(L, h, end_h, H=0.5, alpha=1.2911, ratio=1.08, h_max=2.0, burgers=False):
+def _halfspace_lid(L, h, end_h, H=0.5, alpha=1.2911, ratio=1.08, h_max=2.0, burgers=False, force_basis="hat"):
     """Surface and lid base on [-L, L]: h near the load, growing to h_max, graded back to end_h at the ends
     (end_h >= h_max: no grading). Maxwell (eta = 1) below the lid, or Burgers (Kelvin mu_K = 2, eta_K = 0.5)."""
     xs, step = [0.0], h
@@ -296,7 +296,7 @@ def _halfspace_lid(L, h, end_h, H=0.5, alpha=1.2911, ratio=1.08, h_max=2.0, burg
     val = np.zeros((2 * n, 2))
     val[:n, 1] = -np.exp(-(els.x_centers[:n] / alpha) ** 2)
     kw = dict(labels=np.where(inter, "f", "s"), bc_type=[["h", "h"] if f else ["t", "t"] for f in inter],
-              bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "hat"},
+              bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": force_basis},
               rheology={"eta_minus": np.where(inter, 1.0, np.inf), "eta_plus": np.full(2 * n, np.inf)},
               density={"rho_minus": np.ones(2 * n), "rho_plus": np.where(inter, 1.0, 0.0)})
     if burgers:
@@ -394,9 +394,16 @@ def test_coarse_truncated_lid_ends_warn():
     """Under-resolved open lid ends (elements of 4H = 2 at the truncation, no grading) carry a growing mode without
     gravity (8.4e-3 at L = 40 alpha; gravity damps it on this mesh), and the runtime check names the truncated end
     (note 3.5a resolution rules). Graded to H/5 the same lid has none (-1.4e-4). With the one-point DtN the coarse
-    ends grew already at L = 15 alpha (2.2e-2; now -7.9e-4) and the graded L = 40 alpha lid grew too (8e-5)."""
+    ends grew already at L = 15 alpha (2.2e-2; now -7.9e-4) and the graded L = 40 alpha lid grew too (8e-5).
+    Measured on trapezoids (4.8e-2 now), which still show the warning; with force hats and element-mean rows the same
+    coarse ends are stable (-3.1e-5)."""
     with pytest.warns(bemcs.SpuriousGrowthWarning, match="truncated end"):
-        bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 2.0), geometry="planestrain", nu=0.25)
+        bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 2.0, force_basis="trapezoid"), geometry="planestrain",
+                                   nu=0.25)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ve = bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 2.0), geometry="planestrain", nu=0.25)
+    assert ve.check_stability() < 1e-8 * np.abs(np.linalg.eigvals(ve.A)).max()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ve = bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 0.1), geometry="planestrain", nu=0.25)

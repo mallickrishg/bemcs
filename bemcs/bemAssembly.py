@@ -4826,7 +4826,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             and mesh.basis["force"] in _QUADRATIC_FORCE and len(colloc)):
         ih = np.flatnonzero((rec["kind"] == "force") & (mesh.bc_type[colloc] == "h").all(axis=1))
         if h_rows == "mean":
-            ih = ih[_near_singular_nodes(els, colloc[ih], MEAN_REACH)]
+            ih = ih[_near_singular_nodes(els, colloc[ih], MEAN_REACH, mesh.trapezoid_restart_points())]
         if len(ih):
             h_mean = _element_mean_points(rec, ih, els, colloc, side * off, nx, ny)
             Tg, Tl = _apply_mean_tractions(mesh, h_mean, Tg, Tl, nx, ny, sx, sy, pe, kq)
@@ -4846,7 +4846,8 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
         # any traction component (a roller's t_local too; its u_local row reads U, which is unchanged)
         it_ = np.flatnonzero((rec["kind"] == "slip") & np.isin(mesh.bc_type[colloc], ("t", "t_local")).any(axis=1))
         if t_rows == "mean":
-            it_ = it_[_near_singular_nodes(els, colloc[it_], MEAN_REACH)]
+            it_ = it_[_near_singular_nodes(els, colloc[it_], MEAN_REACH,
+                                           mesh.trapezoid_restart_points() if "force" in mesh.kinds else None)]
         if len(it_):
             t_mean = _element_mean_points(rec, it_, els, colloc, side * off, nx, ny)
             Tg, Tl = _apply_mean_tractions(mesh, t_mean, Tg, Tl, nx, ny, sx, sy, pe, kq)
@@ -4969,12 +4970,14 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     return np.array(A), np.array(b), rows
 
 
-def _near_singular_nodes(els, owners, reach):
+def _near_singular_nodes(els, owners, reach, extra=None):
     """Boolean per element in `owners`: its centre is within (reach + 1/2) element lengths of a singular node of the
     whole mesh, a node not shared by exactly two collinear elements (a kink, a junction, a chain tip, a crossing or
     an overlap). There the stress of a continuous slip or force layer has log terms whose sum is O(h) at midpoints
     and exact as an element mean; on straight runs midpoint collocation is superconvergent and consistent with
-    centre-valued loads, so `assemble` keeps it there (proposed and measured by the testing session)."""
+    centre-valued loads, so `assemble` keeps it there (proposed and measured by the testing session). `extra`
+    ((k, 2) points) adds singular points that are no such node, e.g. a fault crossing an interface inside a fault
+    element (`Mesh.trapezoid_restart_points`)."""
     x1, y1, x2, y2 = (np.asarray(v, float) for v in (els.x1, els.y1, els.x2, els.y2))
     at = {}
     for e in range(len(x1)):
@@ -4991,6 +4994,8 @@ def _near_singular_nodes(els, owners, reach):
         if abs(ta @ tb) < (1 - 1e-10) * np.linalg.norm(ta) * np.linalg.norm(tb):
             sing.append(q)
     owners = np.asarray(owners, int)
+    if extra is not None and len(extra):
+        sing += [tuple(p) for p in np.asarray(extra, float).reshape(-1, 2)]
     if not len(sing) or not len(owners):
         return np.zeros(len(owners), bool)
     S = np.array(sing, float)

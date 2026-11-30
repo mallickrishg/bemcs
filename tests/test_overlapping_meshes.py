@@ -173,18 +173,21 @@ def test_planestrain_interface_crack_converges_and_keeps_traction_continuous():
         return np.where(y_ < 0, 4.0, 1.0)
 
     kw = dict(geometry="planestrain", mu=1.0, nu=NU, mu_field=mu_field)
-    # the interface rows hold as element means: the mean jump is ~0 on every element (the two next to the crack
-    # tips included, where the traction is singular and the centre value is not meaningful), and the pointwise
-    # jump is small away from the tips
+    # each interface row holds where it is imposed: as an element mean within two elements of the crack tips (where
+    # the traction is singular and a centre value is not meaningful), at the centre beyond
     e = rows["element"][rows["type"] == "h"][::2]
     e = e[(np.abs(mesh.els.x_centers[e]) > A) & (np.abs(mesh.els.x_centers[e]) < 3)]
+    smp = rows["_sample"]
+    is_mean = np.isin(e, smp["owner"][smp["h_mean"]["rows"]])
+    assert is_mean.any() and not is_mean.all()
     q, w = GF.mean_rule(GF.H_MEAN_POINTS)
     X = (mesh.els.x_centers[e][:, None] + q[None] * mesh.els.half_lengths[e][:, None]).ravel()
+    Xc = mesh.els.x_centers[e]
     above = bemcs.evaluate_fields(mesh, x, X, np.full_like(X, 1e-7), **kw)
     below = bemcs.evaluate_fields(mesh, x, X, np.full_like(X, -1e-7), **kw)
+    above_c = bemcs.evaluate_fields(mesh, x, Xc, np.full_like(Xc, 1e-7), **kw)
+    below_c = bemcs.evaluate_fields(mesh, x, Xc, np.full_like(Xc, -1e-7), **kw)
     scale = np.abs(above["syy"]).max()
     for k in ("syy", "sxy"):
-        jump = (above[k] - below[k]).reshape(len(e), -1)
-        assert np.abs(jump @ w).max() < 1e-4 * scale  # measured 9.5e-5 (relative 2.4e-5)
-        far = np.abs(mesh.els.x_centers[e]) > A + 0.3
-        assert np.abs(jump[far]).max() < 1e-4 * scale
+        jump = np.where(is_mean, (above[k] - below[k]).reshape(len(e), -1) @ w, above_c[k] - below_c[k])
+        assert np.abs(jump).max() < 1e-4 * scale

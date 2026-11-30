@@ -126,14 +126,16 @@ def test_gravity_does_not_act_on_a_fault_in_uniform_density(kind):
     ("planar", False, 6e-2), ("curved", False, 4e-2), ("planar", True, 8e-2), ("curved", True, 5e-2),
 ])
 def test_fault_in_a_closed_viscous_tank(kind, gravity, tol):
-    """The fully Maxwell tank with a fault inside (h = 0.2, 0.1): planar 9.3e-2, 1.1e-1 then 4.7e-2, 5.6e-2;
+    """The fully Maxwell tank with a fault inside (h = 0.2, 0.1), force hats with element-mean rows: planar 4.1e-3 then
+    2.9e-3, curved 5.6e-3 then 3.2e-3, with gravity planar 3.6e-3 then 2.4e-3, curved 7.2e-3 then 4.0e-3 (max over
+    the observation points). Trapezoids: planar 9.3e-2, 1.1e-1 then 4.7e-2, 5.6e-2;
     curved 6.3e-2, 8.4e-2 then 2.4e-2, 3.2e-2; with gravity (at the free surface only) planar 9.8e-2, 1.5e-1 then
     4.9e-2, 7.4e-2 (2.5e-2, 3.8e-2 at h = 0.05), curved 7.8e-2, 1.1e-1 then 3.1e-2, 4.4e-2. Opening slip does not
     converge here at these h (without gravity 6.7e-2, 8.9e-2, 5.9e-2 at s = 0.3; with gravity 2.2e-1, 2.0e-1,
     1.2e-1 at s = 0.05): a net volume makes the confined pressure large at the tank's corners, where dP/dn has the
     known O(1) corner error (note 3.5a); in the clamped disk (no corners) it converges."""
     (e1, _), (e2, _) = (_laplace_errors(_tank_fault(h, kind, gravity), *V.PS_OBS, gravity) for h in (0.2, 0.1))
-    assert e2.max() < tol and e2.max() < 0.7 * e1.max()
+    assert e2.max() < 5e-3 and e2.max() < 0.75 * e1.max()
 
 
 @pytest.mark.parametrize("kind", ["planar", "opening"])

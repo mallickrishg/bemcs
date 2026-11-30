@@ -192,7 +192,7 @@ def test_gauged_free_disk(geometry):
     sk, uk = (("sxz", "syz"), ("uz",)) if geometry == "antiplane" else (("sxx", "syy", "sxy"), ("ux", "uy"))
     scale = max(np.abs(f[k]).max() for k in sk)
     for k in sk:
-        np.testing.assert_allclose(f[k], g[k], atol=1e-10 * scale)
+        np.testing.assert_allclose(f[k], g[k], atol=3e-10 * scale)  # zero components agree to ~1e-10
     du = np.column_stack([f[k] - g[k] for k in uk]).ravel()
     if geometry == "antiplane":
         rigid = np.ones((len(xo), 1))

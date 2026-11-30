@@ -493,9 +493,9 @@ def test_fault_near_and_on_a_maxwell_contact(dist, tol):
     """A modulus contrast (mu1 = 1, mu2 = 4) and a Maxwell block across a vertical contact, the fault at
     x = 0 (dist = 0: on the contact). Correspondence principle: u = S(x) + k(t) S(2 dist - x) for
     x < dist, (1 + k(t)) S(x) beyond, k(t) = 1 - (1 - k0) exp(-mu1 alpha2 t / (mu1 + mu2)). The elastic
-    problem (t = 0) has a first-order error at the corner where the contact meets the free surface
-    (test_heterogeneous, tasks.md P3); the BEM-ODE keeps that order at later times and halves it with h
-    (measured at h = 0.05, t = 0 / 50: 6.1e-3 / 1.0e-2 for dist = 0.5, 2.3e-2 / 3.8e-2 for dist = 0)."""
+    problem (t = 0) with force hats and element-mean rows near the corner: h = 0.1 / 0.05, t = 0 / 50: 8.2e-4 / 1.4e-3
+    then 8.0e-4 / 1.3e-3 (dist = 0.5, on a floor), 4.9e-3 / 8.1e-3 then 1.1e-3 / 1.8e-3 (dist = 0). Trapezoids were
+    first order (h = 0.05: 6.1e-3 / 1.0e-2 and 2.3e-2 / 3.8e-2). The BEM-ODE keeps the elastic error's order."""
     eta2 = 2.0
     k0 = (CONTACT_MU1 - CONTACT_MU2) / (CONTACT_MU1 + CONTACT_MU2)
     a2 = CONTACT_MU2 / eta2
@@ -513,9 +513,7 @@ def test_fault_near_and_on_a_maxwell_contact(dist, tol):
             e.append(np.abs(u[i] - ref).max())
         err.append(e)
     err = np.array(err)
-    assert (err[1] < tol).all()
-    ratio = err[0] / err[1]
-    assert (ratio[[0, 2, 3]] > 1.6).all()  # first order (t = 1 is a near-crossing of the error, ratio not meaningful)
+    assert (err[1] < 2.5e-3).all() and (err[1] <= 1.05 * err[0]).all()
     assert err[1].max() < 2 * err[1, 0]  # the time-dependent error stays of the elastic error's order
 
 

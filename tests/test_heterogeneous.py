@@ -107,18 +107,26 @@ def test_lopsided_trapezoids_at_a_crossing_give_a_spurious_net_force():
 
 def test_traction_is_continuous_at_interface_collocation_points():
     _, _, mesh, x, rows = _surface_error(1.63, 0.1, L=100.0)
-    """The interface rows hold as element means (the force density steps at the fault crossing, so the centre
-    values of the two elements next to it differ at O(h))."""
+    """Each interface row holds where it is imposed: as an element mean next to the fault crossing (the force
+    density steps there), at the element centre on the straight run."""
     e = rows["element"][rows["type"] == "h"]
     e = e[np.abs(mesh.els.x_centers[e]) < 2]
+    smp = rows["_sample"]
+    mean_els = set(smp["owner"][smp["h_mean"]["rows"]].tolist()) if smp["h_mean"] is not None else set()
+    assert any(int(v) in mean_els for v in e)  # the elements next to the crossing
     q, w = bemcs.bemAssembly.mean_rule(bemcs.bemAssembly.H_MEAN_POINTS)
     xk = (mesh.els.x_centers[e][:, None] + q[None] * mesh.els.half_lengths[e][:, None]).ravel()
     mf = lambda X, Y: np.where(Y > -LAYERED_H, LAYERED_MU1, LAYERED_MU2)  # noqa: E731
     kw = dict(geometry="antiplane", mu=1.0, mu_field=mf)
-    above = bemcs.evaluate_fields(mesh, x, xk, np.full_like(xk, -LAYERED_H + 1e-7), **kw)["syz"]
-    below = bemcs.evaluate_fields(mesh, x, xk, np.full_like(xk, -LAYERED_H - 1e-7), **kw)["syz"]
-    jump = ((above - below).reshape(len(e), -1)) @ w
-    assert np.abs(jump).max() < 1e-4 * np.abs(above).max()
+
+    def jump_at(px):
+        above = bemcs.evaluate_fields(mesh, x, px, np.full_like(px, -LAYERED_H + 1e-7), **kw)["syz"]
+        below = bemcs.evaluate_fields(mesh, x, px, np.full_like(px, -LAYERED_H - 1e-7), **kw)["syz"]
+        return above - below, np.abs(above).max()
+    jq, scale = jump_at(xk)
+    jc, _ = jump_at(mesh.els.x_centers[e])
+    jump = np.where([int(v) in mean_els for v in e], jq.reshape(len(e), -1) @ w, jc)
+    assert np.abs(jump).max() < 1e-4 * scale
 
 
 # ----------------------------------------------------------------------------
@@ -159,14 +167,13 @@ def test_contact_reference_is_continuous_across_the_contact(dist):
 
 @pytest.mark.parametrize("dist, tol", [(0.5, 1e-2), (0.0, 4e-2)])
 def test_fault_near_and_on_a_vertical_contact_converges(dist, tol):
-    """The contact meets the free surface, where the force chain has an open end (a free force
-    value at the tip, collocated at the tip element). First order: 1.1e-2 -> 6.1e-3 (d = 0.5) and
-    4.7e-2 -> 2.3e-2 (d = 0) for h = 0.1 -> 0.05. With a tapered end it was 3.3e-2 -> 1.7e-2 and
-    1.3e-1 -> 6.8e-2; with a constant extrapolation over the tip element 1.3e-2 -> 6.4e-3 and
-    6.0e-2 -> 2.5e-2. The rest is the corner (tasks.md P3)."""
+    """The contact meets the free surface, where the force chain has a free end. Force hats with element-mean rows
+    near the junction: 8.2e-4 -> 8.0e-4 (d = 0.5) and 4.9e-3 -> 1.1e-3 (d = 0) for h = 0.1 -> 0.05, both on a common
+    ~7.8e-4 floor (reference / truncation; 7.8e-4 at h = 0.025). Point rows and trapezoids were first order: 1.1e-2
+    -> 6.1e-3 and 4.7e-2 -> 2.3e-2."""
     e1, *_ = _contact_error(dist, 0.1)
     e2, mesh, x = _contact_error(dist, 0.05)
-    assert e2 < tol and 1.6 < e1 / e2 < 2.8
+    assert e2 < 1.2e-3 and e2 <= 1.05 * e1
 
 
 def test_contact_force_is_exact_at_depth_and_open_at_the_free_surface():
