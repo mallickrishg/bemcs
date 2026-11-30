@@ -409,16 +409,18 @@ def test_D4_viscoelastic_disk_null_modes_and_restoring_force(gravity, n_gauged):
     load it creeps without bound when nothing restores it (no gravity: steady flow, displacement linear in t
     through zero eigenvalues, 3.4, 34, 340 at t = 10, 100, 1000), and settles with radial gravity (with or
     without self-gravity). Flat gravity on a disk is an inverted density step on its lower half (a real
-    Rayleigh-Taylor instability, eigenvalue 0.3, and a GravityGeometryWarning)."""
+    Rayleigh-Taylor instability, eigenvalue 0.3, and a GravityGeometryWarning). With self-gravity a slow mode
+    (rate 1.6e-3) of amplitude ~1e-6 is still decaying between t = 100 and 1000 (relative change 8.6e-7, 1.0e-6
+    with the two-point DtN); by t = 1e4 every case has settled to 1e-12."""
     m = _disk(64, 2, eta=1.0)
     ve = _quiet(bemcs.ViscoelasticOperator, m, geometry="planestrain", nu=NU, gravity=gravity)
     assert len(ve.border[2]) == n_gauged
     xo, yo = _surface_points(m)
-    du = ve.displacement_change(ve.initial_state(), [10.0, 100.0, 1000.0], xo, yo)[:, 0, 0]
+    du = ve.displacement_change(ve.initial_state(), [10.0, 100.0, 1000.0, 1e4], xo, yo)[:, 0, 0]
     if gravity is None:
         np.testing.assert_allclose(du[1:] / du[:-1], 10.0, rtol=2e-2)
     else:
-        assert abs(du[2] - du[1]) < 1e-6 * abs(du[1])
+        assert abs(du[2] - du[1]) < 3e-6 * abs(du[1]) and abs(du[3] - du[2]) < 1e-10 * abs(du[1])
 
 
 @pytest.mark.parametrize("gravity", [{"g": 1.0}, _grav(False), _grav(True)])

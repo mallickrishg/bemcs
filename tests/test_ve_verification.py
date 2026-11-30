@@ -261,11 +261,12 @@ PS_OBS = (np.array([0.5, 1.3, 3.1, 1.0, 2.5]), np.array([-1e-6, -1e-6, -1e-6, -1
 @pytest.mark.parametrize("gravity", [None, {"g": 1.0}], ids=["no gravity", "gravity"])
 def test_planestrain_viscous_tank_resolvent_converges_to_the_elastic_laplace_solve(gravity):
     """Fully Maxwell tank (eta = 1), surface load cos kx: t = 0 equals the elastic solve exactly; the resolvent at
-    s = 0.3 and s = 0.05 against the elastic solve with mu~(s), nu~(s) at fixed K converges first order (s = 0.3:
-    1.4e-2, 7.5e-3, 3.9e-3 for h = 0.2, 0.1, 0.05 without gravity, 1.1e-2, 5.3e-3, 2.6e-3 with; s = 0.05: 1.9e-2,
-    9.9e-3, 5.2e-3 and 1.6e-2, 8.1e-3, 4.0e-3). Unlike antiplane this is not an identity: the
-    pressure states are sampled half an element into each side (`pressure_offset`), which is most of the error
-    (offset 0.25: 7.2e-3 then 5.1e-3; offset 1: 2.7e-2 then 1.4e-2)."""
+    s = 0.3 and s = 0.05 against the elastic solve with mu~(s), nu~(s) at fixed K. With the two-point DtN and the
+    boundary pressure in the traction law (note 3.5b): h = 0.2, 0.1 without gravity 6.1e-3, 4.4e-3 (s = 0.3) and
+    7.8e-3, 5.7e-3 (s = 0.05); with gravity 1.2e-3, 8.6e-4 and 1.3e-3, 5.2e-4. Before, the pressure states sampled
+    half an element inside were read as boundary values, most of the error: without gravity 1.4e-2, 7.5e-3 and
+    1.9e-2, 9.9e-3; with 1.1e-2, 5.3e-3 and 1.6e-2, 8.1e-3. Without gravity the corners now dominate (dP/dn first
+    order there, the resolvent converging more slowly)."""
     xo, yo = PS_OBS
     errs = []
     for h in (0.2, 0.1):
@@ -281,7 +282,7 @@ def test_planestrain_viscous_tank_resolvent_converges_to_the_elastic_laplace_sol
             e.append(np.abs(u0 + _resolvent(ve, y0, s, xo, yo)[1] - us).max() / np.abs(us).max())
         errs.append(e)
     errs = np.array(errs)
-    assert (errs[1] < 0.6 * errs[0]).all() and errs[1].max() < 1.2e-2
+    assert (errs[1] < 0.8 * errs[0]).all() and errs[1].max() < (7e-3 if gravity is None else 1.5e-3)
 
 
 def test_planestrain_viscous_tank_with_gravity_relaxes_to_isostasy():
@@ -558,22 +559,31 @@ P_H = (lambda x, y: np.exp(0.5 * x) * np.cos(0.5 * y) + 0.3 * x * y,
 
 
 def _density_errors(ve):
-    """[P] and [dP/dn] of the operator's layer for P_H sampled at its state points, against the analytic values
-    at the element ramp nodes: |error| per ramp."""
+    """[P] and [dP/dn] of the operator's layer for P_H sampled where its pressure states are (pressure_offset = 0.5
+    element lengths into each side), against the analytic values: [P] at the quadratic element nodes (x1,
+    midpoint, x2), [dP/dn] at the midpoints (at a polygon node the continuous trace cannot equal grad P . n of
+    both elements, whose normals differ by the polygon's turn: a geometric O(h) that is not an error of the
+    smooth boundary it approximates). |error| per node, per midpoint."""
     Ddbl, Dsgl, sub = ve._pl[:3]
-    rows = [ve._pts[p][3][0] for p, s, e in ve._entries]
-    Pk = P_H[0](ve.rows["x"][rows], ve.rows["y"][rows])
-    zs = np.sign(Ddbl.sum(axis=1))  # the zone side of each ramp
-    nodes = np.column_stack([sub.x2, sub.y2, sub.x1, sub.y1]).reshape(-1, 2)
-    nrm = np.repeat(np.column_stack([sub.x_normals, sub.y_normals]), 2, axis=0)
-    gx, gy = P_H[1](nodes[:, 0], nodes[:, 1])
+    smp = ve.rows["_sample"]
+    xs, ys = [], []
+    for p, s, e in ve._entries:
+        i, r0 = ve._pts[p][0], ve._pts[p][3][0]
+        off = s * 0.5 * smp["L"][i]
+        xs.append(ve.rows["x"][r0] + off * smp["nx"][i])
+        ys.append(ve.rows["y"][r0] + off * smp["ny"][i])
+    Pk = P_H[0](np.array(xs), np.array(ys))
+    zs = np.sign(Ddbl.sum(axis=1))  # the zone side of each node
+    nodes = np.column_stack([sub.x1, sub.y1, sub.x_centers, sub.y_centers, sub.x2, sub.y2]).reshape(-1, 2)
+    gx, gy = P_H[1](sub.x_centers, sub.y_centers)
     return (np.abs(Ddbl @ Pk - zs * P_H[0](nodes[:, 0], nodes[:, 1])),
-            np.abs(Dsgl @ Pk - zs * (gx * nrm[:, 0] + gy * nrm[:, 1])))
+            np.abs((Dsgl @ Pk)[1::3] - zs[1::3] * (gx * sub.x_normals + gy * sub.y_normals)))
 
 
 def test_operator_layer_densities_on_an_interface_converge():
-    """A Maxwell inclusion ('h'): [P] (trapezoid amplitudes from the point values) and [dP/dn] (DtN) are first
-    order (max error 5.3e-2 then 2.7e-2 for [P], 1.3e-1 then 6.4e-2 for dP/dn, |dP/dn| up to 0.9)."""
+    """A Maxwell inclusion ('h', samples at the trapezoid centres): [P] and [dP/dn] (two-point DtN, note 3.5b) are
+    second order (max error 2.5e-3 then 4.8e-4 for [P], 5.4e-3 then 6.5e-4 for dP/dn, |dP/dn| up to 0.9). The
+    one-point map with averaged node values was first order (5.3e-2 then 2.7e-2, 1.3e-1 then 6.4e-2)."""
     out = []
     for n in (48, 96):
         m0 = inclusion_mesh(n, 3.0)
@@ -582,17 +592,16 @@ def test_operator_layer_densities_on_an_interface_converge():
         out.append([e.max() for e in _density_errors(_quiet(bemcs.ViscoelasticOperator, mesh,
                                                               geometry="planestrain", nu=0.27))])
     out = np.array(out)
-    assert (out[1] < 0.6 * out[0]).all() and out[1, 0] < 4e-2 and out[1, 1] < 1e-1
+    assert (out[1] < 0.3 * out[0]).all() and out[1, 0] < 1e-3 and out[1, 1] < 1e-3, out
 
 
 def test_operator_layer_densities_on_free_surface_walls_and_base():
-    """The viscous tank (free top, roller walls, clamped base): the median errors converge (dP/dn: 1.1e-2,
-    2.7e-3, 8.2e-4 for h = 0.2, 0.1, 0.05); [P] at the corner nodes is first order (2.9e-1, 1.4e-1, 6.9e-2: a
-    node average of the two neighbouring centres across a corner), and dP/dn on the corner elements keeps an
-    O(1) error (about 1.5 against |dP/dn| up to 4.9) that does not fall with h. Extrapolating the node values
-    along each side removes it (and the corner eigenvalue) but stops the operator converging (the resolvent
-    error stalls at 1.5e-2 without gravity and grows with gravity): the true pressure is not smooth at a corner.
-    Open."""
+    """The viscous tank (free top, roller walls, clamped base; samples of the two corner elements coincide at a
+    right-angle corner, which the Taylor rows of the DtN resolve). Medians: [P] 9.1e-6, 5.2e-7, 5.3e-8 and dP/dn
+    1.9e-4, 1.3e-6, 7.7e-8 for h = 0.2, 0.1, 0.05. The maxima are at the corners: [P] second order (1.0e-2,
+    2.6e-3, 6.5e-4), dP/dn first order (1.6e-1, 8.3e-2, 4.2e-2, against |dP/dn| up to 4.9). The one-point map with
+    node averages had medians 1.1e-2, 2.7e-3, 8.2e-4, [P] at the corners first order and an O(1) dP/dn there
+    (about 1.5) that did not fall with h."""
     med, corner = [], []
     for h in (0.2, 0.1):
         ve = _quiet(bemcs.ViscoelasticOperator, _tank(W_T, D_T, h, q=lambda x: np.cos(K_T * x), eta=1.0),
@@ -601,5 +610,5 @@ def test_operator_layer_densities_on_free_surface_walls_and_base():
         med.append((np.median(eP), np.median(eQ)))
         corner.append((eP.max(), eQ.max()))
     med, corner = np.array(med), np.array(corner)
-    assert (med[1] < 0.5 * med[0]).all()
-    assert corner[1, 0] < 0.6 * corner[0, 0]
+    assert (med[1] < 0.1 * med[0]).all() and med[1].max() < 1e-5
+    assert corner[1, 0] < 0.3 * corner[0, 0] and corner[1, 1] < 0.6 * corner[0, 1] and corner[1, 1] < 0.1

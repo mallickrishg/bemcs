@@ -387,20 +387,17 @@ layer enters only as additional columns of the right-hand side.
 `ViscoelasticOperator(mesh, geometry="planestrain", nu=..., gravity=...)` (`bemcs/viscoelastic_ps.py`), with
 the pressure layer in `bemcs/pressure_layer.py`.
 
-- **Pressure-layer kernels.** The element integrals of $H_i$ and $\partial_{n'}H_i$ for linear ramps are
-  closed forms built from six elementary primitives in $t = x - s$ (checked by differentiation and against
-  quadrature). Stresses come from the displacement gradient. A disk holding $P = 1$ or $P = x$ matches the
-  potential solution at second order.
-- **Layer densities.** $[P]$ comes from the pressure states on continuous ramps (trapezoids on interfaces,
-  node averages on free surfaces), which keeps the layer singularity-free. $[\partial_nP]$ comes from the
-  DtN map of each viscous zone, found by grouping the element sides that face viscous material.
-- **The DtN map.** Green's identity is applied at the points moved just inside the zone, so no principal
-  values are needed. A zero-flux row is added; it is exact for a bounded zone and for a decaying field in
-  an unbounded one, and it also removes the degeneracy of a boundary of logarithmic capacity 1 (a unit
-  circle). The unknown $\partial_nP$ needs an injective basis (constant per element, or trapezoids):
+- **Pressure-layer kernels, densities, DtN map: revised in 3.5b** (quadratic elements, closed-form moments,
+  face-wise traces, the two-point DtN). As first built: linear ramps, node averages of the samples, the DtN
+  identity at the boundary with the samples read as boundary values (first order, and not convergent on
+  irregular meshes, 3.5b).
+- **The DtN map.** Green's identity, at points just inside the zone (no principal values), with a zero-flux row:
+  exact for a bounded zone and for a decaying field in an unbounded one, and it removes the degeneracy of a
+  boundary of logarithmic capacity 1 (a unit circle). The unknown $\partial_nP$ needs an injective basis:
   averaging point values to nodes cannot see a checkerboard, and the first-kind equation then fails.
 - **Pressure sampling.** The pressure states are sampled half an element length into each side: on the
-  element, the tangential stress next to a line-force layer is 3.5 % low for every $h$.
+  element, the tangential stress next to a line-force layer is 3.5 % low for every $h$. Since 3.5b the layer
+  and the traction law read these samples where they are (the boundary value from the DtN trace).
 - **Free surfaces.** The layer's line force $\mu_0[P]\mathbf n$ makes the reference traction jump across a
   viscous free surface, so traction rows read the layer on the material side. On the element they read
   the mean of the two faces, and relaxation ran at about half speed.
@@ -508,13 +505,14 @@ the pressure layer in `bemcs/pressure_layer.py`.
       - An inverted density step raises `GravityInstabilityWarning` instead: Rayleigh-Taylor growth is
         physical.
       - No clamping of eigenvalues: it would hide defects.
-    - **DtN of an open zone (audit, known, unchanged).** The DtN map of a circle is second order and positive
+    - **DtN of an open zone (audit of the one-point map, before 3.5b).** The DtN map of a circle is second order and positive
       semi-definite. On an open truncated line it has one negative eigenvalue: $-0.10$, $-0.0135$, $-0.0023$
       for $L = 10$, 40, 160, independent of $h$. That is the logarithmic capacity of a segment longer than one
       mesh unit: there the double layer vanishes at the collocation points, so $D$ is the inverse of an
       indefinite log single layer. Gauging that single layer made the coupled operator slightly worse, so
       `dtn` is left as is.
-- **Corner accuracy (not stability).** The node value of $P$ on a free surface is the mean of the neighbouring
+- **Corner accuracy (not stability; the one-point map, superseded by 3.5b: $\partial_nP$ at corners is now first
+  order, $[P]$ second).** The node value of $P$ on a free surface is the mean of the neighbouring
   centres, which carries an $O(h)$ error across a corner for a smooth $P$. The DtN map turns that into an
   $O(1)$ error in $\partial_nP$ on the corner elements (about 1.5 against values up to 4.9, for any $h$).
   Extrapolating along each side ($1.5P(c_1) - 0.5P(c_2)$) stops convergence: the true pressure is not smooth
@@ -541,6 +539,141 @@ the pressure layer in `bemcs/pressure_layer.py`.
 - **Not yet.** `state_space` and `background_rate` in plane strain; operator tests with an unbounded
   (truncated) viscous zone; G3 (needs `asymptote` past the corner mode); faults inside viscous regions
   (stage 7, refused).
+
+### 3.5b Review of the pressure layer and its sampling (2026-11-30)
+
+An independent review of section 3.3's conversion and of the fault pressure sources (3.6), with new kernels and
+a new sampling of $P$. Tests: `tests/test_pressure_layer_quadratic.py` and `tests/test_pressure_layer.py`; operator checks updated in place.
+
+- **The conversion is right.** Re-derived: $\nabla^2\Phi = -\mu_0\mathcal P/(\lambda_0+2\mu_0)$,
+  $r_i/r^2 = \tfrac12\nabla'^2(r_i\ln r)$, Green's second identity per region; coefficient
+  $(1-2\nu)/(8\pi\mu_0(1-\nu))$ and the sign of $[\cdot]$ as in 3.3. The kernels match quadrature ($10^{-12}$), their
+  stresses finite differences ($10^{-10}$); a disk holding $P = 1$ is exact, and the double layer of a uniform
+  $P$ is exactly the line force $\mu_0[P]\mathbf n$ (also for $\mu_0 \ne 1$). The fault law 3.6 (a) re-derived:
+  $[p] = 2\mu g_\nu(\partial_\ell s + [\varepsilon^v_{nn}])$, its rate form, and $[\partial_np] = 0$ for planar
+  tangential slip.
+- **Singularities.** The double layer's stress kernel is $O(1/r)$ (a line force): bounded at a node for a
+  continuous $[P]$ on a straight line, log-singular where $[P]$ jumps and at a geometric kink (as trapezoid
+  forces). The single layer's stress is bounded for any $[\partial_nP]$, piecewise constant included. With the
+  line force dropped on mesh boundaries (3.5a), the remaining volume part is bounded at a corner. No
+  higher-order basis is needed for singularity: continuity of $[P]$ is.
+- **Kernels on quadratic elements** (`pressure_layer.element_kernels_pressure_q`, `laplace_q`,
+  `element_kernels_line_force_q`). Every kernel is a combination of element moments
+  $\int_{-w}^{w}s^k\phi(x-s,y)\,ds$, $k\le2$, $\phi\in\{\ln r, t\ln r, y\ln r\}$ and derivatives to second order:
+  closed form near the element (`_pressure_moments.py`, generated by `_pressure_moments_gen.py` from the
+  primitives $\int t^j\ln r\,dt$, $j\le3$, verified by differentiation; endpoint-factored, so $10^{-13}$ at
+  $10^{-5}$ of an element from a node, where the linear-ramp forms lose $2\times10^{-8}$), and 16-point
+  Gauss-Legendre of the same integrands beyond four half-lengths, where the closed forms cancel two large
+  primitives ($10^{-6}$ at $R/w \approx 600$; the linear-ramp kernels lose $10^{-9}$ to $10^{-6}$ from
+  $R/w \approx 6\times10^3$ to $6\times10^4$). Densities are quadratic per element with nodal values at
+  $x_1$, midpoint, $x_2$; shared node values make them continuous.
+- **Sampling: traces, runs, faces.** The pressure states sample $P$ `pressure_offset` (0.5) element lengths
+  into each side. Each zone's boundary trace $P_b$ and flux $q = \partial_{n_{out}}P$ are continuous piecewise
+  quadratics through one unknown each per sample (`run_trace`: per element the parabola through the three
+  nearest samples in arclength, nodes the mean of the two neighbouring parabolas), on **runs**: two element sides
+  are neighbours at a node when they bound the same angular sector there. So a fault face joins the surface it
+  meets on that side; **the two faces of a fault never join, and $P$ is never averaged across a fault**; at a
+  tip each face's trace ends one-sided. Runs break where the boundary turns by more than 25°: $q$ jumps at a
+  corner, $P$ is shared there (the mean of the two one-sided extrapolations), and no parabola spans it.
+  Interfaces sample at trapezoid centres and node hats; elements without a sample take the trace.
+- **The two-point DtN** (`dtn_two_point`). Green's identity holds exactly at the samples (where $P$ is known) and
+  at their feet on the boundary (where $P_b$ is unknown): $2n$ rows for $n$ values of $P_b$ and $n$ of $q$, no
+  Taylor shift. Reading the samples as boundary values, as before, was an $O(h\,\partial_nP)$ error in the data
+  of a first-kind equation: first order on a circle and **not convergent on an irregular mesh** (node means of
+  samples at unequal spacing give an $O(h)$ error that alternates from node to node, which the DtN map
+  amplifies). Coincident faces see only $q_+ + q_-$, the $[\partial_nP]$ the layer needs.
+- **Coincident samples.** At a right-angle corner the samples of the two corner elements land on the same point,
+  and the sample rows lose rank there (near-right angles nearly). The Taylor relation $P_b - \text{off}\,q = P_s$ is
+  added with weight $\beta = 10^{-2}$: $O(h^2)$ wrong, it decides only the directions the exact rows leave free
+  (insensitive to $\beta$ from $10^{-3}$ to 1). Unjittered $4\times3$ box: $q$ at the corners from $O(1)$ (1.7, 0.92,
+  0.57) to first order ($4.4\times10^{-2}$, $2.2\times10^{-2}$, $1.1\times10^{-2}$ for $h$ = 0.2, 0.1, 0.05).
+- **Boundary pressure in the traction law.** The traction relaxation $\dot{\mathbf t} = \ldots - \boldsymbol\rho
+  + \pi\mathbf n$ (3.4) needs $\pi$ at the boundary point; it read the sample. Now $\pi_b = \mu P_b$ from the
+  zone's trace (in `St` and the right-hand sides of the rows); the local pressure law keeps the sample, where the
+  state is. A uniform $P$ maps to itself, so the hydrostatic null vector stays exact. With the old DtN the two
+  errors had the same sign and partly cancelled; with only the DtN fixed, G2 got worse (0.9 %); with both,
+  everything below improved.
+- **A bug: the dropped line force lacked $\mu_0$.** The boundary line force removed from the layer (3.5a cause
+  1) was built with density $[P]$, not $\mu_0[P]$ (force kernels are per unit physical force): right only for
+  $\mu_0 = 1$, which every test used. At $\mu_0 = 7$ the confined zone's isotropic state had
+  $\mathbf A\mathbf y_{iso} = 0.2$ and a growing eigenvalue $6.6\times10^{-4}$. Fixed; the operator's
+  eigenvalues now agree for $\mu_0$ = 1 and 7 to $10^{-9}$ (tanks with and without gravity, inclusions, faults;
+  `test_operator_does_not_depend_on_the_reference_modulus`).
+- **Results** (one-point map before, now):
+  - DtN alone: circle $2.0\times10^{-2} \to 1.7\times10^{-5}$ ($N = 256$, second order); jittered square, away
+    from corners, $O(1)$ (no convergence) $\to 1.8\times10^{-7}$; slit with a jump in $P$ (a fault),
+    $[\partial_nP]$: $0.14 \to 4.8\times10^{-6}$, also for a jump that does not vanish at the tips.
+  - Layer of a disk holding $P = r^2\cos2\theta$, displacement and stress: $2.5\times10^{-2} \to 3.2\times10^{-4}$
+    ($N = 256$; first to second order).
+  - Operator densities: inclusion $[P]$ $2.7\times10^{-2} \to 4.8\times10^{-4}$, $\partial_nP$ (midpoints)
+    $6.4\times10^{-2} \to 6.5\times10^{-4}$; tank medians $\partial_nP$ $2.7\times10^{-3} \to 1.3\times10^{-6}$.
+  - Fault in a clamped Maxwell disk ($s = 0.3$, $h$ = 0.2, 0.1, 0.05): planar $1.7\times10^{-1}$, $7.8\times10^{-2}$,
+    $4.0\times10^{-2}$ $\to$ $7.2\times10^{-3}$, $5.1\times10^{-3}$, $4\times10^{-4}$; opening $0.28$, $0.16$, $0.09$
+    $\to$ $1.5\times10^{-2}$, $5.0\times10^{-3}$, $4\times10^{-4}$.
+  - Viscous tank resolvent ($h = 0.1$, $s$ = 0.3, 0.05): with gravity $5.3\times10^{-3}$, $8.1\times10^{-3}$ $\to$
+    $8.6\times10^{-4}$, $5.2\times10^{-4}$; without $7.5\times10^{-3}$, $9.9\times10^{-3}$ $\to$
+    $4.4\times10^{-3}$, $5.7\times10^{-3}$ (the corners dominate without gravity).
+  - Growing modes removed: a gauge length of 1 at $L = 10\alpha$ ($4.3\times10^{-3} \to -3.4\times10^{-3}$; it
+    still grows at $L = 20\alpha$), coarse lid ends at $L = 15\alpha$ ($2.2\times10^{-2} \to -7.9\times10^{-4}$;
+    still at $L = 40\alpha$, $8.4\times10^{-3}$), the graded $L = 40\alpha$ lid ($8\times10^{-5} \to
+    -1.4\times10^{-4}$). The runtime check still catches what remains.
+- **Samples in wedges** (a fault crossing the lid base, "case C", 2026-11-30). A 35° fault through the
+  interface leaves an acute wedge of viscous material between its lower face and the lid base.
+  - The problem: half an element in from the first element on either side is across the fault, or up in the
+    elastic lid. There neither the pressure state nor the zone's Green identity holds.
+  - Effect: with the two-point map that gave growing modes, +0.34 ($h = 0.2$) and +0.35 ($h = 0.1$), localized at
+    the junction. The one-point map (HEAD) was stable but leaked $O(h)$: the viscous part of the fault relaxed to
+    0.62 then 0.23 against an exact 0.
+  - The fix (`_sample_offsets`): each sample sits at `pressure_offset` element lengths, or at half the distance to
+    the first element its inward normal meets, whichever is nearer. Elsewhere the offset is unchanged: at a
+    right-angle corner the ray runs along the other side.
+  - Tank: all 48 cases are stable (A/B/C × shear/opening × Maxwell/Burgers × $h$ = 0.2, 0.1 × $g$ = 0, 0.05).
+  - Half-space C against the layered reference (errors at $t/\tau_M$ = 0.5, 2, 10, 50, 200, normalized by the
+    reference at $t = 0$, as in the HEAD table):
+
+    | Case | $h$ | Errors | HEAD |
+    |---|---|---|---|
+    | shear, $g = 0.05$ | 0.1 | 0.016, 0.048, 0.077, 0.082, 0.082 | 0.023, 0.075, 0.43, 0.85, 0.88 |
+    | shear, $g = 0.05$ | 0.05 | 0.006, 0.017, 0.036, 0.047, 0.071 | |
+    | opening, $g = 0.05$ | 0.1 | 0.015, 0.044, 0.087, 0.11, 0.11 | 0.16, 0.20, 0.82, 1.76, 1.83 |
+    | opening, $g = 0.05$ | 0.05 | 0.005, 0.014, 0.033, 0.046, 0.047 | |
+
+  - Without gravity at $t = 200\tau_M$ ($h = 0.1$): shear 0.77 (HEAD 3.4), opening 0.97 (HEAD 16). Both are still
+    large: the late response grows to 4.8 and 2.5 times the initial one, and the late-time lid flexure without
+    gravity is near-degenerate (G4 slow pole, 3.5b).
+  - `test_fault_crossing_the_lid_base_is_stable`.
+  - `ThinLayerResolutionWarning` no longer counts a wedge as a thin layer. Pairs within 3 element lengths of a
+    node shared by the two chains are skipped; a narrow wedge still warns farther out.
+- **Open.**
+  - G4 without gravity at late times: 1.9 % at $t = 30$ ($h = 0.1$; 1.0 % before). Its slowest decay rate is
+    $4.91\times10^{-3}$, $4.74\times10^{-3}$, $4.59\times10^{-3}$ ($h$ = 0.1, 0.05, 0.025) against the exact pole
+    $3.967\times10^{-3}$: 24 %, 20 %, 16 %. The one-point map had 28 % and 19 %, and matched at $t = 30$ by a
+    cancellation. Diagnosis (2026-11-30): this is a stiffness-contrast amplification, not a VE or pressure-layer
+    defect.
+    - The relaxed state is right. At $t = 10^4$ the deviatoric tractions are zero and $P$ is uniform, with no drift
+      and no growing mode.
+    - The pole error is the relaxed-stiffness error. The relaxed deflection is 19.6 % and 16.5 % too small
+      ($h$ = 0.1, 0.05), matching the pole error. It does not depend on `pressure_offset` (0.25, 0.5 and 1 agree to
+      1 %).
+    - Contrast drives it. At the pole $\tilde\mu(s^*) = s^*/(1+s^*)$, so the lid ($\mu = 1$) sits on a material
+      $1/|\tilde\mu^*| \approx 250$ times softer. A thicker lid has a faster pole and less contrast. $H = 1$ (contrast
+      48) gives 2.8 %, 2.6 %; $H = 1.5$ (32) gives $-0.8$ %, $0.05$ %
+      (`test_lid_slow_pole_at_moderate_contrast`).
+    - The purely elastic analogue shows the same error. A lid over a layer with $\mu_2 = 0.01$ (same $\nu$, no VE)
+      is 19.5 %, 10 %, 5.5 % too stiff, and at $\mu_2 = 10^{-3}$ 43 %, 23 %, 12 %. The lid alone is the other way,
+      too soft by 16 %, 7.8 %, 3.8 %. So the excess stiffness comes from the soft–stiff interface. Its first-order
+      error sits where the interface meets the walls (`test_gravity.py`), scaled by the contrast.
+    - Fixed-$K$ fluid (nearly incompressible at the pole) converges more slowly than the fixed-$\nu$ analogue.
+      Corner-local refinement (elements $h/4$ within 0.5 of the corners, $h = 0.1$ elsewhere) gives 12.4 %, better
+      than uniform $h = 0.025$. A Chebyshev-graded or a middle-only refinement is worse (49 %, 42 %): the pole is
+      sensitive to abrupt size ratios.
+    - This is a near-degenerate pole. Any $O(h)$ stiffness error at the interface is multiplied by
+      $\mu_{\rm lid}/|\tilde\mu^*|$. With gravity the buoyancy restoring force removes the degeneracy (0.15 %).
+      Open defect, to fix after the 2026-11-30 commit: the extra stiffness is first order in $h$ and scales like
+      $k^2h$, which looks like a spurious membrane about one element thick at the lid–soft interface. A W = 30 tank
+      without gravity relaxes to about 1/5 of the thin-plate amplitude at $h = 0.2$. Until it is fixed,
+      corner-local refinement helps.
+  - $\partial_nP$ at corners is first order (it was $O(1)$); grading toward corners (3.5a decision) helps now.
 
 ### 3.6 Faults inside the viscoelastic region
 
@@ -626,8 +759,8 @@ add one, and then this line force was essential: without it the correspondence e
   face's traction is $\mathbf t\mp J$. Independent face tractions drift by the interpolation error of the
   pressure layer's jump, which the fault line force then amplifies; the jump state avoids that.
 - **Pressure layer on faults.** Both faces are boundary pieces of the zone. Zones are grouped by region,
-  because a buried fault shares no node with the rest of the boundary. Node values of $P$ are averaged
-  within one face.
+  because a buried fault shares no node with the rest of the boundary. Each face is its own trace (3.5b): never
+  averaged across the fault, one-sided at a tip, joined to the surface it meets on that side.
 - **Checks.**
   - Correspondence in a uniform Maxwell medium ($\tilde\mu(s)$, $\tilde\nu(s)$ at fixed $K$), first order:
     planar, opening and curved faults in a full space (with gravity: planar and opening); in a closed
@@ -658,14 +791,13 @@ quadratic element shape functions, where they are elementary) and contracted wit
 as `basis_transform` and `_apply_transform` do for slip and force today. Tents (the nodal basis) stay an
 option, not the default.
 
-- **Pressure layer:** displacement-rate and stress-rate kernels for a unit $[\mathcal{P}]$ double layer
-  and a unit $[\partial_n\mathcal{P}]$ single layer on a linear element, from $H_i$ and $\partial_nH_i$.
-  They are elementary ($r_i\ln r$ and derivatives). Derive symbolically, then add at level 3. The
-  $[\mathcal{P}]$ density is carried by trapezoids on interfaces. On faults it is proportional to
-  $\partial_\ell v$, so it comes from the hat slip, and its own basis is the derivative of the hats, with
-  no new unknowns. The $[\partial_n\mathcal{P}]$ density is carried by trapezoids.
-- **DtN map** (or an equivalent single-layer representation of $\mathcal{P}$ in each region), needed only
-  where $[\partial_n\mathcal{P}]\neq 0$.
+- **Pressure layer (built, 3.5b):** displacement-rate and stress-rate kernels for a unit $[\mathcal{P}]$ double
+  layer and a unit $[\partial_n\mathcal{P}]$ single layer on a quadratic element, from $H_i$ and $\partial_nH_i$
+  through closed-form element moments. Both densities are continuous piecewise quadratics along each face
+  (nodal values at $x_1$, midpoint, $x_2$), built from the pressure samples. On faults $[\mathcal P]$ is the
+  difference of the two face traces, each from its own face's samples (the plan here was the derivative of the
+  hat slip; the samples carry the viscous part of the jump too, 3.6 (a), which the slip alone does not).
+- **DtN map (built, 3.5b):** the two-point map, Green's identity at the samples and at their feet.
 - **Nothing new** for the pressure states themselves: $\hat p$ is the existing pressure kernel.
 - **Gravity** (section 4): displacement at surface collocation points (existing kernels) and, for
   self-gravity, the logarithmic single layer, which is the antiplane line-force kernel. Its density,

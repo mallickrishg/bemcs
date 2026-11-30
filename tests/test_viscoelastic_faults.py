@@ -138,11 +138,13 @@ def test_fault_in_a_closed_viscous_tank(kind, gravity, tol):
 
 @pytest.mark.parametrize("kind", ["planar", "opening"])
 def test_fault_in_a_clamped_viscous_disk(kind):
-    """A clamped Maxwell disk (smooth boundary) with a fault inside: first order, planar 1.7e-1, 7.8e-2, 4.0e-2
-    and opening 2.8e-1, 1.6e-1, 9.2e-2 for h = 0.2, 0.1, 0.05 (s = 0.3)."""
+    """A clamped Maxwell disk (smooth boundary) with a fault inside, s = 0.3: planar 7.2e-3, 5.1e-3, 4e-4 and opening
+    1.5e-2, 5.0e-3, 4e-4 for h = 0.2, 0.1, 0.05 (two-point DtN and boundary pressure in the traction law, note
+    3.5b). The one-point DtN with averaged node values was first order: planar 1.7e-1, 7.8e-2, 4.0e-2, opening
+    2.8e-1, 1.6e-1, 9.2e-2."""
     xo, yo = np.array([0.9, -0.8, 1.3, -1.2]), np.array([0.5, -0.9, -0.6, 0.8])
     (e1, _), (e2, _) = (_laplace_errors(_clamped_disk(h, kind), xo, yo) for h in (0.2, 0.1))
-    assert e2.max() < 0.65 * e1.max() and e2.max() < (0.1 if kind == "planar" else 0.2)
+    assert e2.max() < 0.75 * e1.max() and e2.max() < 8e-3
 
 
 # ----------------------------------------------------------------------------

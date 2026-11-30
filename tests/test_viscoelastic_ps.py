@@ -176,12 +176,32 @@ def test_isotropic_state_of_a_confined_zone_does_not_relax(h):
     assert np.linalg.eigvals(ve.A).real.max() < 1e-8
 
 
+@pytest.mark.parametrize("gravity", [None, {"g": 1.0}])
+def test_operator_does_not_depend_on_the_reference_modulus(gravity):
+    """The reference modulus mu0 sets only the units of the kernels. The dropped boundary line force of the pressure
+    layer is mu0 [P] n; it was built as [P] n, right only for mu0 = 1: at mu0 = 7 the confined zone's isotropic state
+    had A y_iso = 0.2 and a growing eigenvalue 6.6e-4."""
+    ev = []
+    for mu0 in (1.0, 7.0):
+        ve = _quiet(bemcs.ViscoelasticOperator, _confined_tank(0.2) if gravity is None else _viscous_tank(0.2, 0.5),
+                    geometry="planestrain", nu=0.25, mu=mu0, gravity=gravity, check_stability=False)
+        ev.append(np.sort_complex(np.linalg.eigvals(ve.A)))
+    assert np.abs(ev[0] - ev[1]).max() < 1e-7 * np.abs(ev[0]).max()
+    assert ev[1].real.max() < 1e-8
+
+
 @pytest.mark.parametrize("h", [0.1, 4 / 41])
 def test_lid_over_maxwell_without_gravity_stays_bounded(h):
     """G4 without gravity (elastic lid H = 0.5 over Maxwell in the closed tank): no positive eigenvalue, and the
-    late response follows the reference (1 % at t = 30, 4 % at t = 100). Before the fix the top eigenvalue was
-    1.6e-2 (h = 0.1) and the response blew up after t ~ 30 (note 3.5a). h = 0.1 has an even interface count (a
-    node hat covers the node the trapezoids miss), 4/41 an odd one."""
+    late response follows the reference (h = 0.1: 0.3 % at t = 2, 1.9 % at t = 30, 4.9 % at t = 100). Before the
+    fix the top eigenvalue was 1.6e-2 (h = 0.1) and the response blew up after t ~ 30 (note 3.5a). h = 0.1 has an
+    even interface count (a node hat covers the node the trapezoids miss), 4/41 an odd one. The late error is the
+    slowest decay rate: 4.91e-3 (h = 0.1) and 4.74e-3 (h = 0.05) against the exact pole 3.97e-3 of the loaded
+    wavenumber, 24 % and 20 % (the one-point DtN: 5.07e-3 and 4.72e-3, 28 % and 19 %, closer at t = 30 by a
+    cancellation). At the pole the Maxwell layer's modulus is |s/(1+s)| ~ 0.004, a stiffness contrast of ~250 under
+    the lid, which amplifies the interface's first-order stiffness error (note 3.5b; the elastic analogue with
+    mu2 = 0.01 is 19.5 % too stiff at h = 0.1). At moderate contrast the pole is right:
+    test_lid_slow_pole_at_moderate_contrast."""
     times = [2.0, 30.0, 100.0]
     ref, k = _tank_reference(times, 0.5, g=1e-12)
     ve = _quiet(bemcs.ViscoelasticOperator, _viscous_tank(h, 0.5), geometry="planestrain", nu=0.25)
@@ -189,7 +209,42 @@ def test_lid_over_maxwell_without_gravity_stays_bounded(h):
     xo, yo = np.array([0.5]), np.array([-1e-6])
     u = ve.elastic_displacement(xo, yo)[:, 1] + ve.displacement_change(ve.initial_state(), times, xo, yo)[:, 0, 1]
     err = np.abs(u / (ref * np.cos(k * 0.5)) - 1)
-    assert (err < np.array([1e-2, 1.5e-2, 5e-2])).all(), err
+    assert (err < np.array([5e-3, 2.5e-2, 6e-2])).all(), err
+
+
+def _tank_slow_pole(H, nu=0.25, mu=1.0):
+    """The slowest pole of the loaded wavenumber without gravity: the real root of the propagator's determinant
+    with mu_tilde(s) = mu s / (s + 1)."""
+    k = mp.pi / W_T
+    K = mu * 2 * (1 + nu) / (3 * (1 - 2 * nu))
+
+    def M(mut):
+        lam = K - 2 * mut / 3
+        c = lam + 2 * mut
+        return mp.matrix([[0, k, 1 / mut, 0], [-lam * k / c, 0, 0, 1 / c],
+                          [k * (c * k - lam * lam * k / c), 0, 0, k * lam / c], [0, 0, -k, 0]])
+
+    def det(s):
+        Y = mp.expm(M(mp.mpf(mu)) * H) * mp.expm(M(mu * s / (s + 1)) * (D_T - H)) \
+            * mp.matrix([[0, 0], [0, 0], [1, 0], [0, 1]])
+        return Y[2, 0] * Y[3, 1] - Y[2, 1] * Y[3, 0]
+    with mp.workdps(30):
+        ss = -np.logspace(-5, -0.3, 200)
+        v = [float(mp.re(det(mp.mpf(s)))) for s in ss]
+        i = next(j for j in range(len(ss) - 1) if np.sign(v[j]) != np.sign(v[j + 1]))
+        return float(mp.findroot(det, (ss[i], ss[i + 1]), solver="anderson"))
+
+
+def test_lid_slow_pole_at_moderate_contrast():
+    """A thicker lid (H = 1.5) has a faster slow pole (-3.01e-2, a Maxwell modulus |s/(1+s)| = 0.031 at the pole,
+    contrast ~32): the discrete pole is -0.8 % off at h = 0.1 (0.05 % at h = 0.05). The 24 % of the H = 0.5 lid
+    (contrast ~250) is the interface's stiffness error amplified by the contrast (note 3.5b); H = 1 gives 2.8 %."""
+    ex = _tank_slow_pole(1.5)
+    ve = _quiet(bemcs.ViscoelasticOperator, _viscous_tank(0.1, 1.5), geometry="planestrain", nu=0.25)
+    lam, V = np.linalg.eig(ve.A)
+    w = np.abs(np.linalg.solve(V, ve.initial_state())) * np.linalg.norm(V, axis=0)
+    slow = lam[np.argmax(np.where(np.abs(lam) > 1e-7, w, 0))]  # the mode the load excites most
+    assert abs(slow.imag) < 1e-12 and abs(slow.real / ex - 1) < 1.5e-2, (slow, ex)
 
 
 def test_lid_over_maxwell_with_gravity_settles_to_isostasy():
@@ -269,8 +324,9 @@ def test_truncated_lid_over_a_maxwell_half_space_with_gravity():
 
 def test_short_gauge_length_grows_and_warns():
     """The runtime check (`check_stability`): a truncated lid with gravity and the mesh unit as the gauge length
-    grows (4e-3 at L = 10 alpha) and warns, naming the gauge; the default gauge is stable (-1.6e-2)."""
-    m = _halfspace_lid(10 * 1.2911, 0.4, 0.1)
+    grows (3.1e-2 at L = 20 alpha) and warns, naming the gauge; the default gauge is stable (-4.5e-2). (With the
+    one-point DtN it already grew at L = 10 alpha, 4.3e-3; the two-point map leaves that lid stable, -3.4e-3.)"""
+    m = _halfspace_lid(20 * 1.2911, 0.4, 0.1)
     with pytest.warns(bemcs.SpuriousGrowthWarning, match="gauge_length"):
         bemcs.ViscoelasticOperator(m, geometry="planestrain", nu=0.25, gravity={"g": 0.01, "gauge_length": 1.0})
     with warnings.catch_warnings():
@@ -292,15 +348,56 @@ def test_inverted_density_warns_as_physical_growth():
     assert np.linalg.eigvals(ve.A).real.max() > 0.1
 
 
+def _crossing_tank(h, W=8.0, D=4.0, H=1.0):
+    """Lid tank (elastic lid H over Maxwell, roller walls, clamped base, free top) with a 35-degree fault of
+    half-length 0.8 centred on the lid base: it crosses the interface at a node, viscous on both faces below."""
+    from test_gravity import _tank
+    from meshes import _els
+    m0, _ = _tank(W, D, H, 1.0, 1.0, h)
+    e0, lab0 = m0.els, np.asarray(m0.labels)
+    t = np.array([np.cos(np.deg2rad(35.0)), np.sin(np.deg2rad(35.0))])
+    n_f = max(6, int(round(1.6 / h)))
+    F = np.array([W / 2, -H])[None] + np.linspace(-0.8, 0.8, n_f + 1)[:, None] * t[None]
+    uc = 0.5 * (np.linspace(-1, 1, n_f + 1)[:-1] + np.linspace(-1, 1, n_f + 1)[1:])
+    els = _els(np.r_[e0.x1, F[:-1, 0]], np.r_[e0.y1, F[:-1, 1]], np.r_[e0.x2, F[1:, 0]], np.r_[e0.y2, F[1:, 1]])
+    nb = m0.n_els
+    lab = np.r_[lab0, ["s"] * n_f]
+    inter, fault = lab == "f", np.r_[np.zeros(nb, bool), np.ones(n_f, bool)]
+    below = (els.y_centers < -H - 1e-9) & ~inter
+    kw = dict(labels=lab, bc_type=np.r_[np.asarray(m0.bc_type).reshape(nb, 2), [["s", "s"]] * n_f].astype(str),
+              bc_value=np.r_[np.zeros((nb, 2)), np.column_stack([np.cos(0.5 * np.pi * uc) ** 2, 0 * uc])],
+              mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"},
+              rheology={"eta_minus": np.where(inter | below, 1.0, np.inf),
+                        "eta_plus": np.where(below & fault, 1.0, np.inf)},
+              density={"rho_minus": np.ones(len(lab)), "rho_plus": np.where(inter | fault, 1.0, 0.0)})
+    conn = _quiet(bemcs.Mesh, els, **kw).split_force_trapezoids()
+    return _quiet(bemcs.Mesh, els, connectivity={"force": conn}, **kw)
+
+
+def test_fault_crossing_the_lid_base_is_stable():
+    """A fault crossing the interface under the lid leaves a 35-degree wedge of viscous material between its lower
+    face and the lid base. Half an element in from the first element on either side is across the fault or in the
+    lid, where neither the pressure state nor the zone's Green identity holds: with that plain offset the
+    two-point DtN had growing modes (+0.34 at h = 0.2, +0.35 at h = 0.1; the one-point map was stable but leaked
+    O(h) at the junction). Samples are kept to half the distance to the first element their normal meets
+    (`_sample_offsets`, note 3.5b). The wedge is not a thin layer: no ThinLayerResolutionWarning at h = 0.1."""
+    ve = _quiet(bemcs.ViscoelasticOperator, _crossing_tank(0.2), geometry="planestrain", nu=0.25,
+                check_stability=False)
+    ev = np.linalg.eigvals(ve.A).real
+    assert ev.max() < 1e-8 * np.abs(ev).max()
+    assert not bemcs.viscoelastic_ps._thin_layer_issues(_crossing_tank(0.1))
+
+
 def test_coarse_truncated_lid_ends_warn():
     """Under-resolved open lid ends (elements of 4H = 2 at the truncation, no grading) carry a growing mode without
-    gravity (2.2e-2 at L = 15 alpha; gravity damps it on this mesh), and the runtime check names the truncated end
-    (note 3.5a resolution rules). Graded to H/5 the same lid has none."""
+    gravity (8.4e-3 at L = 40 alpha; gravity damps it on this mesh), and the runtime check names the truncated end
+    (note 3.5a resolution rules). Graded to H/5 the same lid has none (-1.4e-4). With the one-point DtN the coarse
+    ends grew already at L = 15 alpha (2.2e-2; now -7.9e-4) and the graded L = 40 alpha lid grew too (8e-5)."""
     with pytest.warns(bemcs.SpuriousGrowthWarning, match="truncated end"):
-        bemcs.ViscoelasticOperator(_halfspace_lid(15 * 1.2911, 0.4, 2.0), geometry="planestrain", nu=0.25)
+        bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 2.0), geometry="planestrain", nu=0.25)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        ve = bemcs.ViscoelasticOperator(_halfspace_lid(15 * 1.2911, 0.4, 0.1), geometry="planestrain", nu=0.25)
+        ve = bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 0.1), geometry="planestrain", nu=0.25)
     assert ve.check_stability() < 1e-8 * np.abs(np.linalg.eigvals(ve.A)).max()
 
 

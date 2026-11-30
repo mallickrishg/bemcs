@@ -26,6 +26,19 @@ from . import pressure_layer as _pl
 from .viscoelastic import TruncatedPlateWarning, ViscoelasticOperator, _factor, _rates
 
 
+
+def _osc_sk(K, D):
+    """einsum("osc,sk->ock", K, D) as one BLAS product (the layer contractions dominate large builds)."""
+    o, s_, c = K.shape
+    return (np.ascontiguousarray(K.transpose(0, 2, 1)).reshape(o * c, s_) @ D).reshape(o, c, D.shape[1])
+
+
+def _ofcd_fdk(K, D):
+    """einsum("ofcd,fdk->ock", K, D) as one BLAS product."""
+    o, f, c, d = K.shape
+    return (np.ascontiguousarray(K.transpose(0, 2, 1, 3)).reshape(o * c, f * d)
+            @ D.reshape(f * d, D.shape[2])).reshape(o, c, D.shape[2])
+
 class ThinLayerResolutionWarning(UserWarning):
     """Elements longer than the gap to a facing surface (for example a lid thinner than its elements, with the free
     surface above its base): the fields of the facing surface vary over the gap, which point collocation on longer
@@ -50,6 +63,23 @@ def _thin_layer_issues(mesh, factor=1.0, tip_factor=4.0):
     tip = np.array([use[(x1[e], y1[e])] == 1 or use[(x2[e], y2[e])] == 1 for e in range(mesh.n_els)])
     dx, dy = x2 - x1, y2 - y1
     L2 = dx * dx + dy * dy
+    # junctions (a fault crossing or ending on an interface or a surface): nodes shared by two chains. Next to one
+    # the gap between the chains closes like r sin(angle), which is the wedge, not a thin layer: the samples stay
+    # in their wedge (`_sample_offsets`). Pairs whose element lies within junction_reach lengths of a junction
+    # of the two chains are skipped; a narrow wedge still warns farther out.
+    junction_reach = 3.0
+    nodes_of = {}
+    for e in range(mesh.n_els):
+        for q in ((x1[e], y1[e]), (x2[e], y2[e])):
+            nodes_of.setdefault(chain_of[e], set()).add((round(float(q[0]), 12), round(float(q[1]), 12)))
+    junction = {}
+    chains = sorted(nodes_of)
+    for a in chains:
+        for b in chains:
+            if a < b:
+                common = nodes_of[a] & nodes_of[b]
+                if common:
+                    junction[(a, b)] = junction[(b, a)] = np.array(sorted(common), float)
     out = []
     for e in range(mesh.n_els):
         t = np.clip(((xc[e] - x1) * dx + (yc[e] - y1) * dy) / L2, 0.0, 1.0)
@@ -57,11 +87,14 @@ def _thin_layer_issues(mesh, factor=1.0, tip_factor=4.0):
         shares = ((np.isclose(x1, x1[e]) & np.isclose(y1, y1[e])) | (np.isclose(x1, x2[e]) & np.isclose(y1, y2[e]))
                   | (np.isclose(x2, x1[e]) & np.isclose(y2, y1[e])) | (np.isclose(x2, x2[e]) & np.isclose(y2, y2[e])))
         other = (chain_of != chain_of[e]) & ~shares
+        for (a, b), J in junction.items():
+            if a == chain_of[e] and np.hypot(J[:, 0] - xc[e], J[:, 1] - yc[e]).min() <= junction_reach * L[e]:
+                other &= chain_of != b
         if not other.any():
             continue
         gap = d[other].min()
         lim = (tip_factor if tip[e] else factor) * L[e]
-        if gap < lim * (1 - 1e-6):
+        if gap < lim * (1 - 1e-3):  # length == gap (up to mesh rounding) is resolved
             out.append((e, gap / L[e]))
     return out
 
@@ -307,7 +340,15 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         self._Lam = np.vstack([Lrho, Lpi])  # relaxation rates r = Lam y
 
         # pressure layer: zones of viscous material, their DtN maps, and the layer densities per unit P_k
-        Ddbl, Dsgl, src_els = self._pressure_layer_densities(mesh, rows, pts, entries, visc, is_t, side, dr)
+        self._samp_off = self._sample_offsets(mesh, rows, pts, entries, pressure_offset)
+        Ddbl, Dsgl, src_els, Pb = self._pressure_layer_densities(mesh, rows, pts, entries, visc, is_t, side, dr,
+                                                                 pressure_offset)
+        # the pressure on the boundary: the states sample P pressure_offset element lengths inside; the traction
+        # law (t' = ... - rho + pi n) needs it at the boundary point, the trace P_b = Pb P_s of the zone's DtN
+        # (pi = mu P per side). Using the sample there was an O(h) inconsistency once the layer read the samples
+        # where they are (note 3.5b). A uniform P maps to itself: the hydrostatic null vector is kept.
+        Bpi = (mu_k[:, None] * Pb) / mu_k[None, :]
+        Lpi_b = Bpi @ Lpi
         sub_src = _ba._subset_els(mesh.els, np.asarray(src_els, int))
         # the jump part of the layer, the line force mu0 [P] n, lies on the mesh boundary where the zone meets a
         # boundary (free surface, wall, base): there the rows prescribe the material-side traction or displacement,
@@ -322,11 +363,12 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         bnd = [j for j, e in enumerate(src_els) if labels[e] in ("s", "f") and not self._is_fault[e]]
         corr = None
         if bnd:
-            ramps = np.ravel([[2 * j, 2 * j + 1] for j in bnd])
-            Fd = np.zeros((len(ramps), 2, n_r))
-            Fd[:, 1, :] = Ddbl[ramps]  # local normal direction; c_f = 1 (the H double layer of uniform P)
-            corr = (_ba.Mesh(_ba._subset_els(mesh.els, np.asarray(src_els, int)[bnd]), labels="force",
-                             basis={"force": "linear"}), Fd)
+            nodes_ = np.ravel([[3 * j, 3 * j + 1, 3 * j + 2] for j in bnd])
+            Fd = np.zeros((len(nodes_), 2, n_r))
+            # local normal direction, same quadratic density: the H double layer of uniform P is the line force
+            # mu0 [P] n (force kernels are per unit physical force: without mu0 this was right only for mu0 = 1)
+            Fd[:, 1, :] = self.mu0 * Ddbl[nodes_]
+            corr = (_ba._subset_els(mesh.els, np.asarray(src_els, int)[bnd]), Fd)
         self._pl = (Ddbl, Dsgl, sub_src, corr)
         # the layer's line force mu0 [P] n makes the reference traction jump across a viscous free surface: its
         # rows (sampled on the element, where slip alone leaves the traction continuous) read the layer on the
@@ -398,7 +440,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                         proj = np.array([smp["sx"][i], smp["sy"][i]]) if c == 0 else n_vec
                     Rr[r, 2 * k:2 * k + 2] += proj
                     Rr[r, 2 * n_r + k] -= proj @ n_vec
-        Rr = np.hstack([Rr[:, :2 * n_r] - A_fl, Rr[:, 2 * n_r:] - A_pl / mu_k[None, :]])  # minus both layers
+        Rr = np.hstack([Rr[:, :2 * n_r] - A_fl, Rr[:, 2 * n_r:] @ Bpi - A_pl / mu_k[None, :]])  # minus both layers
 
         # prescribed rows (inputs) and the driven resultants
         inp = np.flatnonzero(np.isin(typ, ("s", "u", "u_local", "t", "t_local")))
@@ -454,14 +496,14 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 s_state = s
             k = by_point_side.get((p, s_state))
             if k is not None:
-                St[2 * q:2 * q + 2] = -Lrho[2 * k:2 * k + 2] + np.outer(n_vec, Lpi[k])
+                St[2 * q:2 * q + 2] = -Lrho[2 * k:2 * k + 2] + np.outer(n_vec, Lpi_b[k])
         Cp = np.zeros((n_r, n_x))
         g_nu = (1 + nu) / (3 * (1 - nu))
         xs_, ys_ = [], []
-        for (p, s, e) in entries:  # each side's pressure, sampled pressure_offset element lengths into that side
+        for k, (p, s, e) in enumerate(entries):  # each side's pressure, sampled pressure_offset element lengths in
             i, r0 = pts[p][0], pts[p][3][0]
-            off = s * pressure_offset * smp["L"][i]  # (the tangential stress next to a line-force layer is not
-            # resolved on the element: 3.5 % low there for any h, accurate half an element length in)
+            off = s * self._samp_off[k]  # (the tangential stress next to a line-force layer is not resolved on the
+            # element: 3.5 % low there for any h, accurate half an element length in; `_sample_offsets`)
             xs_.append(rows["x"][r0] + off * smp["nx"][i])
             ys_.append(rows["y"][r0] + off * smp["ny"][i])
         Pk = self._pressure_kernels(np.array(xs_), np.array(ys_))  # (n_r, n_x): reference mean stress
@@ -660,15 +702,14 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         if jump_only:
             U, S = np.zeros((len(x), 2, Ddbl.shape[1])), np.zeros((len(x), 3, Ddbl.shape[1]))
         else:
-            Upl, Spl = _pl.element_kernels_pressure(x, y, sub, mu=self.mu0, nu=self.nu)
-            U = np.einsum("osc,sk->ock", Upl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Upl[..., 1], Dsgl)
-            S = np.einsum("osc,sk->ock", Spl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Spl[..., 1], Dsgl)
+            Upl, Spl = _pl.element_kernels_pressure_q(x, y, sub, mu=self.mu0, nu=self.nu)
+            U = _osc_sk(Upl[..., 0], Ddbl) + _osc_sk(Upl[..., 1], Dsgl)
+            S = _osc_sk(Spl[..., 0], Ddbl) + _osc_sk(Spl[..., 1], Dsgl)
         if corr is not None:
-            Uf, Sf, _ = _ba.get_kernels(x, y, corr[0], geometry="planestrain", mu=self.mu0, nu=self.nu,
-                                        use_numba=self._kw["use_numba"])
+            Uf, Sf = _pl.element_kernels_line_force_q(x, y, corr[0], mu=self.mu0, nu=self.nu)
             sgn = 1.0 if jump_only else -1.0
-            U = U + sgn * np.einsum("ofcd,fdk->ock", Uf, corr[1])
-            S = S + sgn * np.einsum("ofcd,fdk->ock", Sf, corr[1])
+            U = U + sgn * _ofcd_fdk(Uf, corr[1])
+            S = S + sgn * _ofcd_fdk(Sf, corr[1])
         if self.gravity is not None and not jump_only:
             U = U - self._gauge("_pl_gauge", self._layer_u_scaled)[None]
         return U, S
@@ -676,14 +717,12 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     def _layer_u_scaled(self, x, y, s):
         """Displacement of the layer (as `_layer_kernels`, ungauged) for the geometry scaled by s."""
         Ddbl, Dsgl, sub, corr = self._pl
-        Upl, _ = _pl.element_kernels_pressure(x, y, _ba._scaled_els(sub, s), mu=self.mu0, nu=self.nu)
-        U = np.einsum("osc,sk->ock", Upl[..., 0], Ddbl) + np.einsum("osc,sk->ock", Upl[..., 1], Dsgl / s)
+        Upl, _ = _pl.element_kernels_pressure_q(x, y, _ba._scaled_els(sub, s), mu=self.mu0, nu=self.nu)
+        U = _osc_sk(Upl[..., 0], Ddbl) + _osc_sk(Upl[..., 1], Dsgl / s)
         if corr is not None:
-            m = corr[0] if s == 1.0 else _ba.Mesh(_ba._scaled_els(corr[0].els, s), labels="force",
-                                                  basis={"force": "linear"})
-            Uf, _, _ = _ba.get_kernels(x, y, m, geometry="planestrain", mu=self.mu0, nu=self.nu,
-                                       use_numba=self._kw["use_numba"])
-            U = U - np.einsum("ofcd,fdk->ock", Uf, corr[1])
+            m = corr[0] if s == 1.0 else _ba._scaled_els(corr[0], s)
+            Uf, _ = _pl.element_kernels_line_force_q(x, y, m, mu=self.mu0, nu=self.nu)
+            U = U - _ofcd_fdk(Uf, corr[1])
         return U
 
     def _fault_u_scaled(self, x, y, s):
@@ -746,11 +785,56 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 out.append((x0 + off * smp["nx"][i], y0 + off * smp["ny"][i], mu_s / self.mu0, smp["nx"][i], smp["ny"][i]))
         return np.array(out)
 
-    def _pressure_layer_densities(self, mesh, rows, pts, entries, visc, is_t, side, dr):
-        """Densities of the pressure layer per unit P_k: ([P] ramps, [dP/dn] ramps, source elements)."""
+    def _sample_offsets(self, mesh, rows, pts, entries, pressure_offset):
+        """Distance of each pressure sample from its foot along the side's normal: pressure_offset element lengths,
+        or half the distance to the first other element the normal ray meets, if that is nearer (note 3.5b).
+        P jumps across a fault: in the acute wedge where a fault meets an interface or a surface the plain offset
+        puts the first samples across the fault or into the elastic layer (35 degrees: past the other side for
+        the first element on either side), where neither the state nor Green's identity of the zone holds; that
+        gave a growing mode at the junction (and an O(h) leak with the one-point map). Away from such wedges and
+        gaps thinner than an element the ray meets nothing within an element length and the offset is unchanged
+        (at a right-angle corner the ray runs along the other side)."""
+        els, smp = mesh.els, rows["_sample"]
+        A = np.column_stack([els.x1, els.y1]).astype(float)
+        B = np.column_stack([els.x2, els.y2]).astype(float)
+        E = B - A
+        out = np.empty(len(entries))
+        for k, (p, s, e) in enumerate(entries):
+            i, r0 = pts[p][0], pts[p][3][0]
+            L = float(smp["L"][i])
+            x0 = np.array([rows["x"][r0], rows["y"][r0]], float)
+            d = s * np.array([smp["nx"][i], smp["ny"][i]], float)
+            # x0 + t d = A + u E: t = cross(A - x0, E) / cross(d, E), u = cross(A - x0, d) / cross(d, E)
+            den = d[0] * E[:, 1] - d[1] * E[:, 0]
+            w = A - x0[None]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = (w[:, 0] * E[:, 1] - w[:, 1] * E[:, 0]) / den
+                u = (w[:, 0] * d[1] - w[:, 1] * d[0]) / den
+            hit = (np.abs(den) > 1e-12 * np.hypot(E[:, 0], E[:, 1])) & (t > 1e-9 * L) & (u >= -1e-12) \
+                & (u <= 1 + 1e-12)
+            hit[e] = False
+            t_hit = t[hit].min() if hit.any() else np.inf
+            out[k] = min(pressure_offset * L, 0.5 * t_hit)
+        return out
+
+    def _pressure_layer_densities(self, mesh, rows, pts, entries, visc, is_t, side, dr, pressure_offset,
+                                  corner_deg=25.0):
+        """Densities of the pressure layer per unit P_k, on quadratic elements (note 3.7): ([P] nodal values (3 per
+        source element side: x1, midpoint, x2), [dP/dn] nodal values, source elements, Pb (n_r, n_r): the boundary
+        value of P at each state point's foot from the samples).
+
+        Sampling (note 3.5b). A zone is the set of element sides facing one viscous region. Along its boundary the
+        traces of P and q = dP/dn_out are continuous piecewise quadratics (`pressure_layer.run_trace`) built from one
+        unknown P_b and one unknown q per pressure sample, on runs of element sides:
+        - two sides are neighbours at a node when they bound the same angular sector there (the region continues
+          around the node): a fault face joins the surface it meets on that side, and the two faces of a fault never
+          join (P jumps across a fault; at a tip the faces end: both traces are one-sided there);
+        - a run breaks where the boundary turns by more than `corner_deg`: q jumps at a corner, and P is shared
+          there (the mean of the two one-sided extrapolations) but no parabola spans the corner.
+        P_b and q follow from Green's identity held exactly at the samples (pressure_offset element lengths inside)
+        and at their feet on the boundary (`pressure_layer.dtn_two_point`)."""
         els = mesh.els
         labels = np.asarray(mesh.labels)
-        # element sides facing viscous material on surfaces where P jumps
         zone_sides = []
         for e in range(mesh.n_els):
             if labels[e] == "f" or self._is_fault[e]:  # interfaces and both faces of faults
@@ -759,110 +843,135 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 m = _material_side(mesh, e, side)
                 if visc[m][e]:
                     zone_sides.append((e, m))
-        # zones: the element sides facing viscous material in one region of the mesh (P is harmonic in it, with
-        # Dirichlet data on all of its boundary: interfaces, free surfaces, walls and both faces of every fault -
-        # a buried fault shares no node with the rest of the boundary)
         dom = mesh.domain(geometry="planestrain", side=side)
-        node = lambda e, k: (float(els.x1[e]), float(els.y1[e])) if k == 0 else (float(els.x2[e]), float(els.y2[e]))  # noqa: E731
-        zones = {}
-        for e, s in zone_sides:
-            zones.setdefault(dom.region_of.get((e, s), -1), []).append((e, s))
-        # point values: entry k <-> (point, side); trapezoid amplitudes for force elements
-        by_es = {}
+        zone_of = {es: dom.region_of.get(es, -1) for es in zone_sides}
+        X1 = np.column_stack([els.x1, els.y1]).astype(float)
+        X2 = np.column_stack([els.x2, els.y2]).astype(float)
+        key = lambda p: (round(float(p[0]), 12), round(float(p[1]), 12))  # noqa: E731
+        # neighbours at nodes: link[(e, s, k)] = ((e2, s2, k2), corner?) with k the end of e (0: x1, 1: x2)
+        at_node = {}
+        for e in {e for e, _ in zone_sides}:
+            at_node.setdefault(key(X1[e]), []).append((e, 0))
+            at_node.setdefault(key(X2[e]), []).append((e, 1))
+        link = {}
+        for inc in at_node.values():
+            if len(inc) < 2:
+                continue  # a tip or a truncation: the run ends
+            ang = []
+            for e, k in inc:
+                d = (X2[e] - X1[e]) if k == 0 else (X1[e] - X2[e])
+                ang.append(np.arctan2(d[1], d[0]))
+            order = np.argsort(ang)
+            for i in range(len(order)):
+                (ea, ka), (eb, kb) = inc[order[i]], inc[order[(i + 1) % len(order)]]
+                sa = 1 if ka == 0 else -1   # the sector ccw of ray a: left of ray a
+                sb = -1 if kb == 0 else 1   # ... and right of ray b
+                if (ea, sa) in zone_of and (eb, sb) in zone_of and zone_of[(ea, sa)] == zone_of[(eb, sb)]:
+                    sector = (ang[order[(i + 1) % len(order)]] - ang[order[i]]) % (2 * np.pi)
+                    corner = abs(sector - np.pi) > np.deg2rad(corner_deg)
+                    link[(ea, sa, ka)] = ((eb, sb, kb), corner)
+                    link[(eb, sb, kb)] = ((ea, sa, ka), corner)
+        # samples (entries) per zone side, at their points on the element
+        samp_of = {}
         for k, (p, s, e) in enumerate(entries):
-            by_es[(e, s)] = k
-        f_idx = mesh.elements("force") if "force" in mesh.kinds else np.zeros(0, int)
-        Tf = mesh.transform("force", geometry="antiplane") if len(f_idx) else None  # (2 n_f, n_trap)
-        f_local = {int(e): j for j, e in enumerate(f_idx)}
-        f_points = [p for p, q in enumerate(pts) if q[2] == "h"]
-        conn = mesh.patch_connectivity("force") if len(f_idx) and mesh.basis["force"] == "trapezoid" else None
-        trap_of_point = {}
-        if conn is not None:
-            centre_to_trap = {int(c): j for j, c in enumerate(conn[:, 1])}
-            for p in f_points:
-                trap_of_point[p] = centre_to_trap.get(pts[p][1])
-        n_r = len(entries)
+            samp_of.setdefault((e, s), []).append(k)
+        px = lambda k: np.array([rows["x"][pts[entries[k][0]][3][0]], rows["y"][pts[entries[k][0]][3][0]]])  # noqa: E731
+
+        def runs_of(zs, demoted):
+            """Runs: lists of (e, s, fwd) in walk order, closed flag; corner links split runs unless demoted."""
+            def nxt(e, s, k):  # the neighbour across end k, if the run continues there
+                q = link.get((e, s, k))
+                if q is None or (q[1] and (e, s, k) not in demoted):
+                    return None
+                return q[0]
+            seen, out = set(), []
+            starts = [(e, s) for e, s in zs if nxt(e, s, 0) is None or nxt(e, s, 1) is None]
+            for e0, s0 in starts + list(zs):
+                if (e0, s0) in seen:
+                    continue
+                closed = (e0, s0) not in starts
+                k_in = 0 if (closed or nxt(e0, s0, 0) is None) else 1
+                run, (e, s) = [], (e0, s0)
+                while (e, s) not in seen:
+                    seen.add((e, s))
+                    run.append((e, s, k_in == 0))
+                    q = nxt(e, s, 1 - k_in)
+                    if q is None:
+                        break
+                    e, s, k_in = q
+                out.append((run, closed))
+            return out
+
+        smp = rows["_sample"]
         Ddbl_cols, Dsgl_cols, src = [], [], []
-        for z, zs_list in zones.items():
-            zel = [e for e, _ in zs_list]
-            zsd = np.array([s for _, s in zs_list])
-            zk = sorted(by_es[(e, s)] for e, s in zs_list if (e, s) in by_es)  # the zone's points
+        Pb = np.zeros((len(entries), len(entries)))
+        n_r = len(entries)
+        for z in sorted(set(zone_of.values())):
+            zs = [es for es in zone_sides if zone_of[es] == z]
+            zk = sorted(k for es in zs for k in samp_of.get(es, []))
             if not zk:
                 continue
             col = {k: j for j, k in enumerate(zk)}
-            m = len(zel)
-            Qp = np.zeros((2 * m, len(zk)))
-            Qq = np.zeros((2 * m, len(zk)))
-            slip_centre = {}  # (element, side) -> column of its point value
-            for a, (e, s) in enumerate(zs_list):
-                if (e, s) in by_es and labels[e] == "s":
-                    slip_centre[(e, s)] = col[by_es[(e, s)]]
-
-            def group(e, s):  # node values are averaged within a boundary, or within one face of a fault
-                return ("f", s) if self._is_fault[e] else ("b",)
-            # node values of P on slip elements: the mean of the centres sharing the node (a uniform P stays
-            # uniform; at a corner of the zone the error of a smooth P is O(h), note 3.5a)
-            node_vals = {}
-            for a, (e, s) in enumerate(zs_list):
-                if labels[e] == "s" and (e, s) in slip_centre:
-                    for kk in (0, 1):
-                        node_vals.setdefault((node(e, kk), group(e, s)), []).append(slip_centre[(e, s)])
-            for a, (e, s) in enumerate(zs_list):
-                if labels[e] == "f":
-                    j = f_local[e]
-                    for kk in range(len(zk)):
-                        p = entries[zk[kk]][0]
-                        tr = trap_of_point.get(p)
-                        if tr is not None and entries[zk[kk]][1] == s:
-                            Qp[2 * a:2 * a + 2, kk] += Tf[2 * j:2 * j + 2, tr]
-                    Qq[2 * a:2 * a + 2] = Qp[2 * a:2 * a + 2]
-                else:
-                    for r_, kk in ((0, 1), (1, 0)):  # ramp 0 = node x2 (node index 1), ramp 1 = node x1
-                        vals = node_vals.get((node(e, kk), group(e, s)), [])
-                        for cidx in vals:
-                            Qp[2 * a + r_, cidx] += 1.0 / len(vals)
-                    if (e, s) in slip_centre:
-                        Qq[2 * a:2 * a + 2, slip_centre[(e, s)]] = 1.0
-                    else:  # a tip element (no point): the value of a neighbour on the same face
-                        vals = (node_vals.get((node(e, 0), group(e, s)), [])
-                                + node_vals.get((node(e, 1), group(e, s)), []))
-                        if vals:
-                            Qq[2 * a:2 * a + 2, vals[0]] = 1.0
-            # a node of an interface that the force trapezoids leave uncovered (an even number of elements between
-            # break points, PinnedForceWarning) would pin P to zero there; for the layer, take the mean of the two
-            # neighbouring node values instead (linear interpolation), so that P keeps a partition of unity: a
-            # uniform P must give no volume force (a pinned node gave a growing eigenvalue, note 3.5a)
-            f_at = {}
-            for a, (e, s) in enumerate(zs_list):
-                if labels[e] == "f":
-                    for r_, kk in ((0, 1), (1, 0)):
-                        f_at.setdefault((node(e, kk), s), []).append((a, r_))
-            for (pt_, s_), lst in f_at.items():
-                if all(abs(Qp[2 * a + r_].sum()) < 1e-12 for a, r_ in lst):
-                    far = [Qp[2 * a + (1 - r_)] for a, r_ in lst]
-                    fill = sum(far) / len(far)
-                    for a, r_ in lst:
-                        Qp[2 * a + r_] = fill
-                        Qq[2 * a + r_] = fill
-            # points moved into the zone
-            xin, yin = [], []
+            demoted = set()
+            while True:  # a corner-split run without samples takes its values across the corner
+                runs = runs_of(zs, demoted)
+                bad = [r for r, _ in runs if not any(samp_of.get((e, s)) for e, s, _ in r)]
+                if not bad:
+                    break
+                new = {(e, s, k) for r in bad for e, s, _ in r for k in (0, 1)
+                       if (e, s, k) in link and link[(e, s, k)][1]}
+                new |= {link[q][0] for q in new}
+                if new <= demoted:
+                    raise ValueError("a part of a viscous zone's boundary carries no pressure sample")
+                demoted |= new
+            pos = {es: a for a, es in enumerate(zs)}
+            m = len(zs)
+            Rq = np.zeros((3 * m, len(zk)))
+            end_rows = {}  # (e, s, end k) -> row of that node in Rq
+            for run, closed in runs:
+                L = [float(els.lengths[e]) for e, s, f in run]
+                start = np.concatenate([[0.0], np.cumsum(L)])
+                ss, ks = [], []
+                for a, (e, s, f) in enumerate(run):
+                    o, d = (X1[e], X2[e] - X1[e]) if f else (X2[e], X1[e] - X2[e])
+                    for k in samp_of.get((e, s), []):
+                        ss.append(start[a] + np.clip(np.dot(px(k) - o, d) / L[a], 0.0, L[a]))
+                        ks.append(col[k])
+                W = _pl.run_trace(L, closed, np.array(ss))
+                for a, (e, s, f) in enumerate(run):
+                    r0 = 3 * pos[(e, s)]
+                    w_x1, w_x2 = (W[a, 0], W[a, 2]) if f else (W[a, 2], W[a, 0])
+                    for row, wv in ((r0, w_x1), (r0 + 1, W[a, 1]), (r0 + 2, w_x2)):
+                        Rq[row, ks] += wv
+                    end_rows[(e, s, 0)], end_rows[(e, s, 1)] = r0, r0 + 2
+            Rp = Rq.copy()
+            for (e, s, k), (q, corner) in link.items():  # P is shared at corners: the mean of both sides
+                if corner and (e, s, k) not in demoted and (e, s) in pos:
+                    Rp[end_rows[(e, s, k)]] = 0.5 * (Rq[end_rows[(e, s, k)]] + Rq[end_rows[(q[0], q[1], q[2])]])
+            zels = _ba._subset_els(els, np.array([e for e, s in zs], int))
+            zsd = np.array([s for e, s in zs], float)
+            xs, ys, xb, yb, offs = [], [], [], [], []
             for k in zk:
                 p, s, e = entries[k]
-                i, _, _, rr = pts[p]
-                off = s * dr * rows["_sample"]["L"][i]
-                xin.append(rows["x"][rr[0]] + off * els.x_normals[e])
-                yin.append(rows["y"][rr[0]] + off * els.y_normals[e])
-            zels = _ba._subset_els(els, np.array(zel, int))
-            D = _pl.dtn(zels, zsd, Qp, Qq, np.array(xin), np.array(yin), closed=True)
-            # densities: [P] = side * P, [dP/dn] = -q (smooth ramps)
+                i = pts[p][0]
+                x0 = px(k)
+                nrm = s * np.array([smp["nx"][i], smp["ny"][i]])
+                xs_, xb_ = x0 + self._samp_off[k] * nrm, x0 + dr * smp["L"][i] * nrm
+                xs.append(xs_[0]); ys.append(xs_[1]); xb.append(xb_[0]); yb.append(xb_[1])
+                offs.append(self._samp_off[k] - dr * smp["L"][i])
+            if pressure_offset > 10 * dr:
+                Dp, Dq = _pl.dtn_two_point(zels, zsd, Rp, Rq, np.array(xs), np.array(ys), np.array(xb),
+                                           np.array(yb), offsets=offs, closed=True)
+            else:  # samples on the boundary: P_b = P_s
+                Dp, Dq = np.eye(len(zk)), _pl.dtn_one_point(zels, zsd, Rp, Rq, np.array(xb), np.array(yb))
             sel = np.zeros((len(zk), n_r))
             sel[np.arange(len(zk)), zk] = 1.0
-            Ddbl_cols.append((np.repeat(zsd, 2)[:, None] * Qp) @ sel)
-            Dsgl_cols.append(-(Qp @ D) @ sel)
-            src += zel
-        Ddbl = np.vstack(Ddbl_cols)
-        Dsgl = np.vstack(Dsgl_cols)
-        return Ddbl, Dsgl, src
+            # [P] = side * P (nodal), [dP/dn] = -q for either side (n_out = -side n)
+            Ddbl_cols.append((np.repeat(zsd, 3)[:, None] * (Rp @ Dp)) @ sel)
+            Dsgl_cols.append(-(Rq @ Dq) @ sel)
+            src += [e for e, s in zs]
+            Pb[np.ix_(zk, zk)] = Dp
+        return np.vstack(Ddbl_cols), np.vstack(Dsgl_cols), src, Pb
 
     # ------------------------------------------------------------------ states and outputs
     def _background_b(self, background):
