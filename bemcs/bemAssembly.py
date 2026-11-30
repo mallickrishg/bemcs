@@ -3881,6 +3881,18 @@ def close_collocation_points(els, elements=None, *, tol=0.1, chunk=512):
     return {k: v[order] for k, v in res.items()}
 
 
+def mean_rule(n_q):
+    """Points q (in (-1, 1), as s / w) and weights (sum 1) for the mean over an element of a field with log
+    singularities at the element's ends: Gauss-Legendre on u in (0, 1) mapped by the quintic smoothstep
+    s = u^3 (10 - 15 u + 6 u^2), whose Jacobian 30 u^2 (1 - u)^2 damps the end points."""
+    gx, gw = np.polynomial.legendre.leggauss(n_q)
+    u = (gx + 1) / 2
+    return 2 * u ** 3 * (10 - 15 * u + 6 * u * u) - 1, gw * 30 * u * u * (1 - u) ** 2 / 2
+
+
+H_MEAN_POINTS = 8  # quadrature points of the element-averaged interface rows (`assemble(h_rows="mean")`)
+_QUAD_FORCE_MEAN = np.array([1.0, 4.0, 1.0]) / 6  # mean over an element of N_0, N_1, N_2 (node values x1, mid, x2)
+
 _KINK_TOL = 1e-6  # radians: a nodal collocation node where the interface bends more is a kink
 
 
@@ -4653,8 +4665,14 @@ def _gravity_roles(mesh):
 
 def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
              proximity_tol=0.1, background=None, kink_offset=0.5, _stacklevel=3, _row_type=None, gravity=None,
-             _robin=True):
+             _robin=True, h_rows="mean"):
     """Linear system A x = b for a mesh with boundary conditions (see `solve`).
+
+    `h_rows` (force hats only): "mean" (default) imposes each interface row as the mean over its element,
+    mean(F - kappa t) = 0 (`mean_rule`, H_MEAN_POINTS points); "point" at the element centre. On a polygon a
+    continuous force density leaves a log-singular stress at every kink of angle theta ~ h; at a midpoint these sum
+    to an O(h) traction error (2 theta (1 - ln 2) per element) that the 'h' row multiplies by the contrast, while
+    their mean over the element is exact (heterogeneous_theory.md section Q.3). Straight interfaces are unaffected.
 
     Returns (A, b, rows) with rows a dict of per-row arrays: element, component,
     type ("s", "u", "u_local", "t", "t_local", "h" or "continuity").
@@ -4776,6 +4794,37 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             chi_bg_r = _chi_rows(field_r, _bg_u(rx, ry), phi_r, sig_bg)[:, 0]
     Tg = traction_kernels(S, nx, ny)  # reference traction, global
     Tl = traction_kernels(S, nx, ny, sx, sy) if pe == 2 else Tg
+    # element-averaged interface rows (force hats): the traction and the force density as means over the element
+    h_mean = None
+    if h_rows not in ("mean", "point"):
+        raise ValueError(f"h_rows must be 'mean' or 'point', got {h_rows!r}")
+    if (h_rows == "mean" and _row_type is None and "force" in mesh.kinds and mesh.basis["force"] in _QUADRATIC_FORCE
+            and len(colloc)):
+        ih = np.flatnonzero((rec["kind"] == "force") & (mesh.bc_type[colloc] == "h").all(axis=1))
+        if len(ih):
+            q, wq = mean_rule(H_MEAN_POINTS)
+            e_ = colloc[ih]
+            Rq = np.asarray(els.rot_mats)[e_]
+            wl = np.asarray(els.half_lengths)[e_][:, None] * q[None]
+            qx = (rec["x"][ih][:, None] + Rq[:, 0, 0][:, None] * wl + (side * off * nx)[ih][:, None]).ravel()
+            qy = (rec["y"][ih][:, None] + Rq[:, 1, 0][:, None] * wl + (side * off * ny)[ih][:, None]).ravel()
+            _, Sq, _ = get_kernels(qx, qy, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+            Tq = traction_kernels(Sq, np.repeat(nx[ih], len(q)), np.repeat(ny[ih], len(q)))
+            Tg = np.array(Tg)
+            Tg[ih] = np.tensordot(wq, Tq.reshape(len(ih), len(q), *Tq.shape[1:]), axes=([0], [1]))
+            ks, idx_f, _ = mesh.subset("force")
+            Tf = mesh.transform("force", geometry=geometry)
+            Tf = Tf if geometry == "antiplane" else Tf.reshape(Tf.shape[0] * 2, -1)
+            from .force_hats import force_node_matrix_quadratic
+            Mf = force_node_matrix_quadratic(ks, geometry=geometry, reference="local")
+            cols_f = mesh.columns("force", geometry=geometry)
+            for i in ih:
+                le = int(rec["local"][i])
+                op = np.zeros((pe, n_cols))
+                op[:, cols_f] = sum(_QUAD_FORCE_MEAN[j] * Mf[pe * (3 * le + j): pe * (3 * le + j + 1)]
+                                    for j in range(3)) @ Tf
+                ops[i] = op
+            h_mean = {"rows": ih, "x": qx.reshape(len(ih), -1), "y": qy.reshape(len(ih), -1), "w": wq}
     mu_side = np.where(side < 0, mesh.mu_minus, mesh.mu_plus)[colloc]
     # background (remote) field: its contribution to each row moves to the right-hand side
     if background is not None:
@@ -4790,6 +4839,9 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             tx, ty = sb[0] * nx + sb[2] * ny, sb[2] * nx + sb[1] * ny
             t_bg = np.stack((tx, ty), axis=1)
             tl_bg = np.stack((tx * sx + ty * sy, tx * nx + ty * ny), axis=1)
+        if h_mean is not None:  # the interface rows read the mean background traction too
+            t_bg = np.array(t_bg, float)
+            t_bg[h_mean["rows"]] = _mean_traction(background, h_mean, nx, ny, names_s, pe)
 
     def flat(K, i, c):
         return K[i, :, c].ravel() if pe == 1 else K[i, :, c, :].ravel()
@@ -4870,7 +4922,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             rows["_point"].append(i)
     rows["_sample"] = {"x": xo, "y": yo, "nx": nx, "ny": ny, "sx": sx, "sy": sy, "mu_side": mu_side,
                        "nodal": rec["nodal"] if len(colloc) else np.zeros(0), "side": side, "mu": mu,
-                       "L": L, "owner": colloc}
+                       "L": L, "owner": colloc, "h_mean": h_mean}
     if gravity is not None:
         rows["_sample"].update({"robin_x": rx, "robin_y": ry, "gravity": gravity, "field_h": field_h,
                                 "field_r": field_r, "selfgrav": sg, "phi_h": phi_h, "phi_r": phi_r,
@@ -4889,6 +4941,17 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     rows = {k: np.array(v) for k, v in rows.items()}
     rows["_sample"] = sample
     return np.array(A), np.array(b), rows
+
+
+def _mean_traction(field, h_mean, nx, ny, names_s, pe):
+    """Mean over each element-averaged interface row's points of the traction of a field (callable), global."""
+    ih = h_mean["rows"]
+    f = field(h_mean["x"].ravel(), h_mean["y"].ravel())
+    n_q = h_mean["x"].shape[1]
+    sb = [(np.asarray(f[n], float) * np.ones(h_mean["x"].size)).reshape(len(ih), n_q) @ h_mean["w"] for n in names_s]
+    if pe == 1:
+        return (sb[0] * nx[ih] + sb[1] * ny[ih])[:, None]
+    return np.stack((sb[0] * nx[ih] + sb[2] * ny[ih], sb[2] * nx[ih] + sb[1] * ny[ih]), axis=1)
 
 
 def row_field_values(mesh, rows, field, *, geometry, row_type=None):
@@ -4915,6 +4978,9 @@ def row_field_values(mesh, rows, field, *, geometry, row_type=None):
         tx, ty = sb[0] * nx + sb[2] * ny, sb[2] * nx + sb[1] * ny
         tg = np.stack((tx, ty), axis=1)
         tl = np.stack((tx * sx + ty * sy, tx * nx + ty * ny), axis=1)
+    if smp.get("h_mean") is not None and row_type is None:  # element-averaged interface rows
+        tg = np.array(tg, float)
+        tg[smp["h_mean"]["rows"]] = _mean_traction(field, smp["h_mean"], nx, ny, names_s, pe)
     ratio = smp["mu_side"] / smp["mu"]
     grav = smp.get("gravity") if pe == 2 else None
     if grav is not None:  # the gravity terms of the rows: chi / rho = g u_e + phi_1 of the field
@@ -5526,7 +5592,7 @@ def _warn_unbalanced(load, b, b_scale, info, stacklevel):
 
 def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None, return_system=False,
           return_info=False, proximity_tol=0.1, solver="auto", background=None, kink_offset=0.5, driven=None,
-          return_driven=False, gravity=None):
+          return_driven=False, gravity=None, h_rows="mean"):
     """Solve a BEM problem defined by a Mesh with boundary conditions.
 
     Force basis: trapezoids ("trapezoid", the default choice throughout bemcs) or the
@@ -5585,6 +5651,9 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         kink_offset element lengths off the interface, on the sampled side (default
         0.5; 0 disables). Straight nodes use the usual tiny offset `dr`. Curved
         interfaces converge at first order either way (tasks.md P1c).
+    h_rows : {"mean", "point"}
+        Force hats only: interface rows as the mean over their element (default; second order on curved,
+        polygonal interfaces) or at the element centre (first order there). See `assemble`.
     background : callable, optional
         A known reference-medium field (e.g. `uniform_background` for a remote
         stress). The total field is background + BEM: boundary conditions ("u", "u_local", "t",
@@ -5648,7 +5717,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     A, b, rows = assemble(mesh, geometry=geometry, mu=mu, nu=nu, side=side, dr=dr, use_numba=use_numba,
                           proximity_tol=proximity_tol,
                           background=_with_sources(background, sources, geometry, mu_ref, nu),
-                          kink_offset=kink_offset, _stacklevel=4, gravity=gravity)
+                          kink_offset=kink_offset, _stacklevel=4, gravity=gravity, h_rows=h_rows)
     bad = ~np.isfinite(A).all(axis=1)
     if bad.any():
         raise FloatingPointError(
