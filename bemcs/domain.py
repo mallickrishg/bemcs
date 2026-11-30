@@ -486,9 +486,10 @@ def property_issues(mesh, domain):
     """Problems with the material properties of a mesh, as messages (`Mesh.domain` warns with them):
 
     - around a node shared by elements, the two element sides that bound one angular sector face the same
-      material but carry different properties (a sector between two traction sides is skipped: it is
-      usually outside a free surface, whose sides carry the material's properties by the both-sides
-      convention; crossings inside an element are left to the last check);
+      material but carry different properties (a sector between two boundary sides - traction, displacement or
+      roller - is skipped: it is outside the mesh, and boundary sides carry their material's properties by the
+      both-sides convention, so two layers meeting at a wall differ there; crossings inside an element are left
+      to the last check);
     - a fault ("s") with different rheology or density on its two sides and no coincident force element: a
       fault on a material boundary is also an interface;
     - a traction boundary ("t", "t_local") with different rheology on its two sides (it must carry its
@@ -506,6 +507,9 @@ def property_issues(mesh, domain):
     out = []
     bc = mesh.bc_type
     is_t = (np.zeros(mesh.n_els, bool) if bc is None else np.isin(bc, ("t", "t_local")).all(axis=1))
+    # mesh boundaries (traction, displacement, roller): their outer sides face the outside, not a material
+    is_bnd = (np.zeros(mesh.n_els, bool) if bc is None else
+              (np.asarray(mesh.labels) == "s") & np.isin(bc, ("t", "t_local", "u", "u_local")).all(axis=1))
 
     # sectors around each vertex
     rays = {}
@@ -528,7 +532,7 @@ def property_issues(mesh, domain):
             continue  # a tip (e.g. a truncation end): nothing to compare
         for k in range(len(g)):
             g1, g2 = g[k], g[(k + 1) % len(g)]
-            if all(is_t[e] for e, _ in g1 + g2):
+            if all(is_bnd[e] for e, _ in g1 + g2):  # the sector outside two boundary elements
                 continue
             for e1, left1 in g1:  # the sector is left of ray k and right of ray k + 1
                 for e2, left2 in g2:

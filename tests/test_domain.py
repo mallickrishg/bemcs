@@ -388,3 +388,38 @@ def test_fault_element_crossed_near_its_centre_by_a_viscosity_contrast(offset, w
     assert zf[3] < -0.5 < zf[2] and abs(c2 + 0.5 - offset * h) < 1e-12  # the interface crosses element 2
     found = any("crossed near their centre" in m for m in _issues(mesh))
     assert found == warns
+
+
+def _layered_roller_tank(eta_lid, eta_base, wrong_wall=False):
+    """A 4 x 2 box, lid 0.5 thick over a base, roller walls ('t_local', 'u_local'), clamped bottom, interface 'h';
+    every boundary side carries its material's rheology on both sides (the both-sides convention)."""
+    W, D, H, m = 4.0, 2.0, 0.5, 4
+    parts = [(_line(0, 0, W, 0, m), "top", 0), (_line(W, 0, W, -H, m), "wall", 0), (_line(W, -H, W, -D, m), "wall", 1),
+             (_line(W, -D, 0, -D, m), "bottom", 1), (_line(0, -D, 0, -H, m), "wall", 1), (_line(0, -H, 0, 0, m), "wall", 0),
+             (_line(0, -H, W, -H, m), "inter", None)]
+    x1, y1, x2, y2 = (np.concatenate(v) for v in zip(*[p for p, _, _ in parts]))
+    kind = np.concatenate([[k] * m for _, k, _ in parts])
+    layer = np.concatenate([[-1 if j is None else j] * m for _, _, j in parts])
+    eta = np.array([eta_lid, eta_base])
+    bc = np.array([["t", "t"]] * len(kind), dtype=object)
+    bc[kind == "wall"] = ["t_local", "u_local"]
+    bc[kind == "bottom"] = ["u", "u"]
+    bc[kind == "inter"] = ["h", "h"]
+    em = np.where(kind == "inter", eta[1], eta[np.maximum(layer, 0)])
+    ep = np.where(kind == "inter", eta[0], em)
+    if wrong_wall:
+        em[2 * m] = ep[2 * m] = eta[0]  # a base wall element with the lid's viscosity
+    return bemcs.Mesh(_els(x1, y1, x2, y2), labels=np.where(kind == "inter", "f", "s"), bc_type=bc.astype(str),
+                      bc_value=np.zeros((len(kind), 2)), mu_minus=1.0, mu_plus=1.0,
+                      rheology={"eta_minus": em, "eta_plus": ep})
+
+
+def test_layers_meeting_a_roller_wall_raise_no_property_warning():
+    """Two layers with different viscosity meet the roller walls at the interface. The sector outside the walls
+    is not a material: it was compared (only pure-traction boundaries were skipped), so a correct layered tank
+    warned, and following the warning's both-sides advice was what made it warn. A genuinely wrong wall element
+    still warns."""
+    assert not any("bounding one material" in m for m in _issues(_layered_roller_tank(np.inf, 1.0), "planestrain"))
+    assert not any("bounding one material" in m for m in _issues(_layered_roller_tank(1.0, 3.0), "planestrain"))
+    assert any("bounding one material" in m for m in _issues(_layered_roller_tank(np.inf, 1.0, wrong_wall=True),
+                                                             "planestrain"))
