@@ -13,11 +13,17 @@ reference medium.
 4. Check with `bemcs.plot_mesh(mesh)`: every closed polygon of `"t"` and `"h"` elements should enclose one uniform
    modulus.
 
-The force is represented by trapezoids: linear force over 3-element patches, by default centred on every other
-element along each chain of interface elements. Neighbouring trapezoids share exactly one element. Where a fault
-crosses the interface, or where interfaces meet (a force junction, for example a layer interface meeting a vertical
-contact), the stride restarts and each side gets its own free force value. Use an odd number of interface elements
-between such break points, and in plane strain refine the interface around a fault crossing (see {doc}`mesh_input`).
+The force is represented by quadratic hats, one per interface element: a C1 piecewise-quadratic force density along
+each chain of interface elements (`bemcs.force_hats`), with the kernels of a quadratic line force
+(`bemcs.force_quadratic`). Where a fault crosses the interface, or where interfaces meet (a force junction, for
+example a layer interface meeting a vertical contact), the chain is cut and each side gets its own free force value;
+every chain end is free. The interface condition is imposed as a mean over each element, which keeps polygonal
+(curved) interfaces second order. In plane strain refine the interface around a fault crossing (see
+{doc}`mesh_input`).
+
+**Known limitation.** Where an interface ends on a boundary (for example a layer interface meeting a wall), the
+error is first order in h and grows with the modulus contrast; grade the elements toward that junction. With a
+viscoelastic region under an interface that ends on a clamped wall, the operator can have a spurious growing mode.
 
 ## What is solved
 

@@ -62,7 +62,7 @@ setup with `bemcs.plot_mesh`: every closed polygon of `"t"` and `"h"` elements s
 ```python
 mesh = bemcs.Mesh(
     els,                         # standardized element geometry
-    basis={"slip": "hat"},       # or "quadratic" (default); force is always "trapezoid"
+    basis={"slip": "hat"},       # or "quadratic" (default); force "hat" (default)
     bc_type=bc_type,             # (n_els,) or (n_els, 2) strings
     bc_value=bc_value,           # (n_els,) or (n_els, 2) floats
     mu_minus=mu_minus,           # (n_els,)
@@ -100,14 +100,15 @@ x1,z1,x2,z2,mu_minus,mu_plus,BC_type_1,value_1,BC_type_2,value_2
 ## Connectivity files
 
 By default `Mesh` builds its patches itself: one one-ring hat per non-tip slip element (`basis={"slip": "hat"}`)
-and force trapezoids centred on every other element of each force chain. To choose the patches yourself, pass
-`connectivity`:
+and one force hat per force element. Force hats always follow the mesh topology and take no connectivity. To choose
+the slip patches yourself, pass `connectivity` (a force connectivity file applies to the older
+`basis={"force": "trapezoid"}` only):
 
 ```python
 mesh = bemcs.Mesh.from_csv(
     "mesh.csv",
     basis={"slip": "hat"},
-    connectivity={"slip": "slip_connectivity.csv", "force": "force_connectivity.csv"},
+    connectivity={"slip": "slip_connectivity.csv"},
 )
 ```
 
@@ -122,7 +123,8 @@ of the patch.
 - **Slip hats:** `e1` and `e3` are the neighbours of `e2` at its start and end node. When `e2` touches a triple
   junction (for example a fault that breaks the free surface), `e4` is the third branch. The row is the one-ring
   hat of `e2`.
-- **Force trapezoids:** exactly three columns, `e1, e2, e3`, along the chain. More columns raise a `ValueError`.
+- **Force trapezoids** (`basis={"force": "trapezoid"}` only): exactly three columns, `e1, e2, e3`, along the
+  chain. More columns raise a `ValueError`.
 - `-1` (or an empty cell) means "no element". It is used in `e4` on ordinary rows of a file that also has junction
   rows; `e1` to `e3` must be real elements. Extra columns that are `-1` on every row are dropped.
 
@@ -212,16 +214,16 @@ table.to_csv("slip_connectivity.csv", index=False)
   element is the centre of no row (its hat is missing), a row is centred on a tip element, or a row's elements are
   not all the neighbours of its centre (for example a junction row without `e4`). The message gives the expected
   row. `bemcs.bemAssembly.hat_connectivity_issues(els, conn)` returns the same problems as a list.
-- **`TrapezoidCrossingWarning`** (at `solve`): a force trapezoid spans a node where a fault crosses the force chain,
+- **`TrapezoidCrossingWarning`** (at `solve`, trapezoids only): a force trapezoid spans a node where a fault crosses the force chain,
   or where a stretch of overlapping slip and force elements ends. The force density changes regime there, so a
   trapezoid across it misrepresents the force and leaves a spurious net force on the interface.
-- **`PinnedForceWarning`** (at `solve`): an interior node of a force chain is covered by no trapezoid, so its force is
+- **`PinnedForceWarning`** (at `solve`, trapezoids only): an interior node of a force chain is covered by no trapezoid, so its force is
   pinned to zero. See "Break points" below.
 
 ### Break points: fault crossings, force junctions and open ends
 
-The force density can jump at some nodes of a force chain, so the default trapezoid layout breaks the chain there
-(`mesh.trapezoid_restart_points()`):
+The force density can jump at some nodes of a force chain, so the force hats are cut there, and the trapezoid
+layout restarts there (`mesh.trapezoid_restart_points()`):
 
 - **fault crossings**, where a fault crosses an interface (`mesh.fault_crossings`);
 - **ends of slip/force overlaps**, where a stretch of coincident slip and force elements ends;
@@ -229,14 +231,15 @@ The force density can jump at some nodes of a force chain, so the default trapez
   vertical contact (`bemcs.force_junctions(els, labels)`, `mesh.force_junctions`);
 - **open force ends**, force chains ending on a free surface.
 
-On each side of a break the stride is counted from the break, and the element next to it gets a half-hat
-`[e, e, e]`, so each side (each branch, at a junction) takes its own free force value there. If you give your own force connectivity, start from
-`mesh.split_force_trapezoids()` to get the same layout.
+Each side (each branch, at a junction) takes its own free force value there. With trapezoids, the stride is counted
+from the break and the element next to it gets a half-hat `[e, e, e]`; if you give your own trapezoid connectivity,
+start from `mesh.split_force_trapezoids()` to get the same layout.
 
 In plane strain, also refine the force elements around a crossing, for example 4 times finer within about one fault
 length of it.
 
-**Use an odd number of elements between break points.** Stride-2 trapezoids cover every interior node of a segment
+**Trapezoids only: use an odd number of elements between break points.** Stride-2 trapezoids cover every interior
+node of a segment
 with an odd number of elements. With an even number, the node next to one end is left uncovered and its force is
 pinned to zero, which gave about 5 times larger errors in a layered-medium test. `solve` then issues a
 `PinnedForceWarning`. Fix it with an odd count (refining by a factor 3 keeps an odd count odd), a force connectivity

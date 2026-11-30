@@ -41,7 +41,9 @@ They give the same solution. The reduced form is smaller and better conditioned.
 
 - one boundary-condition row per direction at the centre of every non-tip slip element (general form) or hat
   element (reduced form);
-- one interface row per direction at the centre of each trapezoid's middle element;
+- one interface row per direction and force element: the mean over the element of the interface condition
+  (force hats; `h_rows="point"` imposes it at the centre instead; trapezoids: at the centre of each trapezoid's
+  middle element);
 - in the general form, the continuity rows.
 
 ### Where conditions are sampled
@@ -66,7 +68,8 @@ a quantity that jumps there. In that case the point moves `dr` element lengths t
 | prescribed slip (`"s"`) | | no kernel is sampled |
 
 Interface (`"h"`) rows are therefore always one-sided. This is intrinsic: the interface condition uses the modulus
-on the sampled side, $\kappa = \mu_{\mathrm{side}}(1/\mu_- - 1/\mu_+)$ (see {doc}`heterogeneous`). With the
+on the sampled side, $\kappa = \mu_{\mathrm{side}}(1/\mu_- - 1/\mu_+)$ (see {doc}`heterogeneous`). With force
+hats the row is the mean over 8 points along the element, sampled on the same side. With the
 nodal (tent) force basis, nodes at a kink of the interface are sampled further off, at `kink_offset` element
 lengths (default 0.5).
 

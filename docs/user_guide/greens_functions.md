@@ -21,10 +21,10 @@ The first argument is a mesh file (read with `Mesh.from_csv`) or a `Mesh`.
 - **Every other condition is made homogeneous:** `"t"`, `"t_local"`, `"u"` and `"u_local"` values are set to 0,
   and `"h"` interfaces stay continuous.
 - **Slip basis:** the sources are slip hats, so the mesh must use `basis={"slip": "hat"}`. That is the default
-  when you pass a mesh file; `basis=` can change the force basis, for example `{"force": "nodal"}`.
+  when you pass a mesh file; `basis=` can change the force basis, for example `{"force": "trapezoid"}`.
 - **Connectivity**, with a mesh file:
-  - `None` (default): `bemcs` builds the patches (one-ring hats, including at triple junctions; force trapezoids
-    with breaks at open ends, crossings and junctions);
+  - `None` (default): `bemcs` builds the patches (one-ring hats, including at triple junctions; force hats, one
+    per force element, cut at crossings and junctions; force hats take no connectivity file);
   - one connectivity file, or a list of files: the slip or force kind of each file is inferred;
   - a dict `{"slip": path, "force": path}`.
 
