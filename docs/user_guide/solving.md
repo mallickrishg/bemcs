@@ -46,11 +46,6 @@ They give the same solution. The reduced form is smaller and better conditioned.
   middle element);
 - in the general form, the continuity rows.
 
-Traction rows ("t", "t_local") and interface rows are imposed as means over each element (the defaults
-`t_rows="mean"`, `h_rows="mean"`), so a prescribed traction `bc_value` is the element-mean traction: exact for a
-piecewise-constant load; for a smooth load, centre values are second-order accurate and element means are better.
-With gravity the restoring term of these rows is averaged over the same points.
-
 ### Where conditions are sampled
 
 Each condition row evaluates the kernels at its collocation point. Some quantities jump across an element:
