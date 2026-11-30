@@ -243,9 +243,9 @@ def test_collocation_point_on_another_crack_degrades_conditioning():
     _, cond_bad = _crack_through_collocation(8, 0.44 * 8 / 7)
     assert cond_ok < 1e3  # measured 50
     assert cond_bad > 1e6 * cond_ok  # measured 4e10
-    # all-mean rows do not sample the crossing point alone: no degradation (the default "mean" averages only near
-    # nodes of the mesh; a crossing of two cracks is no node, so this row stays a point row)
-    _, cond_mean = _crack_through_collocation(8, 0.44 * 8 / 7, t_rows="all")  # every row a mean
+    # element-mean rows (the default near singular points, crossings inside elements included) do not sample the
+    # crossing point alone: no degradation
+    _, cond_mean = _crack_through_collocation(8, 0.44 * 8 / 7, t_rows="mean")  # the crossing is a singular point
     assert cond_mean < 1e3
 
 

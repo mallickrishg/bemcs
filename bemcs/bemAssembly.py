@@ -4996,6 +4996,7 @@ def _near_singular_nodes(els, owners, reach, extra=None):
     owners = np.asarray(owners, int)
     if extra is not None and len(extra):
         sing += [tuple(p) for p in np.asarray(extra, float).reshape(-1, 2)]
+    sing += [tuple(p) for p in _element_intersections(els)]
     if not len(sing) or not len(owners):
         return np.zeros(len(owners), bool)
     S = np.array(sing, float)
@@ -5006,6 +5007,35 @@ def _near_singular_nodes(els, owners, reach, extra=None):
         Sk = S[k: k + 512]
         d = np.minimum(d, np.hypot(Sk[:, 0][None] - xc[:, None], Sk[:, 1][None] - yc[:, None]).min(axis=1))
     return d < (reach + 0.5) * L * (1 + 1e-9)
+
+
+def _element_intersections(els, chunk=256, tol=1e-9):
+    """Points where two elements meet other than at a shared node: crossings inside both elements, and a node lying
+    inside another element (a T without a shared node). (k, 2) array."""
+    x1, y1, x2, y2 = (np.asarray(v, float) for v in (els.x1, els.y1, els.x2, els.y2))
+    n = len(x1)
+    dx, dy = x2 - x1, y2 - y1
+    out = []
+    for a in range(0, n, chunk):
+        i = np.arange(a, min(a + chunk, n))[:, None]
+        rx, ry = dx[i], dy[i]
+        den = rx * dy[None] - ry * dx[None]  # (chunk, n)
+        qx, qy = x1[None] - x1[i], y1[None] - y1[i]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (qx * dy[None] - qy * dx[None]) / den  # along i
+            u = (qx * ry - qy * rx) / den  # along j
+        ok = (np.abs(den) > 1e-14 * (np.hypot(rx, ry) * np.hypot(dx, dy)[None])) & (t > -tol) & (t < 1 + tol) \
+            & (u > -tol) & (u < 1 + tol)
+        # not at a shared node: the intersection must be inside at least one of the two (not both at endpoints)
+        end_i = (t < tol) | (t > 1 - tol)
+        end_j = (u < tol) | (u > 1 - tol)
+        ok &= ~(end_i & end_j)
+        ok &= np.arange(n)[None] > i  # each pair once
+        ii, jj = np.nonzero(ok)
+        if len(ii):
+            ti = t[ii, jj]
+            out.append(np.c_[x1[i[ii, 0]] + ti * dx[i[ii, 0]], y1[i[ii, 0]] + ti * dy[i[ii, 0]]])
+    return np.vstack(out) if out else np.zeros((0, 2))
 
 
 def _element_mean_points(rec, sel, els, colloc, offset, nx, ny):
