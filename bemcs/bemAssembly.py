@@ -4450,8 +4450,11 @@ class GravityGeometryWarning(UserWarning):
 
 class GravityInstabilityWarning(GravityGeometryWarning):
     """A density surface with the denser material above it (flat: over the -y side; circular: outside): an
-    inverted density step, Rayleigh-Taylor unstable. Elastic solves are fine, but once a viscous region next to
-    it relaxes the step overturns: a viscoelastic operator grows there, and that growth is physical."""
+    inverted density step, potentially Rayleigh-Taylor unstable. Elastic solves are fine. When the material on
+    both sides can flow, the step overturns once it relaxes, and a viscoelastic operator grows there; that growth
+    is physical. An elastic layer above can hold the step at the wavelengths a bounded mesh allows (a dense
+    elastic lid over a Maxwell layer in a closed tank has no growing mode): `check_stability` /
+    `np.linalg.eigvals(operator.A)` says which."""
 
 
 def _warn_inverted_density(mesh, gravity, stacklevel):
@@ -4466,8 +4469,9 @@ def _warn_inverted_density(mesh, gravity, stacklevel):
     bad = np.flatnonzero(free & (np.abs(ne) > 0.2) & (up > low * (1 + 1e-9) + 1e-300))
     if len(bad):
         warnings.warn(f"density surface element(s) {bad[:10].tolist()}{' ...' if len(bad) > 10 else ''} have the "
-                      "denser material above them (inverted density): Rayleigh-Taylor unstable. Elastic responses "
-                      "are fine, but a viscoelastic operator grows there once the viscous material relaxes; that "
+                      "denser material above them (inverted density): potentially Rayleigh-Taylor unstable. Elastic "
+                      "responses are fine. Once the viscous material relaxes, a viscoelastic operator grows there "
+                      "unless an elastic layer above holds the step (the operator's eigenvalues say which); such "
                       "growth is physical.", GravityInstabilityWarning, stacklevel=stacklevel + 1)
     return bool(len(bad))
 

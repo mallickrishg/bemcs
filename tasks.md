@@ -44,10 +44,20 @@ At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
   - **Passing (testing session's matrix):** elastic-over-viscous cases with Δρ = 0.5, 0.05 and an elastic dense
     lid, order about 1, ≤ 1 %; the ring with core ρ = 2 and self-gravity, 1.6 / 0.9 / 0.5 %; fault C across a ρ
     jump.
-  - **Not yet re-run after the fix:** the 20°-dipping interface (`GravityGeometryWarning` does not fire at 20°,
-    which needs a decision), Burgers, and a small-Δρ ring.
-  - **Open.** `GravityInstabilityWarning` fires for an *elastic* dense lid over a Maxwell layer and says the
-    layout "grows". That layout has no positive root, so the warning overstates it.
+  - **Re-run after the fix:**
+    - Burgers (μ_K = 1, η_K = 0.1): elastic lid 0.40 / 0.22 %, two Burgers layers 0.13 / 0.07 % (h = 0.2 / 0.1).
+    - The 20°-dipping interface is stable and self-converges. `GravityGeometryWarning` fires only above 30° by
+      design.
+    - Small-Δρ ring (core 1.05): 3.1 / 1.7 / 0.9 % (N = 64 / 128 / 256), order about 0.85; weak buoyancy
+      exposes the stiff-ring error.
+  - `GravityInstabilityWarning` is reworded to "potentially unstable ... unless an elastic layer above holds the
+    step". A dense elastic lid over Maxwell in a closed tank has no growing mode.
+- **Baseline for the quadratic-forces comparison**: `BASELINE.md` in side-session notes
+  `local_1c438518…/baseline_main_0ee4a24/` (trapezoids on 0ee4a24: bias, inclusion, elastic lid × μ2 × ν × h,
+  G4 pole, W = 30 tank, density cases), with `run_baseline.sh` to produce the "after" column.
+- **Interface–wall junctions** (user, 2026-11-30): extend the one-ring hats to mixed junctions. Where a force
+  chain ends on a slip chain, the slip gradient may jump, coupled to the force end value, so the log-singular
+  stresses cancel. This is part of the quadratic-forces step 2.
 - No gravity, half-space L = 1000 with HMAX = 100 (a flagged mesh): 32 growing modes, against 3 before the case-C
   fix.
 - The lid tank's zero eigenvalue is 2e-9 (was 1e-13).
