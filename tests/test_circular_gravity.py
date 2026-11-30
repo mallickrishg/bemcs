@@ -119,7 +119,7 @@ def _ring(N, n, a=0.6, eta=1.0):
     tc = np.cos(n * np.arctan2(els.y_centers, els.x_centers))
     bv = np.where(s[:, None], np.column_stack([tc * els.x_normals, tc * els.y_normals]), 0.0)
     return bemcs.Mesh(els, labels=np.where(s, "s", "f"), bc_type=[["t", "t"]] * N + [["h", "h"]] * Na, bc_value=bv,
-                      mu_minus=MU, mu_plus=MU, basis={"slip": "hat", "force": "trapezoid"},
+                      mu_minus=MU, mu_plus=MU, basis={"slip": "hat", "force": "hat"},
                       rheology={"eta_minus": np.where(s, np.inf, eta), "eta_plus": np.full(len(s), np.inf)},
                       density={"rho_minus": np.full(len(s), RHO), "rho_plus": np.where(s, 0.0, RHO)})
 

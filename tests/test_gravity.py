@@ -140,7 +140,7 @@ def _tank(W, D, H, rho1, rho2, h, mu1=1.0, mu2=1.0):
     mu_in = np.where(upper, mu1, mu2)
     mesh = bemcs.Mesh(els, labels=np.where(inter, "f", "s"), bc_type=bc.astype(str), bc_value=val,
                       mu_minus=np.where(inter, mu2, mu_in), mu_plus=np.where(inter, mu1, mu_in),
-                      basis={"slip": "hat", "force": "trapezoid"},
+                      basis={"slip": "hat", "force": "hat"},
                       density={"element": [r[0] for r in rows], "side": [r[1] for r in rows], "rho": [r[2] for r in rows]})
     return mesh, k
 
@@ -264,7 +264,7 @@ def test_bare_density_interface_tips_warn():
     y = np.r_[np.zeros(n), np.full(n, -0.5)]
     els = _els(x1, y, x2, y)
     mesh = bemcs.Mesh(els, labels=np.r_[["s"] * n, ["f"] * n], bc_type=[["t", "t"]] * n + [["h", "h"]] * n,
-                      bc_value=np.zeros((2 * n, 2)), mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"},
+                      bc_value=np.zeros((2 * n, 2)), mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "hat"},
                       density={"element": list(range(n)) + list(range(n, 2 * n)) * 2,
                                "side": ["minus"] * n + ["plus"] * n + ["minus"] * n, "rho": [0.3] * (2 * n) + [1.0] * n})
     with pytest.warns(bemcs.GravityGeometryWarning, match="bare tip"):

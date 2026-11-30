@@ -43,11 +43,11 @@ def _lid_tank_fault(place, kind, h, burgers=False):
                   mu_K_plus=np.where(vp, 1.0, np.inf), eta_K_plus=np.where(vp, 0.1, np.inf))
     dens = {"rho_minus": np.ones(N), "rho_plus": np.where(inter | fault, 1.0, 0.0)}
     kw = dict(labels=lab, bc_type=bc.astype(str), bc_value=val, mu_minus=1.0, mu_plus=1.0,
-              basis={"slip": "hat", "force": "trapezoid"}, rheology=rh, density=dens)
+              basis={"slip": "hat", "force": "hat"}, rheology=rh, density=dens)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         m = bemcs.Mesh(els, **kw)
-        return bemcs.Mesh(els, connectivity={"force": m.split_force_trapezoids()}, **kw)
+        return m  # force hats: cut at the crossings by default
 
 
 @pytest.mark.parametrize("burgers", [False, True], ids=["maxwell", "burgers"])

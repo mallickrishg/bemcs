@@ -2105,7 +2105,7 @@ def trapezoid_coefficients(els, connectivity=None, *, geometry, breaks=None, tol
     return T[:, 0, :, 0] if geometry == "antiplane" else T
 
 
-def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=None):
+def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=None, taper_tips=False):
     """Transform T from element-basis DOFs to the requested basis (see tasks.md 7.2). Force hats act on the
     quadratic-force element DOFs (`force_hats.force_hat_coefficients`, breaks: where a chain is cut, e.g. fault
     crossings); the other force bases on the linear ramps."""
@@ -2118,8 +2118,16 @@ def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=Non
     if kind == "force" and basis == "hat":
         if connectivity is not None:
             raise ValueError("force hats follow the mesh topology (one per force element); they take no connectivity")
-        from .force_hats import force_hat_coefficients
-        return force_hat_coefficients(els, geometry=geometry, breaks=breaks)
+        from .force_hats import chain_tips, force_hat_coefficients
+        tips = chain_tips(els)
+        if taper_tips and len(tips):  # Mesh with conditions: taper the tips that are not break points (open ends)
+            b = np.zeros((0, 2)) if breaks is None else np.asarray(breaks, float).reshape(-1, 2)
+            L = 2 * float(np.max(np.asarray(els.half_lengths)))
+            keep = [len(b) == 0 or np.hypot(b[:, 0] - x, b[:, 1] - y).min() >= 1e-9 * L for x, y in tips]
+            tapered = tips[np.asarray(keep, bool)]
+        else:
+            tapered = None
+        return force_hat_coefficients(els, geometry=geometry, breaks=breaks, tapered=tapered)
     if basis == "hat":
         return hat_coefficients(els, connectivity, geometry=geometry)
     if basis == "nodal":
@@ -3372,6 +3380,7 @@ class Mesh:
                 breaks = (self.trapezoid_restart_points()
                           if kind == "force" and self.basis[kind] in ("trapezoid", "hat") else None)
                 self._cache[key] = basis_transform(sub, kind=kind, basis=self.basis[kind], geometry=geometry,
+                                                   taper_tips=kind == "force" and self.bc_type is not None,
                                                    connectivity=conn, breaks=breaks)
         return self._cache[key]
 
@@ -4802,8 +4811,10 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     h_mean = None
     if h_rows not in ("mean", "point"):
         raise ValueError(f"h_rows must be 'mean' or 'point', got {h_rows!r}")
-    if (h_rows == "mean" and _row_type is None and "force" in mesh.kinds and mesh.basis["force"] in _QUADRATIC_FORCE
-            and len(colloc)):
+    # with _row_type="t" (the traction states of `ViscoelasticOperator`) the interface points read the same element
+    # mean, so the states and the interface rows agree
+    if (h_rows == "mean" and _row_type in (None, "t") and "force" in mesh.kinds
+            and mesh.basis["force"] in _QUADRATIC_FORCE and len(colloc)):
         ih = np.flatnonzero((rec["kind"] == "force") & (mesh.bc_type[colloc] == "h").all(axis=1))
         if len(ih):
             q, wq = mean_rule(H_MEAN_POINTS)
@@ -4982,7 +4993,7 @@ def row_field_values(mesh, rows, field, *, geometry, row_type=None):
         tx, ty = sb[0] * nx + sb[2] * ny, sb[2] * nx + sb[1] * ny
         tg = np.stack((tx, ty), axis=1)
         tl = np.stack((tx * sx + ty * sy, tx * nx + ty * ny), axis=1)
-    if smp.get("h_mean") is not None and row_type is None:  # element-averaged interface rows
+    if smp.get("h_mean") is not None and row_type in (None, "t"):  # element-averaged interface points
         tg = np.array(tg, float)
         tg[smp["h_mean"]["rows"]] = _mean_traction(field, smp["h_mean"], nx, ny, names_s, pe)
     ratio = smp["mu_side"] / smp["mu"]

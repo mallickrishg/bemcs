@@ -58,7 +58,7 @@ def _tank(h, rho_lid, rho_base, lid_viscous, flip=False):
     eta[lo] = np.where(inter, 1.0, eta[lo])
     eta[hi] = np.where(inter, eta_lid, eta[hi])
     return bemcs.Mesh(els, labels=np.where(inter, "f", "s"), bc_type=bc.astype(str), bc_value=val, mu_minus=MU,
-                      mu_plus=MU, basis={"slip": "hat", "force": "trapezoid"},
+                      mu_plus=MU, basis={"slip": "hat", "force": "hat"},
                       rheology={"eta_minus": eta["minus"], "eta_plus": eta["plus"]},
                       density={"rho_minus": rho["minus"], "rho_plus": rho["plus"]})
 

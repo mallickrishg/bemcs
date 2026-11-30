@@ -156,7 +156,7 @@ def test_driven_shell_over_a_maxwell_annulus_moves_at_the_couette_rate():
 # ----------------------------------------------------------------------------
 
 
-def _plate(D, h, L, ends=None, m=4):
+def _plate(D, h, L, ends=None, m=4, force_basis="hat"):
     """The layered geometry (one modulus), a Maxwell half-space below the interface, and optionally end
     elements closing the plate at both ends ('t' free or 'u' clamped)."""
     m0 = layered_mesh(D, h, L=L, lopsided=True)
@@ -175,10 +175,12 @@ def _plate(D, h, L, ends=None, m=4):
     hh = typ == "h"
     kw = dict(labels=np.where(hh, "f", "s"), bc_type=typ,
               bc_value=np.r_[m0.bc_value[:, 0], np.zeros(len(typ) - m0.n_els)], mu_minus=1.0, mu_plus=1.0,
-              basis={"slip": "quadratic", "force": "trapezoid"},  # VE on hats: after the rebase
+              basis={"slip": "quadratic", "force": force_basis},
               rheology={"eta_minus": np.where(hh | below, 1.0, np.inf), "eta_plus": np.where(below, 1.0, np.inf)})
-    mesh = _quiet(bemcs.Mesh, els, **kw)
-    return _quiet(bemcs.Mesh, els, connectivity={"force": mesh.split_force_trapezoids()}, **kw)
+    mesh = _quiet(bemcs.Mesh, els, **kw)  # force hats: cut at the crossings by default
+    if force_basis == "trapezoid":
+        mesh = _quiet(bemcs.Mesh, els, connectivity={"force": mesh.split_force_trapezoids()}, **kw)
+    return mesh
 
 
 @pytest.mark.parametrize("ends, warns", [(None, True), ("t", False), ("u", False)])
@@ -196,8 +198,12 @@ def test_clamped_plate_ends_act_at_leading_order():
     taper linearly to the clamped ends: u(L/2) / u(4) = 0.655, 0.637 and u(3L/4) / u(4) = 0.418, 0.425 for
     L = 30, 60. The end condition changes the answer at leading order at every mesh extent."""
     ratios = []
+    # OPEN (tasks.md section 0, junction family): where the interface ends at a clamped end wall over the viscous
+    # half-space, force hats give a growing mode (rate 0.18-0.22, at any end refinement); trapezoids are stable on
+    # this coarse mesh only (refined ends, h_max = 1 / 0.5: rates 0.023 / 0.077). Kept on trapezoids until the
+    # junction is treated.
     for L in (30.0, 60.0):
-        ve = _quiet(bemcs.ViscoelasticOperator, _plate(1.63, 0.1, L, "u"), geometry="antiplane")
+        ve = _quiet(bemcs.ViscoelasticOperator, _plate(1.63, 0.1, L, "u", force_basis="trapezoid"), geometry="antiplane")
         xs = np.array([4.0, L / 2, 3 * L / 4])
         yo = np.full_like(xs, -1e-9)
         u = ve.elastic_displacement(xs, yo) + ve.relaxed_displacement_change(ve.initial_state(), xs, yo)

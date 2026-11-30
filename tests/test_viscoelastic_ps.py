@@ -45,8 +45,8 @@ def _interior(t, mu_tilde):
 
 
 def _errors(n, rheology, mu_tilde, times):
-    m0 = inclusion_mesh(n, MU_I, force_basis="trapezoid")
-    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "trapezoid"},
+    m0 = inclusion_mesh(n, MU_I)
+    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "hat"},
                       rheology=rheology)
     ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU)
     bg = bemcs.uniform_background(tuple(S_INF), geometry="planestrain", nu=NU, mu_medium=MU_M)
@@ -82,8 +82,8 @@ def test_burgers_inclusion_relaxes_like_the_correspondence_solution():
 
 
 def test_plane_strain_needs_nu():
-    m0 = inclusion_mesh(24, MU_I, force_basis="trapezoid")
-    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "trapezoid"},
+    m0 = inclusion_mesh(24, MU_I)
+    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "hat"},
                       rheology={"eta_minus": 1.0})
     with pytest.raises(ValueError, match="needs nu"):
         bemcs.ViscoelasticOperator(mesh, geometry="planestrain")
@@ -132,7 +132,7 @@ def _viscous_tank(h, H):
     lab, inter = lab[keep], lab[keep] == "f"
     below = np.ones(len(lab), bool) if H == 0 else els.y_centers < -H - 1e-9
     return bemcs.Mesh(els, labels=lab, bc_type=mesh0.bc_type[keep], bc_value=mesh0.bc_value[keep], mu_minus=1.0,
-                      mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"} if inter.any() else {"slip": "hat"},
+                      mu_plus=1.0, basis={"slip": "hat", "force": "hat"} if inter.any() else {"slip": "hat"},
                       rheology={"eta_minus": np.where(inter | below, 1.0, np.inf),
                                 "eta_plus": np.where(below & ~inter, 1.0, np.inf)},
                       density={"rho_minus": np.full(len(lab), RHO), "rho_plus": np.where(inter, RHO, 0.0)})
@@ -296,13 +296,13 @@ def _halfspace_lid(L, h, end_h, H=0.5, alpha=1.2911, ratio=1.08, h_max=2.0, burg
     val = np.zeros((2 * n, 2))
     val[:n, 1] = -np.exp(-(els.x_centers[:n] / alpha) ** 2)
     kw = dict(labels=np.where(inter, "f", "s"), bc_type=[["h", "h"] if f else ["t", "t"] for f in inter],
-              bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"},
+              bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "hat"},
               rheology={"eta_minus": np.where(inter, 1.0, np.inf), "eta_plus": np.full(2 * n, np.inf)},
               density={"rho_minus": np.ones(2 * n), "rho_plus": np.where(inter, 1.0, 0.0)})
     if burgers:
         kw["rheology"].update({"mu_K_minus": np.where(inter, 2.0, np.inf), "eta_K_minus": np.where(inter, 0.5, np.inf)})
     m0 = _quiet(bemcs.Mesh, els, **kw)
-    return _quiet(bemcs.Mesh, els, connectivity={"force": m0.split_force_trapezoids()}, **kw)
+    return m0  # force hats: cut at the crossings by default
 
 
 def test_truncated_lid_over_a_maxwell_half_space_with_gravity():
@@ -369,12 +369,11 @@ def _crossing_tank(h, W=8.0, D=4.0, H=1.0):
     below = (els.y_centers < -H - 1e-9) & ~inter
     kw = dict(labels=lab, bc_type=np.r_[np.asarray(m0.bc_type).reshape(nb, 2), [["s", "s"]] * n_f].astype(str),
               bc_value=np.r_[np.zeros((nb, 2)), np.column_stack([np.cos(0.5 * np.pi * uc) ** 2, 0 * uc])],
-              mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"},
+              mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "hat"},
               rheology={"eta_minus": np.where(inter | below, 1.0, np.inf),
                         "eta_plus": np.where(below & fault, 1.0, np.inf)},
               density={"rho_minus": np.ones(len(lab)), "rho_plus": np.where(inter | fault, 1.0, 0.0)})
-    conn = _quiet(bemcs.Mesh, els, **kw).split_force_trapezoids()
-    return _quiet(bemcs.Mesh, els, connectivity={"force": conn}, **kw)
+    return _quiet(bemcs.Mesh, els, **kw)  # force hats: cut at the crossings by default
 
 
 def test_fault_crossing_the_lid_base_is_stable():

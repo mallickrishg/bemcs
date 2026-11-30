@@ -77,9 +77,10 @@ def _blossom_row(knots_pairs, at):
     return np.linalg.solve(M.T, r)  # a^T M = r^T
 
 
-def segment_spline_values(lengths, closed):
+def segment_spline_values(lengths, closed, free=(True, True)):
     """Node values of the hats of one segment: V (n, 3, n) = value of hat p at node j (s = start, mid, end of the
-    element along the walk) of element k, before normalization; plus the hats' values at their own centres."""
+    element along the walk) of element k, before normalization. free = (start, end) of an open segment: a free end
+    folds its tip B-spline into the hats (any value there); a tapered end drops it (F = 0 at the tip)."""
     lengths = np.asarray(lengths, float)
     n = len(lengths)
     t = np.r_[0.0, np.cumsum(lengths)]
@@ -108,16 +109,21 @@ def segment_spline_values(lengths, closed):
     hats = vals[:, :, 1:-1].copy()  # B-splines 1 .. n: the hat of element k is B-spline k + 1
     a0 = _blossom_row(pairs[1: deg + 2], t[0])  # tip at t0 from hats 0 .. deg
     a1 = _blossom_row(pairs[n - deg: n + 1], t[-1])  # tip at t_n from hats n - 1 - deg .. n - 1
-    for q, a in enumerate(a0):
-        hats[:, :, q] += a * vals[:, :, 0]
-    for q, a in enumerate(a1):
-        hats[:, :, n - 1 - deg + q] += a * vals[:, :, -1]
+    if free[0]:
+        for q, a in enumerate(a0):
+            hats[:, :, q] += a * vals[:, :, 0]
+    if free[1]:
+        for q, a in enumerate(a1):
+            hats[:, :, n - 1 - deg + q] += a * vals[:, :, -1]
     return hats
 
 
-def force_hat_coefficients(els, *, geometry, breaks=None, tol=1e-9):
+def force_hat_coefficients(els, *, geometry, breaks=None, tapered=None, tol=1e-9):
     """Transform from quadratic-force element DOFs (node values at x1, midpoint, x2 of every element) to force hats,
-    one per element, in element order. Returns (3 n, n) in antiplane and (3 n, 2, n, 2) [dof, local direction of the
+    one per element, in element order. Chain ends are free, except chain tips listed in `tapered` ((k, 2)
+    points), where F = 0 (`Mesh` tapers the tips that are not break points: an interface ending on a clamped
+    boundary or at a truncation, as the trapezoids did; a free value there gave a growing mode in the
+    viscoelastic operator of a plate with clamped ends). Returns (3 n, n) in antiplane and (3 n, 2, n, 2) [dof, local direction of the
     dof's element, hat, local direction of the hat's element] in plane strain."""
     from .bemAssembly import _chains
     n_els = len(els.x_centers)
@@ -128,13 +134,19 @@ def force_hat_coefficients(els, *, geometry, breaks=None, tol=1e-9):
     def is_break(p):
         return len(breaks) > 0 and np.hypot(breaks[:, 0] - p[0], breaks[:, 1] - p[1]).min() < tol * L_max
 
+    tapered = np.zeros((0, 2)) if tapered is None else np.asarray(tapered, float).reshape(-1, 2)
+
+    def is_tapered(p):
+        return len(tapered) > 0 and np.hypot(tapered[:, 0] - p[0], tapered[:, 1] - p[1]).min() < tol * L_max
+
     T = np.zeros((3 * n_els, pe, n_els, pe))
     R = np.asarray(els.rot_mats)
     for chain, closed in _chains(els):
         for seg, seg_closed in _split(els, list(chain), closed, is_break):
-            _, fwd = _walk(els, seg, seg_closed)
+            nodes, fwd = _walk(els, seg, seg_closed)
             lengths = [2 * float(els.half_lengths[e]) for e in seg]
-            V = segment_spline_values(lengths, seg_closed)  # (element k, walk node j, hat p)
+            free = (True, True) if seg_closed else (not is_tapered(nodes[0]), not is_tapered(nodes[-1]))
+            V = segment_spline_values(lengths, seg_closed, free)  # (element k, walk node j, hat p)
             for p, ep in enumerate(seg):
                 scale = 1.0 / V[p, 1, p]  # unit value at the hat's own centre
                 for k in np.flatnonzero(np.abs(V[:, :, p]).max(axis=1) > 0):
@@ -159,3 +171,12 @@ def force_node_matrix_quadratic(els, *, geometry, reference="global"):
         Uv = np.asarray(els.rot_mats[e]) if reference == "global" else np.eye(2)
         M[6 * e: 6 * e + 6, 6 * e: 6 * e + 6] = np.kron(np.eye(3), Uv)
     return M
+
+
+def chain_tips(els):
+    """End points used by one element only ((k, 2)): the tips of the force chains."""
+    count = {}
+    for e in range(len(els.x_centers)):
+        for p in ((float(els.x1[e]), float(els.y1[e])), (float(els.x2[e]), float(els.y2[e]))):
+            count[p] = count.get(p, 0) + 1
+    return np.array([p for p, c in count.items() if c == 1], float).reshape(-1, 2)

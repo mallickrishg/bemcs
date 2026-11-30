@@ -60,6 +60,13 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
     mu2 = 0.01 / 1e-3 and nu = 0 / 0.25 / 0.45; the wall-cut load (exact 0, now 0.065 at h = 0.1); edge-matrix E9
     at h = 0.2 (one spurious growing mode, +1.8e-4, at a middle interface-roller junction).
 - The homogeneous tank itself is first order (0.55 / 0.37 / 0.25 %), from its corners; not contrast-amplified.
+- **OPEN (junction family, VE): clamped plate ends.** `test_driven.test_clamped_plate_ends_act_at_leading_order`
+  (antiplane plate over a Maxwell half-space, interface ending where a clamped end wall's open slip tip is): force
+  hats give a growing mode, rate 0.18-0.22 at every end refinement (h_max 5 / 2 / 1 / 0.5), point or mean rows,
+  free or tapered force tip. Trapezoids are stable only on the coarse test mesh (h_max = 1 / 0.5: 0.023 / 0.077).
+  The test stays on trapezoids until the junction is treated.
+- Free-end rule revised: free at `trapezoid_restart_points` (traction/roller surfaces, junctions, crossings), tapered
+  (F = 0) at other tips (clamped boundaries, truncations), as the trapezoids were.
 
 **Why (diagnosis in `viscoelastic_theory.md` §3.5b "Open").** At a stiff/soft interface the error is O(h) times the
 contrast, from two sources:
