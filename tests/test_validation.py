@@ -63,9 +63,11 @@ def test_high_contrast_limits_match_rigid_and_free_boundaries(geometry, limit, r
     coarse = _limit_mismatch(geometry, ratio, 200)  # h = 0.1
     fine = _limit_mismatch(geometry, ratio, 400)  # h = 0.05
     # measured with force hats (h = 0.2 / 0.1 / 0.05): plane strain rigid 6.7e-4 / 6.6e-4 / 6.5e-4, free
-    # 5.8e-3 / 5.7e-3 / 5.7e-3; antiplane rigid 5.2e-4 / 5.1e-4 / 5.0e-4, free 4.2e-3 / 3.9e-3 / 3.9e-3: an
-    # h-independent floor (finite contrast, truncated ends), already reached at h = 0.2. Trapezoids were first
-    # order above it (plane strain rigid 5.0e-3 -> 2.5e-3, free 7.3e-2 -> 3.1e-2).
+    # 5.8e-3 / 5.7e-3 / 5.7e-3; antiplane rigid 5.2e-4 / 5.1e-4 / 5.0e-4, free 4.2e-3 / 3.9e-3 / 3.9e-3: a floor
+    # that moves with neither h, the extent L nor the contrast (only weakly with the fault refinement): the two
+    # "limit" problems differ as models (a 'u'/'t' segment in a full space vs a one-sided rigid/free half-space).
+    # Trapezoids were first order above it (plane strain rigid 5.0e-3 -> 2.5e-3, free 7.3e-2 -> 3.1e-2). With
+    # force hats this test no longer checks force-basis convergence, only the limits.
     assert fine < (1e-2 if geometry == "planestrain" else 6e-3)
     assert fine < 1.05 * coarse
 
