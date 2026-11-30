@@ -219,6 +219,8 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 raise NotImplementedError(f"traction element(s) {cracks[:10].tolist()} have viscous material and density "
                                           "on both sides (cracks inside viscous material): not implemented; faults with "
                                           "prescribed slip are")
+        from .viscoelastic import _warn_clamped_force_tips
+        _warn_clamped_force_tips(mesh, stacklevel=3)
         from .domain import viscous_tips
         tips = viscous_tips(mesh, mesh.domain(geometry=geometry, side=side), include_boundaries=True)
         if tips:

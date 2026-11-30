@@ -97,6 +97,45 @@ class TruncatedPlateWarning(UserWarning):
     plate ends with elements that carry a condition ('u', 't', or a driven body), or close the domain."""
 
 
+class ClampedTipWarning(UserWarning):
+    """An interface (force chain) ends exactly on the open tip of a clamped ('u' / 'u_local') boundary chain inside a
+    viscoelastic mesh. Such a tip is crack-like, which the clamped slip hats cannot represent, and the interface's
+    free force end puts a log-singular traction on the same node: the operator can have a spurious growing mode
+    (antiplane plate over a Maxwell half-space with clamped ends: rate 0.19 with force hats, at every refinement;
+    tasks.md section 0). End the interface one element short of the clamped boundary, or carry the boundary on
+    through the material."""
+
+
+def _clamped_force_tips(mesh):
+    """Points where a force chain tip coincides with an open tip of a slip chain whose element has a 'u' / 'u_local'
+    condition."""
+    if "force" not in mesh.kinds or "slip" not in mesh.kinds or mesh.bc_type is None:
+        return []
+    els = mesh.els
+
+    def tips(idx):
+        count = {}
+        for e in idx:
+            for q in ((float(els.x1[e]), float(els.y1[e])), (float(els.x2[e]), float(els.y2[e]))):
+                count.setdefault(q, []).append(int(e))
+        return {q: es for q, es in count.items() if len(es) == 1}
+    f_tips = tips(mesh.elements("force"))
+    s_tips = tips(mesh.elements("slip"))
+    return [q for q in f_tips if q in s_tips and np.isin(mesh.bc_type[s_tips[q][0]], ("u", "u_local")).any()]
+
+
+def _warn_clamped_force_tips(mesh, stacklevel):
+    pts = _clamped_force_tips(mesh)
+    if pts:
+        shown = ", ".join(f"({x:.4g}, {y:.4g})" for x, y in pts[:4])
+        warnings.warn(
+            f"interface(s) end exactly on the open tip of a clamped ('u') boundary at {shown}"
+            f"{' ...' if len(pts) > 4 else ''}: the operator can have a spurious growing mode there (the clamped tip is "
+            "crack-like and the interface's free force end is log-singular on the same node). End the interface one "
+            "element short of the clamped boundary, or carry the boundary on through the material.",
+            ClampedTipWarning, stacklevel=stacklevel)
+
+
 class ViscoelasticOperator:
     """Rate-form viscoelastic state-space model of a mesh (antiplane strain).
 
@@ -158,6 +197,7 @@ class ViscoelasticOperator:
                 "without decay (note 5.7), so these ends act as boundary conditions at leading order, not as a "
                 "1/L error. Close the plate ends with elements carrying a condition ('u', 't', or a driven body), "
                 "or close the domain.", TruncatedPlateWarning, stacklevel=2)
+        _warn_clamped_force_tips(mesh, stacklevel=3)
         self.mu0 = _ba._reference_mu(mu, None)
         kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba)
         M, _, rows = _ba.assemble(mesh, _stacklevel=3, **kw)

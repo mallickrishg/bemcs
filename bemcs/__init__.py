@@ -25,7 +25,7 @@ from .bemcs import (
 )
 
 from . import bemAssembly
-from .viscoelastic import TruncatedPlateWarning, ViscoelasticOperator
+from .viscoelastic import ClampedTipWarning, TruncatedPlateWarning, ViscoelasticOperator
 from .viscoelastic_ps import SpuriousGrowthWarning, ThinLayerResolutionWarning
 from .bemAssembly import (
     Mesh,
@@ -97,6 +97,7 @@ __all__ = [
     "SpuriousGrowthWarning",
     "ThinLayerResolutionWarning",
     "TruncatedPlateWarning",
+    "ClampedTipWarning",
     "OverlapRefinementWarning",
     "HatConnectivityWarning",
     "one_ring_connectivity",

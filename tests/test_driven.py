@@ -210,3 +210,13 @@ def test_clamped_plate_ends_act_at_leading_order():
         ratios.append(u[1:] / u[0])
     np.testing.assert_allclose(ratios[0], ratios[1], atol=0.03)
     assert 0.55 < ratios[1][0] < 0.75 and 0.35 < ratios[1][1] < 0.5
+
+
+@pytest.mark.parametrize("ends, warns", [("u", True), ("t", False)])
+def test_interface_ending_on_a_clamped_tip_warns(ends, warns):
+    """An interface ending exactly on the open tip of a clamped end wall (inside the Maxwell half-space): the
+    operator can grow there (force hats: 0.19 at every refinement; tasks.md section 0), so it warns."""
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        bemcs.ViscoelasticOperator(_plate(1.63, 0.1, 10.0, ends), geometry="antiplane")
+    assert any(issubclass(w.category, bemcs.ClampedTipWarning) for w in rec) == warns
