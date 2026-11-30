@@ -22,7 +22,9 @@ every chain end is free. The interface condition is imposed as a mean over each 
 {doc}`mesh_input`).
 
 **Known limitation.** Where an interface ends on a boundary (for example a layer interface meeting a wall), the
-error is first order in h and grows with the modulus contrast; grade the elements toward that junction. With a
+error is first order in h and grows with the modulus contrast. Grade the elements moderately toward that junction:
+end elements of about h/4 cut a 100:1 lid's error from 6.7 % to 1.4 % (h = 0.1); much finer grading (h/16)
+over-corrects. With a
 viscoelastic region under an interface that ends on a clamped wall, the operator can have a spurious growing mode.
 
 ## What is solved

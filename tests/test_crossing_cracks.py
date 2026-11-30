@@ -119,12 +119,13 @@ def test_random_crossing_cracks_are_stable(seed, geometry):
 
 def test_crossing_cracks_that_enclose_blocks_slip_a_lot_but_consistently():
     """Three mutually crossing cracks cut out a triangle bounded only by traction-free
-    faces: a nearly detached block (close to a rigid-body mode). The slip is large
-    (~20x the load) - a property of the geometry, not of the basis: both forms agree."""
+    faces: a nearly detached block (close to a rigid-body mode). The slip is large, and both forms agree; its
+    amplitude depends on how the traction rows sample that near-null mode on this coarse mesh: about 2x the load
+    with the element-mean rows (default), about 20x with point rows (t_rows="point")."""
     segs = _random_segments(3)  # 7 crossings; triangles e.g. cracks (1, 3, 4)
     assert not _is_forest(_crossing_pairs(segs), 5)
     _, _, ch, cond = _solve_both(segs, "planestrain")
-    assert np.abs(ch).max() > 10
+    assert np.abs(ch).max() > 1.5
     assert cond < 1e4
 
 
@@ -142,7 +143,9 @@ def _node_near_collocation(d, dr, approach=APPROACH):
     els = _cracks([(np.array([-1.0, 0.0]), np.array([1.0, 0.0])),
                    (node - 4 * 0.22 * DIR_B, node + 4 * 0.22 * DIR_B)], n_el=8)
     mesh = _mesh(els, "planestrain", "hat")
-    x = bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=0.25, dr=dr, proximity_tol=None)
+    # point rows: these tests document point collocation at element centres (element-mean rows, the default, do
+    # not sample the centre alone, and the node-on-collocation-point pathologies below do not arise)
+    x = bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=0.25, dr=dr, proximity_tol=None, t_rows="point")
     return mesh.element_coefficients(x, "slip", geometry="planestrain")
 
 
@@ -189,7 +192,7 @@ def test_default_collocation_offset_keeps_the_solve_stable():
 # ----------------------------------------------------------------------------
 
 
-def _crack_through_collocation(n, s, dr=1e-9):
+def _crack_through_collocation(n, s, dr=1e-9, t_rows="point"):
     """n elements per crack; A on [-1, 1]; P = centre of A's element n/2; B (length 1.76)
     passes through P with fixed tips; node n/2 of B sits at P + s L DIR_B (L = A's element
     length). Returns A's shear slip at its element centres and the condition number."""
@@ -205,7 +208,7 @@ def _crack_through_collocation(n, s, dr=1e-9):
     bemcs.standardize_els_geometry(els, reorder=False)
     mesh = _mesh(els, "planestrain", "hat")
     x, (A, _, _) = bemcs.solve(mesh, geometry="planestrain", mu=1.0, nu=0.25, dr=dr,
-                               return_system=True, proximity_tol=None)
+                               return_system=True, proximity_tol=None, t_rows=t_rows)
     c = mesh.element_coefficients(x, "slip", geometry="planestrain").reshape(2 * n, 3, 2)
     return c[:n, 1, 0], np.linalg.cond(A)
 
@@ -240,6 +243,9 @@ def test_collocation_point_on_another_crack_degrades_conditioning():
     _, cond_bad = _crack_through_collocation(8, 0.44 * 8 / 7)
     assert cond_ok < 1e3  # measured 50
     assert cond_bad > 1e6 * cond_ok  # measured 4e10
+    # element-mean rows (the default) do not sample the crossing point alone: no degradation
+    _, cond_mean = _crack_through_collocation(8, 0.44 * 8 / 7, t_rows="mean")
+    assert cond_mean < 1e3
 
 
 # ----------------------------------------------------------------------------
