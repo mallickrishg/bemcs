@@ -488,3 +488,92 @@ def test_solved_slip_and_force_interfaces_stay_second_order_on_uneven_meshes(kin
         ref = circular_inclusion_planestrain(X, Y, INCLUSION_A, INCLUSION_STRESS, INCLUSION_MU_M, 4.0, INCLUSION_NU)
         e_inc.append(max(np.abs(fi[k] - ref[2 + i]).max() for i, k in enumerate(("sxx", "syy", "sxy"))))
     assert e_disk[0] > 3.2 * e_disk[1] and e_inc[0] > 3.2 * e_inc[1]
+
+
+# ----------------------------------------------------------------------------
+# triple junctions: rigid blocks (notes/curved_faults_theory.md C.8)
+# ----------------------------------------------------------------------------
+
+OMEGA = (0.3, -0.5, 0.8)  # rotation rates of the three blocks; outside fixed
+
+
+def _three_blocks(m, curved, uneven, seed=4):
+    """Disk-like region split into three blocks by branches from the centre to the boundary, all prescribed slip
+    equal to the jump of the blocks' rigid rotations (outside fixed): exact stress zero everywhere. Straight:
+    triangle with radii (the teammate's case); curved: unit circle with spiral branches theta = theta_k + 0.6 r^2.
+    m elements per branch (3 m per boundary arc), uneven: random lengths (ratio up to 3)."""
+    rng = np.random.default_rng(seed)
+
+    def split(k):
+        w = rng.uniform(1, 3, k) if uneven else np.ones(k)
+        return np.r_[0, np.cumsum(w)] / w.sum()
+    th0 = np.radians([90.0, 210.0, 330.0])
+    segs = []
+    for k in range(3):
+        r = split(m)
+        if curved:
+            th = th0[k] + 0.6 * r**2
+            P = np.c_[r * np.cos(th), r * np.sin(th)]
+        else:
+            P = np.outer(r, [np.cos(th0[k]), np.sin(th0[k])])
+        segs.append(P[::-1] if k == 0 else P)  # one branch into the centre: 1 ends, 2 start (label_nodes)
+    for k in range(3):  # boundary pieces between branch ends, clockwise (outward normals)
+        a, b = th0[k] + 0.6 * curved, th0[k - 1] + 0.6 * curved - (2 * np.pi if k == 0 else 0)
+        if curved:
+            th = a + (b - a) * split(3 * m)
+            P = np.c_[np.cos(th), np.sin(th)]
+        else:
+            A_, B_ = np.r_[np.cos(th0[k]), np.sin(th0[k])], np.r_[np.cos(th0[k - 1]), np.sin(th0[k - 1])]
+            P = A_ + np.outer(split(3 * m), B_ - A_)
+        P[0] = segs[k][-1] if k else segs[0][0]  # the branch ends, bit for bit (the nodes must coincide)
+        P[-1] = segs[k - 1][-1] if (k - 1) % 3 else segs[0][0]
+        segs.append(P)
+    E = np.vstack([np.c_[P[:-1], P[1:]] for P in segs])
+    E[np.abs(E) < 1e-14] = 0.0
+    els = bemcs.initialize_els()
+    els.x1, els.y1, els.x2, els.y2 = E[:, 0], E[:, 1], E[:, 2], E[:, 3]
+    bemcs.standardize_els_geometry(els, reorder=False)
+
+    from matplotlib.path import Path
+    out = [segs[0][::-1]] + segs[1:3]  # branches from the centre outward
+    # block k: out along branch k, the boundary from branch k to branch k + 1 (piece k + 1 reversed), back along k + 1
+    blocks = [Path(np.r_[out[k], segs[3 + (k + 1) % 3][::-1][1:], out[(k + 1) % 3][::-1][1:]]) for k in range(3)]
+
+    def block(p):  # the polygon's own blocks (chords, not the smooth curves)
+        for k, path in enumerate(blocks):
+            if path.contains_point(p):
+                return k
+        return None
+
+    def u(p, side):  # rigid displacement at p of the block found just off p
+        b = block(side)
+        return np.zeros(2) if b is None else OMEGA[b] * np.r_[-p[1], p[0]]
+    n = len(els.x1)
+    val = np.zeros((n, 2))
+    for e in range(n):
+        c = np.r_[els.x_centers[e], els.y_centers[e]]
+        nv, tv = np.r_[els.x_normals[e], els.y_normals[e]], np.r_[els.x_shears[e], els.y_shears[e]]
+        s = u(c, c + 1e-7 * nv) - u(c, c - 1e-7 * nv)
+        val[e] = s @ tv, s @ nv
+    return els, val
+
+
+@pytest.mark.parametrize("curved, uneven", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("basis", ["quadratic", "hat"])
+def test_rigid_blocks_meeting_at_junctions_are_stress_free(curved, uneven, basis):
+    """Three blocks rotating rigidly at different rates (outside fixed), separated by straight or curved branches
+    meeting at four triple junctions: zero stress. New junction rows (no stretch along any branch, rotation jumps
+    that close): round-off. The former Jacobian rows (slip_gradient_frame="global"), triangle with straight
+    branches: 0.58, 0.42, 0.25, 0.077 at m = 2, 4, 8, 16 (first order, largest at the junctions)."""
+    els, val = _three_blocks(8, curved, uneven)
+    n = len(els.x1)
+    P = np.array([[0.0, 0.3], [-0.3, -0.15], [0.3, -0.15], [0.03, 0.05], [0.0, 0.9], [0.5, 0.4], [0.0, 1.3]])
+    out = {}
+    for frame in ("auto", "global"):
+        mesh = bemcs.Mesh(els, bc_type=np.full((n, 2), "s"), bc_value=val, mu_minus=1.0, mu_plus=1.0,
+                          basis={"slip": basis}, slip_gradient_frame=frame)
+        x = _quiet(bemcs.solve, mesh, geometry="planestrain", nu=NU)
+        f = bemcs.evaluate_fields(mesh, x, P[:, 0], P[:, 1], geometry="planestrain", nu=NU)
+        out[frame] = np.sqrt(f["sxx"]**2 + f["syy"]**2 + 2 * f["sxy"]**2).max()
+    assert out["auto"] < 1e-9
+    assert out["global"] > 1e-2

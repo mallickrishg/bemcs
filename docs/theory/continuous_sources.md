@@ -32,7 +32,9 @@ elements.
   gives the consistent values, and `solve` warns (`IrregularCurvedFaultWarning`).
 - **Open nodes (tips):** slip and slip gradient are zero (clamped).
 - **Triple junctions:** slip is conserved (the slip vector entering the junction equals the sum leaving it) and the
-  slip gradients satisfy compatibility conditions.
+  slip gradients satisfy compatibility conditions. Where three prescribed-slip branches meet, the conditions are
+  that no branch stretches at the junction and the rotation jumps close, so blocks rotating rigidly are represented
+  exactly. Other junctions, such as a fault meeting a free surface, keep the former Jacobian form.
 
 ## General and reduced forms (slip)
 

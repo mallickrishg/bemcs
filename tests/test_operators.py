@@ -133,8 +133,10 @@ def test_slip_continuity_matches_construct_smoothoperator(els_curved, els_triple
 
 @pytest.mark.parametrize("which", ["curved", "triple"])
 def test_local_frame_rows_are_jumps_of_the_local_slip_gradient(els_curved, els_triple, which):
-    """gradient_frame="local": the same rows as "global" except at two-element nodes, where the gradient rows are
-    the jump of each element's own (t, n) slip gradient, from the reference node matrices (reference="local")."""
+    """gradient_frame="local": the same rows as "global" except the gradient rows. At two-element nodes they are the
+    jump of each element's own (t, n) slip gradient; at a triple junction they are the stretch g.t of each branch
+    and the signed sum of the rotations g.n (notes/curved_faults_theory.md C.8); both from the reference node
+    matrices (reference="local")."""
     els = els_curved if which == "curved" else els_triple
     n = len(els.x1)
     A_g, info = GF.continuity_rows(els, kind="slip", geometry="planestrain", gradient_frame="global")
@@ -142,7 +144,8 @@ def test_local_frame_rows_are_jumps_of_the_local_slip_gradient(els_curved, els_t
     for key in ("node_type", "quantity", "node"):
         np.testing.assert_array_equal(info[key], info_l[key])
     swapped = (info["node_type"] == "overlap") & (info["quantity"] == "gradient")
-    np.testing.assert_array_equal(A_l[~swapped], A_g[~swapped])
+    junction = (info["node_type"] == "triple") & (info["quantity"] == "gradient")
+    np.testing.assert_array_equal(A_l[~(swapped | junction)], A_g[~(swapped | junction)])
     _, grad_loc = refops.get_matrices_slip_slip_gradient(els, reference="local")
     grad_loc = grad_loc[:, _old_to_new_columns(n)]
     c = np.random.default_rng(1).standard_normal(6 * n)
@@ -151,6 +154,13 @@ def test_local_frame_rows_are_jumps_of_the_local_slip_gradient(els_curved, els_t
     jumps = np.concatenate([g[abs(a)] - g[abs(b)] for a, b in overlap])
     got = A_l[swapped] @ c
     np.testing.assert_allclose(np.abs(got), np.abs(jumps), atol=1e-12)
+    _, _, triple = core.label_nodes(els, verbose=False)
+    want = []
+    for ids in triple:
+        ids = np.asarray(ids)
+        nodes, sg = np.abs(ids), np.where(ids < 0, -1.0, 1.0)
+        want += [g[n, 0] for n in nodes] + [sum(s_ * g[n, 1] for s_, n in zip(sg, nodes))]
+    np.testing.assert_allclose(A_l[junction] @ c, want, atol=1e-12)
     assert np.abs(A_l[swapped] - A_g[swapped]).max() > 1e-3  # a curved chain: the frames differ
 
 

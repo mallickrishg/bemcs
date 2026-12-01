@@ -87,7 +87,8 @@ Measured, Mexican hat with $V = 1 + 0.5e^{-x^2}$, flank $x = 0.6$, $h = 0.1, 0.0
 | two-element node on a resolved curve between two prescribed-slip elements (bc "s") | **local** | the rows alone decide how the given slip is represented; local passes the rigid-motion patch test, and shear becomes second order |
 | isolated corner (`slip_gradient_corners`: kink > 5° and > 2x each neighbouring kink) | global (as before) | at a real corner $\nabla\mathbf u$ has 4 free components and the 2 gradient rows are wrong in either frame. Tank with 90° corners, elastic: local is 3-8x better at $\nu = 0.25$ and 5x worse at $\nu = 0.45$; keep the former rows |
 | node of a solved-slip element (free surface "t", crack "t_local", wall "u") | global (as before) | the boundary rows decide the slip, and the element-mean traction rows (`t_rows="mean"`) are already second order there. Elastic disk vs Michell, local: N = 64/128/256 1.42 / 1.16 / 1.07x the error (both second order); arc crack: unchanged |
-| triple junction, open node (tip) | unchanged (Jacobian rows, clamped tips) | see C.6 |
+| triple junction of three prescribed-slip branches | rotation rows (C.8) | the former Jacobian rows exclude rigid block rotations |
+| other triple junctions (e.g. a fault meeting a free surface), open node (tip) | unchanged (Jacobian rows, clamped tips) | solved slip, as above |
 | straight run | either (identical) | |
 
 A regular polygon has no corners (all angles equal), so a closed circular fault is local everywhere. A 30° bend
@@ -112,12 +113,14 @@ exactly the pre-2026-12 behaviour; the option is on `Mesh`, `continuity_rows`, `
 
 ## C.6 Not changed / open
 
-- **Triple junctions**: the Jacobian-form rows ($\sum_i \pm\, d\mathbf S_i/ds\,\hat{\mathbf t}_i^T = 0$) do not
-  admit a block rotating between two branches, in either frame (`rigid_rows` check: residual 0.78). These rows
-  predate this branch and the element-mean rows act there; deriving rotation-consistent junction rows is open.
+- **Triple junctions with solved slip** (a fault meeting a free surface) keep the Jacobian rows; the rotation
+  argument of C.8 assumes one material on all sides, which a free surface (void outside) is not.
+- **Exactly collinear junctions** (a branch off a straight fault, sharing a node): C.8's rows are still rigid-exact
+  but also forbid an along-fault stretch jump at the node, which a regular field may have there (one extra freedom;
+  four rows are needed to close the system, so one assumption is unavoidable).
 - **The scheme's smooth O(h^2) term** that makes plain values beat consistent ones on smooth meshes (C.7).
 - **Real kinks**: neither frame is consistent at a corner (C.4). A condition that reads $\nabla\mathbf u$ from each
-  side (one-sided, "not-a-knot") might be, but is not derived. Graded meshes remain the remedy (memory: VE corners).
+  side (one-sided, "not-a-knot") might be, but is not derived. Graded meshes remain the remedy.
 - **Force hats** are $C^1$ in global components too, but no line-force direction has an isotropic kink log (a
   point force's $1/r$ stress along $\hat{\mathbf t}$ is not isotropic for any $\mathbf F$). A frame choice cannot
   help there; the element-mean rows of Q.3 are the fix.
@@ -205,7 +208,43 @@ N = 64 / 128 / 256:
 For the free disk, local rows give about the same with a slightly larger constant. The constants follow the
 largest element (graded: $h_{max}$ is 1.75 times the even $h$).
 
-## C.8 Tests and measurements
+## C.8 Triple junctions
+
+A junction of three slip branches has 4 slip-gradient rows. Before this branch they were the Jacobian form
+$\sum_i \pm\,(d\mathbf S_i/ds)\otimes\hat{\mathbf t}_i = 0$ (both frames). Three blocks rotating rigidly at
+different rates (outside fixed, exact stress zero) fail it. Triangle split by three radii, quadratic slip, max
+stress at probes for m = 2 / 4 / 8 / 16 elements per segment: 0.58 / 0.42 / 0.25 / 0.077, largest at the
+junctions (found by the "Non-planar fault in VE inclusion" session). The local-frame overlap rows do not touch it.
+
+**Derivation.** Near a junction in one material, a regular field (bounded gradients) has a gradient $F_k$ in each
+block, and branch $i$ between blocks $k, l$ carries $d\mathbf S_i/ds = \pm(F_k - F_l)\hat{\mathbf t}_i$. Traction
+continuity across branch $i$ allows only a uniaxial stress jump, $\sigma_k - \sigma_l = s_i\,\hat{\mathbf t}_i
+\otimes\hat{\mathbf t}_i$. Going round the junction, $\sum \pm s_i\,\hat{\mathbf t}_i\otimes\hat{\mathbf t}_i = 0$,
+and for three non-collinear branches these tensors are independent, so every $s_i = 0$. The blocks share one
+stress, hence one strain, and the gradient jumps are pure rotations, $F_k - F_l = \Delta\omega_i W$. On each
+branch $d\mathbf S_i/ds = \Delta\omega_i\hat{\mathbf n}_i$. That is exactly four frame-invariant conditions, the
+number of rows the junction has:
+
+- $g_i\cdot\hat{\mathbf t}_i = 0$ on each branch (no stretch-rate jump at the junction; 3 rows);
+- $\sum_i \pm\, g_i\cdot\hat{\mathbf n}_i = 0$ with the signs of the slip-conservation row (the rotation jumps
+  close; 1 row).
+
+Here $g_i = d\mathbf S_i/ds$ in branch $i$'s local frame. This is the junction analogue of the clamped tips: the
+regular field, with no stress singularity at the node. The former rows asked for $\sum \pm\, g_i\otimes
+\hat{\mathbf t}_i = 0$. A rigid block rotation gives $\Delta\omega\,W\sum \pm\hat{\mathbf t}_i\otimes
+\hat{\mathbf t}_i \ne 0$, so it is excluded.
+
+**Where.** `slip_gradient_frame="auto"`: junctions whose three elements all carry prescribed slip; `"local"`: every
+junction; `"global"`: none (the former rows exactly). Junctions with solved slip, such as a fault breaking a free
+surface, keep the Jacobian rows (C.6). Antiplane rows are unchanged.
+
+**Measured.** Three rigidly rotating blocks ($\omega$ = 0.3, -0.5, 0.8), probes at the junctions and inside, quadratic
+and hat bases: round-off (1e-15 to 1e-12) for the straight triangle at every m, and for curved spiral branches
+inside a circle with even or uneven (ratio 3) elements. The former rows give 1e-2 to 0.6. All existing validations
+are unchanged (no test mesh has a junction of three prescribed-slip branches); the solution on a fault meeting a free
+surface is identical to 1e-15.
+
+## C.9 Tests and measurements
 
 `tests/test_curved_faults.py`:
 
@@ -221,6 +260,7 @@ largest element (graded: $h_{max}$ is 1.75 times the even $h$).
 - uneven meshes (C.7): uneven circle (plain first order, `chord_slip` 1e-5 at N = 64, the warning); Gabor
   graded (second order) and jittered (plain does not converge, `chord_slip` does); free disk and circular inclusion
   on jittered and graded meshes (second order);
-- backward compatibility: files without new columns, a Mesh pickled before the option, the global rows exactly.
+- backward compatibility: files without new columns, a Mesh pickled before the option, the global rows exactly;
+- triple junctions (C.8): three rigid blocks, straight and curved branches, even and uneven elements, both bases.
 
 The before/after tables are in `tasks.md` section 0.

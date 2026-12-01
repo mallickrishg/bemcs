@@ -17,8 +17,9 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 - **VE limits found by testing:** opening slip in a closed viscous region without gravity does not converge;
   growing modes on flagged coarse half-space meshes; the lid tank's zero eigenvalue (2e-9, watch); residual R1
   (nu = 0, 1000:1).
-- **Curved faults (branch `curved-fault-shear`, 2026-12-01, not merged):** open from it: triple-junction rows that admit a
-  rotating block; a consistent gradient condition at real corners (C.6 of `curved_faults_theory.md`).
+- **Curved faults (branch `curved-fault-shear`, 2026-12-01, not merged):** open from it: a consistent gradient condition at real
+  corners; junctions with solved slip and exactly collinear junctions; the smooth O(h^2) term behind `chord_slip`
+  (C.6, C.7 of `curved_faults_theory.md`).
 - **Later / low priority:** far-field quadrature for r/a > 100 (T2); Green's functions with non-zero boundary
   values; spatially varying nu; triangle force sources (tests, numba); GitHub wiki tutorials (superseded by the docs
   site).
@@ -61,6 +62,14 @@ element means fix it in both frames, `fault_states="mean"` in the VE operator). 
 
 Solved slip (free disk) and force interfaces (circular inclusion) stay second order on jittered and graded
 meshes, before and after (C.7 table). Use plain values on smooth meshes, `chord_slip` values on irregular ones.
+
+**Triple junctions (C.8).** Three blocks rotating rigidly (exact stress 0), max stress at probes:
+
+| Case | Before (Jacobian rows) | After (rotation rows) |
+|---|---|---|
+| Triangle split by three radii, m = 2 / 4 / 8 / 16 elements per segment | 0.58 / 0.42 / 0.25 / 0.077 | 6e-15 / 5e-14 / 1e-13 / 1e-12 |
+| Spiral branches in a circle, m = 8, even / uneven elements, quadratic and hat | 1e-2 to 7e-2 | < 1e-12 |
+| Fault meeting a free surface (solved slip; rows unchanged) | | identical to 1e-15 |
 
 **Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
 reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.

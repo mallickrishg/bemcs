@@ -1149,7 +1149,7 @@ def slip_gradient_global_points(els, prescribed=None):
     if prescribed is not None:
         prescribed = np.asarray(prescribed, bool)
         for q, es in _nodes_to_elements(els).items():
-            if len(es) == 2 and not prescribed[list(es)].all():
+            if len(es) >= 2 and not prescribed[list(es)].all():  # two-element nodes and junctions
                 pts.append(q)
     return np.array(pts, float).reshape(-1, 2)
 
@@ -2384,6 +2384,14 @@ def continuity_rows(els, *, kind, geometry, gradient_frame=None, global_points=N
         nodes = np.abs(ids)
         for c in range(pe):
             add(sum(sg * row(M_val, n, c) for sg, n in zip(signs, nodes)), "triple", "slip", nodes[0])
+        if pe == 2 and _local_gradient_nodes(els, [nodes[0]], gradient_frame, global_points)[0]:
+            # rotation rows (notes/curved_faults_theory.md C.8): at a junction of three non-collinear branches in one
+            # material a regular field has the same strain in the three blocks, so the gradient jumps are pure
+            # rotations: dS_i/ds = d_omega_i n_i, i.e. no stretch along any branch and rotation jumps that close
+            for n in nodes:
+                add(row(M_grad_local, n, 0), "triple", "gradient", nodes[0])
+            add(sum(sg * row(M_grad_local, n, 1) for sg, n in zip(signs, nodes)), "triple", "gradient", nodes[0])
+            continue
         # slip gradient along each element, projected on the x and y axes (Jacobian form)
         shear = np.array([[els.x_shears[n // 3], els.y_shears[n // 3]] for n in nodes])
         for c in range(pe):
