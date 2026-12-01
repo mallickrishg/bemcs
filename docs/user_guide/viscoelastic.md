@@ -123,7 +123,7 @@ inputs. Driven bodies add one input per driven mode, after the prescribed rows.
 | `initial_state(values=None, background=None)` | the elastic state $\mathbf y(0^+)$ for the prescribed data (default `mesh.bc_value`, for example a coseismic slip) and an optional background stress field |
 | `elastic_displacement(x_obs, y_obs, values=None, background=None)` | the elastic displacement at $t = 0^+$ |
 | `relax(y0, t, v=None, g_r=None)` | the states at times `t`, closed form, for constant input rates `v` |
-| `displacement_change(y0, t, x_obs, y_obs, v=None)` | $u(t) - u(0^+)$ at the observation points, closed form |
+| `displacement_change(y0, t, x_obs, y_obs, v=None)` | $u(t) - u(0^+)$ at the observation points, closed form; the kernels at the points are built once for all times `t` |
 | `velocity(x_obs, y_obs, y, v=None)` | the displacement rate for state `y` |
 | `integral(y0, t, forcing=None)` | the time integral of the state |
 | `asymptote(y0)` | the fully relaxed state and the integral of the transient, from the eigenvalues. Raises when there is a growing mode, or when there is no finite relaxed state. |

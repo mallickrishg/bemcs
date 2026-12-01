@@ -197,9 +197,8 @@ plots.
   `{"pressure": lambda f: (1 + nu) * (f["sxx"] + f["syy"]) / 3}`; list the name in `components` to plot it.
 - **Background fields are not added.** A remote field passed to `solve` as `background` is not included; for total
   fields call `evaluate_fields(..., background=bg)`.
-- **Memory:** every grid point is evaluated against every unknown at once, about 40 bytes per point per unknown in
-  plane strain (24 in antiplane). For 9000 points and 1000 unknowns that is about 360 MB. For larger grids, call
-  `evaluate_fields` on parts of the grid in turn.
+- **Memory:** `evaluate_fields` works through the observation points in chunks of about 256 MB of kernels, so a
+  large grid takes longer but does not run out of memory.
 - Grid points on or very close to an element can show spikes (displacement jumps across slip elements, traction
   across force elements, and stress is singular at element ends). Mask them, or shift the grid so that no grid line
   runs exactly along an element.

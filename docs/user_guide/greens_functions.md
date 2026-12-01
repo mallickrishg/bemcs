@@ -77,5 +77,6 @@ with `components=`.
 
 The BEM matrix does not depend on the source: it is assembled and factorised once, and all sources are solved
 together, one right-hand side each. The kernels at the observation points are also evaluated once, for all
-sources, with the same memory per point and unknown as `evaluate_fields` (see {doc}`solving`). The kernels use a unit reference modulus, which cancels, so
+sources and all points together (not in chunks, unlike `evaluate_fields`): about 40 bytes per point per unknown in
+plane strain, 24 in antiplane, so 9000 points and 1000 unknowns need about 360 MB. The kernels use a unit reference modulus, which cancels, so
 there is no `mu` argument.
