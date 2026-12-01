@@ -259,6 +259,7 @@ PS_OBS = (np.array([0.5, 1.3, 3.1, 1.0, 2.5]), np.array([-1e-6, -1e-6, -1e-6, -1
 
 
 @pytest.mark.parametrize("gravity", [None, {"g": 1.0}], ids=["no gravity", "gravity"])
+@pytest.mark.slow
 def test_planestrain_viscous_tank_resolvent_converges_to_the_elastic_laplace_solve(gravity):
     """Fully Maxwell tank (eta = 1), surface load cos kx: t = 0 equals the elastic solve exactly; the resolvent at
     s = 0.3 and s = 0.05 against the elastic solve with mu~(s), nu~(s) at fixed K. With the two-point DtN and the

@@ -125,6 +125,7 @@ def test_gravity_does_not_act_on_a_fault_in_uniform_density(kind):
 @pytest.mark.parametrize("kind, gravity, tol", [
     ("planar", False, 6e-2), ("curved", False, 4e-2), ("planar", True, 8e-2), ("curved", True, 5e-2),
 ])
+@pytest.mark.slow
 def test_fault_in_a_closed_viscous_tank(kind, gravity, tol):
     """The fully Maxwell tank with a fault inside (h = 0.2, 0.1), force hats with element-mean rows: planar 4.1e-3 then
     2.9e-3, curved 5.6e-3 then 3.2e-3, with gravity planar 3.6e-3 then 2.4e-3, curved 7.2e-3 then 4.0e-3 (max over

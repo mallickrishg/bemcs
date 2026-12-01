@@ -8,5 +8,6 @@ https://mallickrishg.github.io/bemcs/); these notes keep the full history the do
 | `tasks.md` | Status and open problems (section 0, read first), and the history of every task; completed work is struck through. |
 | `viscoelastic_theory.md` | Viscoelasticity (Maxwell, Burgers) and gravity as a boundary-only problem: derivations, the pressure layer, faults in viscous material, density jumps, tests and open questions. Code comments cite it as "note 3.5a" and so on. |
 | `quadratic_forces_theory.md` | The quadratic force hats: kernels, the hat basis and free ends, element-mean rows and why they are needed. |
+| `curved_faults_theory.md` | Curved faults: why the global-frame slip-gradient rows made shear first order, the local-frame rows, the kink-log analysis, where each frame applies, and the mean fault states. |
 
 When a feature lands, record it in `tasks.md` (and the theory note it belongs to), then in `docs/` for users.

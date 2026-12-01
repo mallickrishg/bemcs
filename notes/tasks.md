@@ -17,9 +17,85 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 - **VE limits found by testing:** opening slip in a closed viscous region without gravity does not converge;
   growing modes on flagged coarse half-space meshes; the lid tank's zero eigenvalue (2e-9, watch); residual R1
   (nu = 0, 1000:1).
+- **Curved faults (branch `curved-fault-shear`, 2026-12-01, not merged):** open from it: corners and junctions with solved
+  slip (former rows kept); a back-slip deficit ending at a collinear junction with a curvature jump (not-a-knot,
+  irregular); the smooth O(h^2) term behind `chord_slip`
+  (C.6, C.7 of `curved_faults_theory.md`).
 - **Later / low priority:** far-field quadrature for r/a > 100 (T2); Green's functions with non-zero boundary
   values; spatially varying nu; triangle force sources (tests, numba); GitHub wiki tutorials (superseded by the docs
   site).
+
+**Curved faults: before / after (branch `curved-fault-shear`; "before" = 4bf030f, global-frame slip-gradient rows;
+"after" = `slip_gradient_frame="auto"`, the new default).** Theory: `curved_faults_theory.md`. Prescribed uniform
+tangential slip unless stated; crest = x = 0; references from Richardson extrapolation of the after values.
+
+| Case | Before | After |
+|---|---|---|
+| Circle, uniform tangential slip (exact 0), max centre shear, N = 16/64/256 | 5.9e-2 / 1.4e-2 / 3.6e-3 (0.93/N) | 7e-14 / 1e-12 / 4e-11 |
+| Mexican hat (A = 0.2, w = 1), crest shear at centres, h = 0.1/0.05/0.025 | 14.2 / 7.4 / 3.8 % | 0.21 / 0.05 / 0.01 % |
+| Same, element-mean readout | 0.16 / 0.12 / 0.07 % | 0.32 / 0.09 / 0.02 % |
+| Gabor (lambda = 1, A = 0.2, r = 0.5), crest shear at centres, h = 0.05/0.025/0.0125 | 38 / 23 / 12 % | 1.9 / 0.37 / 0.09 % |
+| Same, element-mean readout | 0.25 / 0.30 / 0.16 % | 0.29 / 0.39 / 0.15 % |
+| Mexican hat in a Maxwell full space: elastic-rate fault state, crest shear, h = 0.1/0.05 | 14.2 / 7.4 % | 0.21 / 0.05 % |
+| Same, steady-state fault state | 9.0 / 4.8 % | 0.29 / 0.08 % |
+| Varying slip 1 + 0.5 exp(-x^2), flank x = 0.6, centre shear, h = 0.1/0.05/0.025 | 0.19 / 0.10 / 0.053 % | 0.15 / 0.039 / 0.011 % |
+| Same, centre normal (the O(V' kappa h) kink term, C.3) | 0.97 / 0.29 / 0.088 % | 1.18 / 0.40 / 0.14 % (worse; first order in both) |
+| Same, element-mean normal | 1.05 / 0.25 / 0.052 % | 1.04 / 0.25 / 0.052 % |
+| Same in a Maxwell full space, steady normal state, h = 0.1/0.05/0.025 | | points 1.20 / 0.41 / 0.16 %; `fault_states="mean"` 0.72 / 0.18 / 0.04 % |
+| Small slope (A = 0.005): normal vs -mu D H[f''] / 2(1 - nu), h = 0.05/0.025 | 5.29e-3 / 2.27e-3 | 5.29e-3 / 2.26e-3 |
+| VE curved fault in a full space (correspondence), h = 0.1/0.05 | 2.6e-3 / 5.9e-4 | 2.1e-3 / 2.4e-4 |
+| VE curved fault in the viscous tank, h = 0.2/0.1, no gravity / gravity | 5.6e-3 / 3.1e-3; 7.2e-3 / 3.9e-3 | 4.5e-3 / 2.7e-3; 5.7e-3 / 3.3e-3 |
+| Unchanged to 4 digits: elastic disk vs Michell (N = 64/128/256), disk surface tractions, G6, G7, VE planar and opening faults (full space, tank, clamped disk), viscous tank resolvent (with and without gravity), traction-loaded arc crack | | identical |
+| Kinked faults (10, 30, 90 degrees), fault meeting a free surface (triple junction): solution vector | | identical to 2e-15 |
+
+Not improved by the frame: the normal traction at centres under slip that varies along a curved fault (above;
+element means fix it in both frames, `fault_states="mean"` in the VE operator, the default since 2026-12-01; to be
+revisited after the fault-in-VE-channel example). Full suite: see the commit message.
+
+**Uneven and graded meshes (C.7).** Max shear error over |x| < 2 on the Gabor bend, h = 0.05 / 0.025 / 0.0125
+(before = global rows, plain values):
+
+| Mesh | Before | After, plain values | After, `chord_slip` values |
+|---|---|---|---|
+| even | 41 / 23 / 12 % | 1.6 / 0.40 / 0.11 % | 10 / 4.1 / 1.2 % |
+| smoothly graded (ratio 2.3) | 27 / 14 / 7.4 % | 0.84 / 0.20 / 0.04 % | 5.7 / 1.7 / 0.46 % |
+| jittered +-30 % h | 33 / 26 / 17 % | 12 / 17 / 15 % (no convergence; IrregularCurvedFaultWarning) | 11 / 4.0 / 1.5 % |
+| uneven circle (exact 0), N = 16 / 64 / 256 | 1.0e-1 / 2.5e-2 / 7.3e-3 | 9.5e-2 / 2.0e-2 / 6.1e-3 | 1.1e-3 / 9.7e-6 / 2.8e-7 |
+
+Solved slip (free disk) and force interfaces (circular inclusion) stay second order on jittered and graded
+meshes, before and after (C.7 table). Use plain values on smooth meshes, `chord_slip` values on irregular ones.
+
+**Triple junctions (C.8).** Three blocks rotating rigidly (exact stress 0), max stress at probes:
+
+| Case | Before (Jacobian rows) | After (rotation rows) |
+|---|---|---|
+| Triangle split by three radii, m = 2 / 4 / 8 / 16 elements per segment | 0.58 / 0.42 / 0.25 / 0.077 | 6e-15 / 5e-14 / 1e-13 / 1e-12 |
+| Spiral branches in a circle, m = 8, even / uneven elements, quadratic and hat | 1e-2 to 7e-2 | < 1e-12 |
+| Fault meeting a free surface; random crossing cracks (solved slip; rows unchanged) | | identical to 3e-15 |
+| Three rigid blocks in a Maxwell full space: fault-traction states / relaxation | 0.23-0.43 / 1.7e-3 | 1e-12 / 5e-13 |
+| Condition number, quadratic m = 16 straight / curved; hats | 3.0e3 / 9.3e2; 5.0 / 2.0 | 2.1e3 / 1.4e3; 2.8 / 2.4 |
+
+**Collinear junctions (a splay off a straight fault; C.8).** Before = 4bf030f (Jacobian rows) and 25de1bf (strict rotation rows); after = the not-a-knot blend.
+
+| Case | 4bf030f | 25de1bf | After |
+|---|---|---|---|
+| Rigid blocks across a splay in a disk (exact 0), m = 3 / 6 / 12, straight / bowed / uneven, both bases | 0.75 / 0.37 / 0.40 | round-off | round-off |
+| Splay needing the along-fault stress jump, vs superposition (own error 3.7e-3 / 4.8e-5 / 1.6e-6), n = 8 / 16 / 32 | 1.7e-3 / 4.7e-5 / 2.6e-6 | 5.2e-2 / 8.0e-3 / 1.1e-3 | 5.4e-3 / 2.2e-4 / 8.5e-6 |
+| Same, bowed main / uneven elements, n = 32 | 9.3e-5 / 1.3e-5 | 1.1e-3 / 8.9e-4 | 9.2e-5 / 1.2e-5 |
+| Angle sweep 20 -> 0 deg, n = 32 | | | 4.6e-3 -> 8.5e-6, smooth through the 10 deg blend |
+| Rigid blocks across a splay, Maxwell full space | | | 1e-12, no relaxation |
+
+**Corners with prescribed slip and block models (C.6).** Before = 4bf030f; after = local rows at prescribed-slip corners (and the junction rows above). Exact references: Somigliana for block fields, superposition for deficits.
+
+| Case | Before | After |
+|---|---|---|
+| Rectangle rotating in a fixed exterior, m = 4 / 16 / 64 | 1.5e-1 / 3.2e-2 / 3.3e-3 | round-off |
+| Rigid translation, rotation, both: rectangle, T box, triangle, mixed, even/uneven, both bases | rotation 0.15-0.42 at m = 4 | round-off |
+| Block model + back-slip deficit, m = 8 / 16 / 32: rectangle | 2.3e-2 / 1.2e-3 / 2.1e-4 | 1.1e-3 / 4.1e-5 / 4.3e-7 |
+| ... triangle | 1.4e-2 / 3.4e-2 / 5.7e-3 | 9.0e-3 / 1.5e-3 / 8.0e-5 |
+| ... T box / mixed, m = 32 | 9.3e-3 / 1.3e-2 | 2.0e-3 / 3.5e-3 (irregular: collinear junction, C.6) |
+| Generic different strain per block (singular at nodes), away from nodes, m = 32: rectangle / T | 2.0e-4 / 1.2e-4 | 3.8e-4 / 3.6e-4 (same rate; rigid exactness forces it) |
+| Uniform tangential slip around bends (slip jumps at corners), m = 32: square / pentagon / 30-degree bends | 4.0e-3 / 9.0e-3 / 9.5e-3 | 8.1e-3 / 1.6e-2 / 1.4e-2 (worse, same first order; `slip_gradient_frame="global"` keeps the former) |
 
 **Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
 reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.

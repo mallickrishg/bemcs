@@ -422,6 +422,7 @@ def _stable(ve, rel=1e-8):
 
 @pytest.mark.parametrize("burgers", [False, True])
 @pytest.mark.parametrize("gravity, h_max", [({"g": 0.01}, 2.0), (None, 0.5)])
+@pytest.mark.slow
 def test_acceptance_truncated_lid(burgers, gravity, h_max):
     """Truncated lid, ends graded to H/5. With gravity any far element size is fine (top rate -1.3e-2); without
     gravity the far elements must also stay at most H (h_max = 2: +1.9e-4; h_max = 0.5: -2.7e-5)."""

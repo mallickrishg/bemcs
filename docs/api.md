@@ -21,6 +21,7 @@ The functions and classes below are the public interface. Those under `bemcs` ar
    CoefficientLayout
    close_collocation_points
    one_ring_connectivity
+   chord_slip
    force_junctions
 ```
 
@@ -116,6 +117,7 @@ Every warning names the elements involved and a fix. None of them changes the me
 
    MeshGapWarning
    HatConnectivityWarning
+   IrregularCurvedFaultWarning
    OverlapRefinementWarning
    ReorderedElementsWarning
    MeshPropertyWarning

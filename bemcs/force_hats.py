@@ -118,6 +118,13 @@ def segment_spline_values(lengths, closed, free=(True, True)):
     return hats
 
 
+# frame of a force hat's vector along its support: "global" (a constant global vector, the basis) or "local" (the
+# hat's local components carried to each element, the analogue of the slip local-frame rows). Internal diagnostic
+# switch (notes/curved_faults_theory.md C.10): "local" changed the validations by 1.2-1.9x either way, all second
+# order, so the basis stays global.
+FORCE_HAT_FRAME = "global"
+
+
 def force_hat_coefficients(els, *, geometry, breaks=None, tapered=None, tol=1e-9):
     """Transform from quadratic-force element DOFs (node values at x1, midpoint, x2 of every element) to force hats,
     one per element, in element order. Chain ends are free (`Mesh` uses free ends everywhere), except chain tips
@@ -153,7 +160,12 @@ def force_hat_coefficients(els, *, geometry, breaks=None, tapered=None, tol=1e-9
                     col = V[k, :, p] * scale
                     if not fwd[k]:
                         col = col[::-1]  # walk order -> (x1, mid, x2)
-                    rot = 1.0 if pe == 1 else R[ek].T @ R[ep]  # hat direction (local to ep) in ek's frame
+                    if pe == 1:
+                        rot = 1.0
+                    elif FORCE_HAT_FRAME == "local":  # the hat's local components carried along (diagnostic)
+                        rot = np.sign(R[ek][:, 0] @ R[ep][:, 0]) * np.eye(2)
+                    else:
+                        rot = R[ek].T @ R[ep]  # hat direction (local to ep) in ek's frame
                     for j in range(3):
                         T[3 * ek + j, :, ep, :] = col[j] * rot
     return T[:, 0, :, 0] if geometry == "antiplane" else T

@@ -129,6 +129,7 @@ def _local_field(U, S, i, col, els, geometry, fd=None):
 
 @pytest.mark.parametrize("geometry", ["antiplane", "planestrain"])
 @pytest.mark.parametrize("angle", ANGLES)
+@pytest.mark.slow
 def test_kernels_match_point_source_quadrature(geometry, angle):
     els = _element(angle)
     w = float(els.half_lengths[0])
