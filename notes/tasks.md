@@ -17,9 +17,9 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 - **VE limits found by testing:** opening slip in a closed viscous region without gravity does not converge;
   growing modes on flagged coarse half-space meshes; the lid tank's zero eigenvalue (2e-9, watch); residual R1
   (nu = 0, 1000:1).
-- **Curved faults (branch `curved-fault-shear`, 2026-12-01, not merged):** open from it: a consistent gradient condition at real
-  corners and corner rows for prescribed slip (a rigidly rotating square block fails at its global-row corners);
-  junctions with solved slip; the smooth O(h^2) term behind `chord_slip`
+- **Curved faults (branch `curved-fault-shear`, 2026-12-01, not merged):** open from it: corners and junctions with solved
+  slip (former rows kept); a back-slip deficit ending at a collinear junction with a curvature jump (not-a-knot,
+  irregular); the smooth O(h^2) term behind `chord_slip`
   (C.6, C.7 of `curved_faults_theory.md`).
 - **Later / low priority:** far-field quadrature for r/a > 100 (T2); Green's functions with non-zero boundary
   values; spatially varying nu; triangle force sources (tests, numba); GitHub wiki tutorials (superseded by the docs
@@ -83,6 +83,18 @@ meshes, before and after (C.7 table). Use plain values on smooth meshes, `chord_
 | Same, bowed main / uneven elements, n = 32 | 9.3e-5 / 1.3e-5 | 1.1e-3 / 8.9e-4 | 9.2e-5 / 1.2e-5 |
 | Angle sweep 20 -> 0 deg, n = 32 | | | 4.6e-3 -> 8.5e-6, smooth through the 10 deg blend |
 | Rigid blocks across a splay, Maxwell full space | | | 1e-12, no relaxation |
+
+**Corners with prescribed slip and block models (C.6).** Before = 4bf030f; after = local rows at prescribed-slip corners (and the junction rows above). Exact references: Somigliana for block fields, superposition for deficits.
+
+| Case | Before | After |
+|---|---|---|
+| Rectangle rotating in a fixed exterior, m = 4 / 16 / 64 | 1.5e-1 / 3.2e-2 / 3.3e-3 | round-off |
+| Rigid translation, rotation, both: rectangle, T box, triangle, mixed, even/uneven, both bases | rotation 0.15-0.42 at m = 4 | round-off |
+| Block model + back-slip deficit, m = 8 / 16 / 32: rectangle | 2.3e-2 / 1.2e-3 / 2.1e-4 | 1.1e-3 / 4.1e-5 / 4.3e-7 |
+| ... triangle | 1.4e-2 / 3.4e-2 / 5.7e-3 | 9.0e-3 / 1.5e-3 / 8.0e-5 |
+| ... T box / mixed, m = 32 | 9.3e-3 / 1.3e-2 | 2.0e-3 / 3.5e-3 (irregular: collinear junction, C.6) |
+| Generic different strain per block (singular at nodes), away from nodes, m = 32: rectangle / T | 2.0e-4 / 1.2e-4 | 3.8e-4 / 3.6e-4 (same rate; rigid exactness forces it) |
+| Uniform tangential slip around bends (slip jumps at corners), m = 32: square / pentagon / 30-degree bends | 4.0e-3 / 9.0e-3 / 9.5e-3 | 8.1e-3 / 1.6e-2 / 1.4e-2 (worse, same first order; `slip_gradient_frame="global"` keeps the former) |
 
 **Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
 reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.

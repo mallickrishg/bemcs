@@ -24,8 +24,9 @@ elements.
   components. Along a curved prescribed-slip fault, the slip gradient is continuous in each element's own
   (shear, normal) components (`Mesh(slip_gradient_frame="auto")`, the default). These rows admit every rigid motion
   of the polygon: uniform tangential slip on a circle is an exact, stress-free rotation, and the shear traction
-  on curved faults converges at second order. At isolated corners and on solved-slip boundaries (free surfaces,
-  cracks, displacement walls) the gradient stays continuous in global components, as before. `"local"` and
+  on curved faults converges at second order. The same holds at corners of prescribed-slip faults, so blocks that
+  translate and rotate rigidly are exact (block models). On solved-slip boundaries (free surfaces, cracks,
+  displacement walls) the gradient stays continuous in global components, as before. `"local"` and
   `"global"` force one frame everywhere. On a curved fault with prescribed slip, keep the element lengths even or
   smoothly graded. Where neighbouring lengths jump, each chord's centre lies inside the curve by a different
   sagitta, and the plain slip values are not the sampling of one smooth slip. `bemcs.chord_slip(els, values)`

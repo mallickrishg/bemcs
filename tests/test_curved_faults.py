@@ -308,10 +308,10 @@ def test_mean_fault_states_make_the_normal_traction_second_order_under_varying_s
         _ve_flank(0.2, "centre")
 
 
-def test_auto_frame_is_local_only_at_smooth_prescribed_slip_nodes():
+def test_auto_frame_is_local_only_at_prescribed_slip_nodes():
     """slip_gradient_frame="auto" (default): a circular fault ("s") gets the local rows at every node; the same circle
-    as a free surface ("t", solved slip) and the corners of a closed box keep the global rows, so those meshes are
-    unchanged from before."""
+    as a free surface ("t", solved slip) keeps the global rows, unchanged from before. Corner detection (used by
+    `chord_angles` and the irregular-mesh warning): the 4 corners of a square, none on a regular polygon."""
     pts = _circle(24)
     els = _els(pts)
 
@@ -791,3 +791,174 @@ def test_splay_angle_sweep_is_continuous():
     jumps = np.abs(np.diff(vals))
     assert jumps[1] < 0.02 and jumps[2] < 0.02  # 10.5 -> 10 -> 9.5 deg: no step at the threshold
     assert max(errs) < 2e-2 and errs[-1] < 1e-3
+
+
+# ----------------------------------------------------------------------------
+# block networks: rigid and non-rigid block fields at corners and junctions (C.6, C.8)
+# ----------------------------------------------------------------------------
+
+_LAM = 2 * NU / (1 - 2 * NU)  # mu = 1
+
+
+def _somigliana_stress(blocks, X, Y):
+    """Exact stress of a slip network whose slip is the jump of u* = F_k x + c_k over polygonal blocks k (outside 0):
+    by Somigliana's identity it is minus the stress of line forces sigma*_k n_out on each block's boundary plus
+    sigma*_k inside block k (sigma*_k = C : sym F_k), from the line-force kernels (`get_force_kernels`), which
+    share no code with the slip rows."""
+    from matplotlib.path import Path
+    out = np.zeros((len(X), 3))
+    for poly, F, _ in blocks:
+        F = np.asarray(F, float)
+        e = 0.5 * (F + F.T)
+        S_ = _LAM * np.trace(e) * np.eye(2) + 2 * e
+        if 0.5 * np.sum(poly[:, 0] * np.roll(poly[:, 1], -1) - np.roll(poly[:, 0], -1) * poly[:, 1]) < 0:
+            poly = poly[::-1]  # counter-clockwise: outward normal (t_y, -t_x)
+        els = _els(np.r_[poly, poly[:1]])
+        t = (S_ @ np.c_[els.y_shears, -els.x_shears].T).T
+        dens = np.c_[t[:, 0] * els.x_shears + t[:, 1] * els.y_shears, t[:, 0] * els.x_normals + t[:, 1] * els.y_normals]
+        _, S, _ = _quiet(bemcs.get_force_kernels, X, Y, els, geometry="planestrain", mu=1.0, nu=NU, basis="constant")
+        out -= np.einsum("oscl,sl->oc", S, dens)
+        out[Path(poly).contains_points(np.c_[X, Y])] += [S_[0, 0], S_[1, 1], S_[0, 1]]
+    return out
+
+
+def _network(polylines, blocks, m, basis="quadratic", uneven=False, frame=None, seed=7):
+    """Slip mesh on oriented polylines (node arrays), about m elements per unit length (random lengths, ratio up
+    to 2, if uneven), slip = the jump of u* = F_k x + c_k between the polygonal blocks (outside 0)."""
+    from matplotlib.path import Path
+    rng = np.random.default_rng(seed)
+    E = []
+    for P in polylines:
+        for a, b in zip(P[:-1], P[1:]):
+            k = max(2, int(round(m * np.hypot(*(b - a)))))
+            w = rng.uniform(1, 2, k) if uneven else np.ones(k)
+            t = np.r_[0, np.cumsum(w)] / w.sum()
+            Q = a + np.outer(t, b - a)
+            Q[0], Q[-1] = a, b
+            E += [np.r_[Q[i], Q[i + 1]] for i in range(k)]
+    E = np.array(E)
+    els = bemcs.initialize_els()
+    els.x1, els.y1, els.x2, els.y2 = E[:, 0], E[:, 1], E[:, 2], E[:, 3]
+    bemcs.standardize_els_geometry(els, reorder=False)
+    paths = [(Path(poly), np.asarray(F, float), np.asarray(c, float)) for poly, F, c in blocks]
+
+    def u(p, side):
+        for path, F, c in paths:
+            if path.contains_point(side):
+                return F @ p + c
+        return np.zeros(2)
+    n = len(els.x1)
+    val = np.zeros((n, 2))
+    for e in range(n):
+        c = np.r_[els.x_centers[e], els.y_centers[e]]
+        nv, tv = np.r_[els.x_normals[e], els.y_normals[e]], np.r_[els.x_shears[e], els.y_shears[e]]
+        s = u(c, c + 1e-7 * nv) - u(c, c - 1e-7 * nv)
+        val[e] = s @ tv, s @ nv
+    kw = {} if frame is None else {"slip_gradient_frame": frame}
+    return bemcs.Mesh(els, bc_type=np.full((n, 2), "s"), bc_value=val, mu_minus=1.0, mu_plus=1.0,
+                      basis={"slip": basis}, **kw)
+
+
+def _geometry(name):
+    """(oriented polylines, block polygons) for: "rectangle" (one block, four 90-degree corners); "T" (box
+    [-2, 2] x [-1, 1], straight main fault y = 0, splay (0, 0) -> (0, 1): collinear junctions and corners);
+    "triangle" (three radii: non-collinear junctions); "mixed" (the T with a kinked splay (0, 0) -> (0.4, 0.5) ->
+    (0, 1): corners, collinear junctions and an interior kink)."""
+    A = np.array
+    if name == "rectangle":
+        poly = A([[-1, -0.6], [-1, 0.6], [1, 0.6], [1, -0.6]], float)  # clockwise
+        return [np.r_[poly, poly[:1]]], [poly]
+    if name in ("T", "mixed"):
+        mid = [A([0.0, 0.0]), A([0.4, 0.5]), A([0.0, 1.0])] if name == "mixed" else [A([0.0, 0.0]), A([0.0, 1.0])]
+        lines = [A([[-2, 0], [0, 0]], float), A([[0, 0], [2, 0]], float), A(mid),
+                 A([[-2, -1], [-2, 0]], float), A([[-2, 0], [-2, 1]], float), A([[-2, 1], [0, 1]], float),
+                 A([[0, 1], [2, 1]], float), A([[2, 1], [2, 0]], float), A([[2, 0], [2, -1]], float),
+                 A([[2, -1], [-2, -1]], float)]
+        left = np.r_[A([[-2, 0], [-2, 1], [0, 1]], float), A(mid)[::-1][1:-1], A([[0, 0]], float)]
+        right = np.r_[A(mid), A([[2, 1], [2, 0]], float)]
+        below = A([[-2, 0], [2, 0], [2, -1], [-2, -1]], float)
+        return lines, [left, right, below]
+    if name == "triangle":
+        V = A([[np.cos(a), np.sin(a)] for a in np.radians([90, 210, 330])])
+        O = np.zeros(2)
+        lines = [A([V[0], O]), A([O, V[1]]), A([O, V[2]]), A([V[0], V[2]]), A([V[2], V[1]]), A([V[1], V[0]])]
+        return lines, [A([O, V[0], V[1]]), A([O, V[1], V[2]]), A([O, V[2], V[0]])]
+    raise ValueError(name)
+
+
+W_ROT = np.array([[0.0, -1.0], [1.0, 0.0]])
+BLOCK_MOTIONS = {"translation": lambda k: (np.zeros((2, 2)), np.r_[0.3 - 0.2 * k, 0.1 * k - 0.4]),
+           "rotation": lambda k: ((0.3 - 0.4 * k) * W_ROT, np.zeros(2)),
+           "both": lambda k: ((0.5 - 0.3 * k) * W_ROT, np.r_[0.2 * k, -0.3])}
+STRAINS = [np.array([[0.3, 0.2], [-0.1, -0.15]]), np.array([[-0.2, 0.1], [0.25, 0.1]]),
+           np.array([[0.1, -0.3], [0.05, 0.2]])]
+_PROBES = np.array([[0.07, 0.3], [-0.3, -0.15], [0.3, -0.15], [0.03, 0.05], [0.5, 0.55], [-1.2, 0.4], [0.9, -0.5],
+                    [0.0, 1.2], [2.3, 0.3], [-0.6, 0.85], [0.7, 0.2]])
+
+
+@pytest.mark.parametrize("motion", list(BLOCK_MOTIONS))
+@pytest.mark.parametrize("name", ["rectangle", "T", "triangle", "mixed"])
+@pytest.mark.parametrize("basis", ["quadratic", "hat"])
+def test_rigid_blocks_translate_and_rotate_exactly(name, motion, basis):
+    """Blocks translating, rotating, or both, at corners (rectangle, mixed), collinear junctions (T, mixed) and
+    non-collinear junctions (triangle), even and uneven elements: zero stress to round-off. With the former
+    global rows at corners: rectangle 0.15 / 3.2e-2 at m = 4 / 16, T 0.22 / 0.11 (rotation)."""
+    lines, polys = _geometry(name)
+    blocks = [(p, *BLOCK_MOTIONS[motion](k)) for k, p in enumerate(polys)]
+    for uneven in (False, True):
+        mesh = _network(lines, blocks, 4, basis, uneven)
+        x = _quiet(bemcs.solve, mesh, geometry="planestrain", nu=NU)
+        f = bemcs.evaluate_fields(mesh, x, _PROBES[:, 0], _PROBES[:, 1], geometry="planestrain", nu=NU)
+        assert np.sqrt(f["sxx"]**2 + f["syy"]**2 + 2 * f["sxy"]**2).max() < 1e-9
+
+
+def _with_deficit(mesh, a, b, amp=0.5):
+    """Add a back-slip deficit amp sin^2(pi r / L) (tangential, along a -> b) on the elements of segment a -> b."""
+    e = mesh.els
+    L = np.hypot(*(b - a))
+    d = (b - a) / L
+    v = mesh.bc_value.copy()
+    for k in range(len(e.x1)):
+        c = np.r_[e.x_centers[k], e.y_centers[k]]
+        r = (c - a) @ d
+        if abs((c - a) @ np.r_[-d[1], d[0]]) < 1e-9 and 0 < r < L:
+            v[k, 0] += np.sign(np.r_[e.x_shears[k], e.y_shears[k]] @ d) * amp * np.sin(np.pi * r / L) ** 2
+    return bemcs.Mesh(e, bc_type=mesh.bc_type, bc_value=v, mu_minus=1.0, mu_plus=1.0, basis=mesh.basis)
+
+
+@pytest.mark.parametrize("name, a, b, tol16", [
+    ("rectangle", (-1.0, 0.6), (1.0, 0.6), 1e-4),
+    ("triangle", (0.0, 0.0), (np.cos(np.radians(330)), np.sin(np.radians(330))), 3e-3)])
+def test_block_model_with_a_locked_patch(name, a, b, tol16):
+    """Blocks translating and rotating, plus a back-slip deficit 0.5 sin^2 on one fault segment ending at corners
+    (rectangle) or junctions (triangle). Exact: the rigid part is stress free, so the stress is that of the deficit
+    on the segment alone (n = 128). Max error at m = 8 / 16 / 32: rectangle 1.1e-3 / 4.1e-5 / 4.3e-7 (former global
+    corner rows 2.3e-2 / 1.2e-3 / 2.1e-4); triangle 9.0e-3 / 1.5e-3 / 8.0e-5 (original Jacobian junction rows
+    1.4e-2 / 3.4e-2 / 5.7e-3)."""
+    a, b = np.asarray(a), np.asarray(b)
+    lines, polys = _geometry(name)
+    blocks = [(p, *BLOCK_MOTIONS["both"](k)) for k, p in enumerate(polys)]
+    t = np.linspace(0, 1, 129)
+    seg = _els(a + np.outer(t, b - a))
+    r = np.hypot(seg.x_centers - a[0], seg.y_centers - a[1]) / np.hypot(*(b - a))
+    alone = bemcs.Mesh(seg, bc_type=np.full((128, 2), "s"), bc_value=np.c_[0.5 * np.sin(np.pi * r) ** 2, 0 * r],
+                       mu_minus=1.0, mu_plus=1.0)
+    ref = _stress(alone, _PROBES)
+    e = [np.abs(_stress(_with_deficit(_network(lines, blocks, m), a, b), _PROBES) - ref).max() / np.abs(ref).max()
+         for m in (8, 16)]
+    assert e[1] < tol16 and e[0] > 4 * e[1]
+
+
+@pytest.mark.parametrize("name", ["rectangle", "T"])
+def test_non_rigid_block_strains_converge_to_the_exact_solution(name):
+    """Different uniform strain (and rotation) in every block: inadmissible at corners and junctions (traction jumps),
+    so the exact stress (Somigliana, from line-force kernels) is log-singular there and no row set holds the exact
+    slip. Away from the nodes the solve converges: rectangle 3.5e-2 / 1.9e-3 / 3.8e-4, T 8.6e-3 / 1.6e-3 / 3.6e-4
+    at m = 8 / 16 / 32 (the original rows: 2.2e-2 / 1.1e-3 / 2.0e-4 and 4.3e-3 / 4.9e-4 / 1.2e-4; any row set that
+    keeps rigid blocks exact has the null space of these, C.6, C.8)."""
+    lines, polys = _geometry(name)
+    blocks = [(p, STRAINS[k % 3] + (0.2 - 0.3 * k) * W_ROT, np.r_[0.1 * k, -0.2]) for k, p in enumerate(polys)]
+    P = np.delete(_PROBES, 3, axis=0)
+    ref = _somigliana_stress(blocks, P[:, 0], P[:, 1])
+    e = [np.abs(_stress(_network(lines, blocks, m), P) - ref).max() / np.abs(ref).max() for m in (16, 32)]
+    assert e[1] < 1e-3 and e[0] > 3 * e[1]

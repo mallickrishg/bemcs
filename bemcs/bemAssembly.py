@@ -1115,9 +1115,9 @@ def slip_gradient_corners(els, ratio=None, min_angle=None):
     tips and junctions count as 0): an isolated bend, which refinement does not smooth. Every kink above
     CORNER_MAX_CURVE_ANGLE (45 degrees) is a corner too, so that neighbouring corners (a closure loop with one
     element per side) do not hide each other. Nodes on a resolved
-    curve (neighbouring angles alike, e.g. every node of a regular polygon) are not corners. Under
-    slip_gradient_frame="auto" corners keep the global-frame gradient rows and all other two-element nodes get
-    the local-frame rows (notes/curved_faults_theory.md)."""
+    curve (neighbouring angles alike, e.g. every node of a regular polygon) are not corners. Corners are bends,
+    not curvature: `chord_angles` and `IrregularCurvedFaultWarning` leave them out (notes/curved_faults_theory.md).
+    The gradient rows at a corner follow the same rule as anywhere else (`slip_gradient_global_points`)."""
     ratio = CORNER_RATIO if ratio is None else ratio
     min_angle = CORNER_MIN_ANGLE if min_angle is None else min_angle
     at = _nodes_to_elements(els)
@@ -1142,15 +1142,15 @@ def slip_gradient_corners(els, ratio=None, min_angle=None):
 
 
 def slip_gradient_global_points(els, prescribed=None):
-    """Two-element nodes that keep the global-frame gradient rows under slip_gradient_frame="auto": (k, 2) points.
+    """Nodes that keep the global-frame gradient rows under slip_gradient_frame="auto": (k, 2) points.
 
-    The corners (`slip_gradient_corners`) and, when `prescribed` (bool per element: slip prescribed on both
-    components, bc_type "s") is given, every node not shared by two prescribed-slip elements. The local frame
-    matters to leading order only where the slip is given: there the rows alone decide how the slip is
-    represented (a curved fault). Where the slip is solved (a free surface, a traction-loaded crack, a
+    When `prescribed` (bool per element: slip prescribed on both components, bc_type "s") is given, every node not
+    shared only by prescribed-slip elements; none otherwise. Where the slip is given the rows alone decide how it
+    is represented, and the local rows admit every rigid motion, at a smooth node, a corner or a junction alike
+    (notes/curved_faults_theory.md C.4, C.6). Where the slip is solved (a free surface, a traction-loaded crack, a
     displacement boundary) the boundary rows decide it and the element-mean traction rows are already second order;
-    those nodes keep the former rows (notes/curved_faults_theory.md)."""
-    pts = [tuple(q) for q in slip_gradient_corners(els)]
+    those nodes keep the former rows."""
+    pts = []
     if prescribed is not None:
         prescribed = np.asarray(prescribed, bool)
         for q, es in _nodes_to_elements(els).items():
@@ -1214,12 +1214,12 @@ def chord_slip(els, values):
 
 def _local_gradient_nodes(els, nodes3, gradient_frame, global_points=None):
     """Per label_nodes index (3 e + k) in `nodes3`: True where the slip-gradient row is in the local frame.
-    global_points (auto): the nodes that keep the global rows (default: the corners of `els`)."""
+    global_points (auto): the nodes that keep the global rows (default: none)."""
     frame = _check_gradient_frame(gradient_frame)
     nodes3 = np.asarray(nodes3, int).ravel()
     if frame != "auto":
         return np.full(len(nodes3), frame == "local")
-    gp = slip_gradient_corners(els) if global_points is None else np.asarray(global_points, float).reshape(-1, 2)
+    gp = np.zeros((0, 2)) if global_points is None else np.asarray(global_points, float).reshape(-1, 2)
     if not len(gp):
         return np.ones(len(nodes3), bool)
     cs = {(float(x), float(y)) for x, y in gp}
@@ -1635,8 +1635,6 @@ def one_ring_hat_coefficients(els, *, geometry, gradient_frame=None, global_poin
     pe = 1 if geometry == "antiplane" else 2
     centres = hat_elements(els)
     at_point = _nodes_to_elements(els)
-    if _check_gradient_frame(gradient_frame) == "auto" and global_points is None:
-        global_points = slip_gradient_corners(els)  # of the whole mesh: the sub-meshes below cannot see them
     blended = _blended_junctions(els, gradient_frame, global_points) if pe == 2 else []
     T = np.zeros((n_els * 3, pe, len(centres), pe))
     for p, e in enumerate(centres):
@@ -1687,8 +1685,6 @@ def hat_coefficients(els, connectivity=None, *, geometry, gradient_frame=None, g
     pe = 1 if geometry == "antiplane" else 2
     n_unknowns = 9 * pe
     T = np.zeros((n_els * 3, pe, n_p, pe))
-    if _check_gradient_frame(gradient_frame) == "auto" and global_points is None:
-        global_points = slip_gradient_corners(els)
     for p in range(n_p):
         if conn.shape[1] > 3 and (conn[p, 3:] >= 0).any():  # triple-junction hat
             support = [int(g) for g in conn[p] if g >= 0]
@@ -2434,9 +2430,8 @@ def continuity_rows(els, *, kind, geometry, gradient_frame=None, global_points=N
     components, which every rigid motion of a polygon satisfies (on a circle, uniform tangential slip is then an
     exact rigid rotation); "global", continuity of d/ds of the (x, y) components, which excludes rigid
     rotations of a curved polygon and leaves a first-order shear error on curved faults; "auto", local except at
-    `global_points` ((k, 2); default the corners of `els`, `slip_gradient_corners`; a Mesh passes
-    `slip_gradient_global_points`, which adds the nodes of solved-slip elements), which keep the global rows
-    (notes/curved_faults_theory.md). The frames agree on straight runs.
+    `global_points` ((k, 2); default none; a Mesh passes `slip_gradient_global_points`, the nodes of solved-slip
+    elements), which keep the global rows (notes/curved_faults_theory.md). The frames agree on straight runs.
     """
     index_open, index_overlap, index_triple = _core.label_nodes(els, verbose=False)
     pe = 1 if geometry == "antiplane" else 2  # components per node
@@ -3176,11 +3171,11 @@ class Mesh:
         general quadratic form). "local" makes each element's own (shear, normal) slip gradient continuous,
         so every rigid motion of the polygon is represented exactly (second-order shear traction on curved
         faults); "global" is the (x, y) form used before 2026-12, first order in shear on curved faults;
-        "auto" is local at the nodes of prescribed-slip faults (bc_type "s") on resolved curves and global
-        elsewhere: at isolated corners (a kink much sharper than its neighbours, `slip_gradient_corners`), where
-        neither frame is consistent, and on solved-slip boundaries (free surfaces, cracks, "u" walls), where the
-        element-mean traction rows are already second order (`Mesh.slip_gradient_global_points`;
-        notes/curved_faults_theory.md). All three are identical on straight runs.
+        "auto" is local at every node of prescribed-slip faults (bc_type "s"): smooth nodes, corners and
+        junctions, where it admits every rigid block motion; and global on solved-slip boundaries (free surfaces,
+        cracks, "u" walls), where the element-mean traction rows are already second order
+        (`Mesh.slip_gradient_global_points`; notes/curved_faults_theory.md). All three are identical on straight
+        runs.
     density : path, DataFrame or dict, optional
         Density per element side, the same long format with columns element, side, rho.
         Sides not listed are void (density 0). Stored as `mesh.density` (DENSITY_KEYS:

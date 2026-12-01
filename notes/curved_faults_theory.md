@@ -85,7 +85,8 @@ Measured, Mexican hat with $V = 1 + 0.5e^{-x^2}$, flank $x = 0.6$, $h = 0.1, 0.0
 | node | rows | why |
 |---|---|---|
 | two-element node on a resolved curve between two prescribed-slip elements (bc "s") | **local** | the rows alone decide how the given slip is represented; local passes the rigid-motion patch test, and shear becomes second order |
-| corner (`slip_gradient_corners`: kink > 45°, or > 5° and > 2x each neighbouring kink) | global (as before) | at a real corner $\nabla\mathbf u$ has 4 free components and the 2 gradient rows are wrong in either frame. Tank with 90° corners, elastic: local is 3-8x better at $\nu = 0.25$ and 5x worse at $\nu = 0.45$; keep the former rows |
+| corner between two prescribed-slip elements | **local** (since 2026-12-01, C.6) | admits rigid translation and rotation of the blocks (block models); the former global rows were first order for a rotating block |
+| corner of solved-slip elements (`slip_gradient_corners`: kink > 45°, or > 5° and > 2x each neighbouring kink) | global (as before) | the 2 gradient rows are wrong in either frame there. Tank with 90° corners, elastic: local is 3-8x better at $\nu = 0.25$ and 5x worse at $\nu = 0.45$; keep the former rows |
 | node of a solved-slip element (free surface "t", crack "t_local", wall "u") | global (as before) | the boundary rows decide the slip, and the element-mean traction rows (`t_rows="mean"`) are already second order there. Elastic disk vs Michell, local: N = 64/128/256 1.42 / 1.16 / 1.07x the error (both second order); arc crack: unchanged |
 | triple junction of three prescribed-slip branches | rotation rows (C.8) | the former Jacobian rows exclude rigid block rotations |
 | other triple junctions (e.g. a fault meeting a free surface), open node (tip) | unchanged (Jacobian rows, clamped tips) | solved slip, as above |
@@ -119,8 +120,78 @@ exactly the pre-2026-12 behaviour; the option is on `Mesh`, `continuity_rows`, `
   it must be. A splay needing both the stretch jump and a second-derivative jump along the main fault at the node
   would be first order there; not measured.
 - **The scheme's smooth O(h^2) term** that makes plain values beat consistent ones on smooth meshes (C.7).
-- **Real kinks**: neither frame is consistent at a corner (C.4). A condition that reads $\nabla\mathbf u$ from each
-  side (one-sided, "not-a-knot") might be, but is not derived. Graded meshes remain the remedy.
+- **Corners with solved slip** keep the global rows (C.4 tank evidence). Corners with prescribed slip: see below.
+- **A back-slip deficit ending at a collinear junction** with a jump in its curvature there: the not-a-knot row
+  excludes that jump. T-box block model with such a deficit: 2.0e-2 / 2.8e-2 / 2.0e-3 at m = 8 / 16 / 32,
+  irregular. That is better than both former rule sets (4bf030f 9.3e-3 at m = 32) but not second order.
+
+### Corners: the prescribed-slip condition (2026-12-01)
+
+A corner is a two-element node between two blocks A, B with a real bend: the same blocks on both elements. A
+regular field has one gradient jump D = F_A - F_B there. Traction continuity across two non-parallel elements
+asks the stress jump to be uniaxial along both, so it vanishes: D = Delta-omega W, a rotation. The four gradient
+unknowns (g_a, g_b) therefore have a one-dimensional regular family, Delta-omega (n_a, n_b), and three conditions.
+The node has only two rows, so the rows admit a two-dimensional family: the rotation and one free choice.
+
+- local rows: rotation and dilatation (the conformal part of D);
+- global rows: the gradients with F (t_a - t_b) = 0, which excludes the rotation.
+
+Every rigid-exact pair of rows has the rotation plus one more mode; local takes the symmetric one. With prescribed
+slip the rows alone decide the represented slip, so `auto` now uses the local rows at prescribed-slip corners
+too. Solved-slip corners keep the global rows.
+
+Exact references: by Somigliana's identity, slip equal to the jump of u* = F_k x + c_k over polygonal blocks
+produces minus the stress of line forces sigma*_k n on each block's boundary, plus sigma*_k inside block k.
+`tests/test_curved_faults._somigliana_stress` computes this with the line-force kernels, which share no code with
+the slip rows. Results:
+
+- **Rectangle rotating in a fixed exterior** (four 90° corners), m = 4 / 16 / 64:
+  - global: 1.5e-1 / 3.2e-2 / 3.3e-3 (first order);
+  - local: round-off.
+- **Rectangle, one uniform block field**, m = 4 / 8 / 16 / 32 (global, then local):
+
+| block field | global rows | local rows |
+|---|---|---|
+| rotation | 2.0e-2 / 1.5e-2 / 9.2e-4 / 2.1e-4 | round-off |
+| dilatation | 2.4e-2 / 9.0e-3 / 9.0e-4 / 2.1e-4 | round-off |
+| uniaxial strain | 1.8e-2 / 7.0e-3 / 6.7e-4 / 1.6e-4 | 1.5e-2 / 1.1e-2 / 6.8e-4 / 1.6e-4 |
+| generic strain | 2.3e-2 / 1.5e-2 / 1.1e-3 / 2.6e-4 | 2.5e-2 / 1.8e-2 / 1.2e-3 / 2.8e-4 |
+| pure shear strain | 3.6e-2 / 1.3e-2 / 1.3e-3 / 3.1e-4 | 7.3e-2 / 2.7e-2 / 2.6e-3 / 6.2e-4 |
+
+  Strain fields are inadmissible at a corner (the traction jumps), the exact stress is log-singular there, and both
+  rule sets converge at the same rate; local costs at most 2x for a pure shear strain.
+- **Block models** (rigid translation and rotation of every block, plus a back-slip deficit $0.5\sin^2$ on one
+  segment that vanishes with its gradient at the segment's ends). Exact: the deficit on that segment alone. At
+  m = 8 / 16 / 32, against 4bf030f:
+  - rectangle (corners): 1.1e-3 / 4.1e-5 / 4.3e-7, against 2.3e-2 / 1.2e-3 / 2.1e-4;
+  - triangle (non-collinear junctions): 9.0e-3 / 1.5e-3 / 8.0e-5, against 1.4e-2 / 3.4e-2 / 5.7e-3;
+  - T box (collinear junctions and corners): 2.0e-3 at m = 32, against 9.3e-3, irregular (C.6 above);
+  - mixed (an interior kink as well): 3.5e-3, against 1.3e-2.
+- **Rigid translation, rotation, or both**, on the rectangle, T box, triangle and mixed networks, even and uneven
+  elements, both bases: round-off. With the former rows: rectangle 0.15 / 3.2e-2, T 0.22 / 0.11, triangle
+  0.42 / 7.7e-2 (rotation, m = 4 / 16).
+- **Generic, different strains in every block** (inadmissible everywhere, singular at every node), away from the
+  nodes, m = 4 / 8 / 16 / 32:
+  - new rows: rectangle 4.0e-2 / 3.5e-2 / 1.9e-3 / 3.8e-4, T 3.5e-2 / 8.6e-3 / 1.6e-3 / 3.6e-4;
+  - original rows: 1.4e-2 / 2.2e-2 / 1.1e-3 / 2.0e-4 and 3.4e-2 / 4.3e-3 / 4.9e-4 / 1.2e-4;
+  - same rate, constant 1.4-3x larger. This cannot be had together with rigid exactness: at a non-collinear
+    junction, 6 gradient unknowns minus 4 rows leave a 2-dimensional null space, which the two independent rotation
+    jumps fill, so every rigid-exact row set is the rotation rows. At a corner the remaining choice is the
+    dilatation above.
+- **The trade-off: uniform tangential slip around a bend.** Here the slip vector jumps at each corner (a
+  dislocation there, singular data, first order in any rule). The exact reference is the "constant" basis, one
+  element per side (exact for piecewise-uniform slip). Max error at m = 4 / 8 / 16 / 32:
+
+| polygon | global rows | local rows (the new default) |
+|---|---|---|
+| square | 4.3e-2 / 1.7e-2 / 8.2e-3 / 4.0e-3 | 7.9e-2 / 3.5e-2 / 1.7e-2 / 8.1e-3 |
+| pentagon | 2.3e-1 / 6.8e-2 / 2.1e-2 / 9.0e-3 | 3.5e-1 / 9.6e-2 / 3.5e-2 / 1.6e-2 |
+| 30° bends | 9.9e-2 / 8.5e-2 / 3.3e-2 / 9.5e-3 | 1.5e-1 / 1.2e-1 / 4.4e-2 / 1.4e-2 |
+
+  Local is 1.5-2x worse at the same order. The default favours block motions (exact against first order). Models
+  dominated by constant slip around sharp bends can keep the former rows with
+  `Mesh(slip_gradient_frame="global")`; that also returns the former junction rows. Separating the corner rule
+  from the rest is possible if wanted.
 - **Force hats** are $C^1$ in global components too, but no line-force direction has an isotropic kink log (a
   point force's $1/r$ stress along $\hat{\mathbf t}$ is not isotropic for any $\mathbf F$). A frame choice cannot
   help there; the element-mean rows of Q.3 are the fix.
@@ -197,7 +268,7 @@ or use `chord_slip`. The mesh and the values are not changed. It also fires when
 closure: a Gabor bend closed by one element per side, where a 0.05 element meets a 2-long straight one at 90°.
 Two adjacent 90° corners hid each other in the neighbour test (neither is twice the other), so they were
 treated as curve nodes. Every kink above 45° is now a corner (a curve resolved with 8 or fewer elements per turn
-is not resolved). The loop does not warn, its corners keep the global rows, and every measurement in this note
+is not resolved). The loop does not warn, and every measurement in this note
 is unchanged to 5e-11 (the closure carries a uniform translation, exact in both frames). The warning also counts only
 nodes between two curved elements (kinked at every non-corner end): a straight element's chord factor is 1 whatever
 its length, so a curve joining a straight run with a length jump is a change of curvature, not irregularity, and
