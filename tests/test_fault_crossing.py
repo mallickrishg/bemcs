@@ -148,6 +148,7 @@ def test_no_contrast_matches_the_dislocation_integral(dip):
 
 @pytest.mark.parametrize("dip", [90, 30])
 @pytest.mark.parametrize("mu2", [4.0, 0.25])
+@pytest.mark.slow
 def test_half_hats_at_the_crossing_converge(dip, mu2):
     e1, e2 = _error(dip, 0.1, mu2), _error(dip, 0.05, mu2)
     assert e2 < 1.8e-2 and e1 / e2 > 1.8  # measured 4.8e-3 .. 1.6e-2, ratios 2.5 .. 3.6

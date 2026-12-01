@@ -117,6 +117,7 @@ def test_no_contrast_matches_the_dislocation_integral(case):
 
 @pytest.mark.parametrize("case", ["horizontal", "dipping"])
 @pytest.mark.parametrize("mu2", [4.0, 0.25])
+@pytest.mark.slow
 def test_fault_near_a_bimaterial_interface_converges_to_dundurs(case, mu2):
     e1, e2 = _error(case, 0.1, mu2), _error(case, 0.05, mu2)
     assert e2 < 1.5e-2  # measured 4e-3 to 1e-2

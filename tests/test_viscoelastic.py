@@ -301,6 +301,7 @@ X_OBS = np.r_[-np.geomspace(5, 0.05, 6), np.geomspace(0.05, 5, 6)]
 
 @pytest.mark.parametrize("D", [0.6, 1.63])
 @pytest.mark.parametrize("hats", [False, True])
+@pytest.mark.slow
 def test_layered_maxwell_with_the_fault_in_the_layer_and_through_the_interface(D, hats):
     """eta = mu = 1: a t / 2 = t / 2. D = 0.6 < H: a fault in the elastic lid. D = 1.63 > H: the fault
     runs through the interface into the Maxwell half-space (embedded fault)."""
@@ -367,6 +368,7 @@ def _layered_u(D, h, L, t=10.0, eta=1.0):
 
 
 @pytest.mark.parametrize("D", [0.6, 1.63])
+@pytest.mark.slow
 def test_layered_maxwell_needs_the_mesh_to_reach_far_from_the_fault(D):
     """The closed form is for an infinite layer and half-space; the mesh truncates the free surface and
     interface at |x| = L. After relaxation (t = 10) the field has spread far from the fault, so a short
@@ -416,6 +418,7 @@ def _soft_halfspace_u(D, L, mu2, h=0.1):
     return _quiet(bemcs.evaluate_fields, mesh, x, X_OBS, np.full_like(X_OBS, -1e-9), geometry="antiplane")["uz"]
 
 
+@pytest.mark.slow
 def test_plate_reference_is_the_long_time_limit_of_the_maxwell_closed_form():
     """The relaxed end member (an elastic plate, free top and bottom) against Savage and Prescott as
     a t -> infinity: the difference falls like 1 / (a t) (measured 4.8e-3 -> 1.2e-3 for D = 0.6 and
@@ -451,6 +454,7 @@ def test_relaxed_limit_is_the_plate_boundary_condition_elastic_solve(D, rheology
         assert np.abs(u_inf - _soft_halfspace_u(D, 300.0, mu2)).max() < tol
 
 
+@pytest.mark.slow
 def test_relaxed_state_approaches_the_elastic_plate_as_the_mesh_grows():
     """D = 1.63: the plate (with the through-cut offset) is the relaxed solution of the infinite model; the
     truncated mesh approaches it like 1 / L (force hats 1.7e-2, 5.6e-3, 1.7e-3 for L = 100, 300, 1000; trapezoids

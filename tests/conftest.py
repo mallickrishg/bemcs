@@ -30,7 +30,8 @@ def obs_points():
 
 # --- numba: the default backend when installed (cold compile ~7 s, then cached on disk) ---
 # `pytest --no-numba` runs everything on the plain-numpy path (BEMCS_NUMBA=0) and skips the
-# tests that compare the two backends.
+# tests that compare the two backends. `pytest --quick` skips the tests marked slow (about 70, two thirds
+# of the run time); run the full suite before merging.
 
 
 def pytest_addoption(parser):
@@ -39,6 +40,13 @@ def pytest_addoption(parser):
         action="store_true",
         default=False,
         help="use the plain-numpy kernels (BEMCS_NUMBA=0) and skip numba-vs-numpy tests",
+    )
+    parser.addoption(
+        "--quick",
+        action="store_true",
+        default=False,
+        help="skip the tests marked slow (convergence studies, reference quadrature, large VE runs); "
+        "run the full suite before merging",
     )
 
 
@@ -49,6 +57,12 @@ def pytest_configure(config):
 
 def pytest_collection_modifyitems(config, items):
     from bemcs.bemAssembly import NUMBA_AVAILABLE
+
+    if config.getoption("--quick"):
+        skip_slow = pytest.mark.skip(reason="--quick (marked slow)")
+        for item in items:
+            if "slow" in item.keywords:
+                item.add_marker(skip_slow)
 
     if config.getoption("--no-numba") or not NUMBA_AVAILABLE:
         reason = "--no-numba" if NUMBA_AVAILABLE else "numba is not installed"

@@ -86,6 +86,7 @@ def _quiet():
 
 @pytest.mark.parametrize("theta", ANGLES)
 @pytest.mark.parametrize("basis", ["linear", "constant"])
+@pytest.mark.slow
 def test_reference_matches_linear_planestrain(theta, basis):
     _check_planestrain(basis, R.RAMPS if basis == "linear" else [R.CONSTANT], theta, False, 1e-7)
 
@@ -131,6 +132,7 @@ QUADRATIC_SHAPES = R.QUAD_ENDS
 
 @needs_quadratic
 @pytest.mark.parametrize("theta", ANGLES)
+@pytest.mark.slow
 def test_quadratic_planestrain_matches_reference(theta):
     _check_planestrain("quadratic", QUADRATIC_SHAPES, theta, False, 1e-7)
 

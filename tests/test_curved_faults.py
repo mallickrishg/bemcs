@@ -231,6 +231,7 @@ def _ve_crest(h, frame):
     return np.array(out)
 
 
+@pytest.mark.slow
 def test_mexican_hat_in_a_maxwell_full_space_fault_tractions_converge():
     """Fault-traction states (elastic rate G v, steady state): local frame -0.03433, -0.03459, -0.03465 and
     -0.05132, -0.05184, -0.05195 at h = 0.2, 0.1, 0.05 (second order); global frame at h = 0.1 -0.03959, -0.05666
@@ -294,6 +295,7 @@ def _ve_flank(h, fault_states):
     return np.array([np.interp(0.6, x[on][o], tau[on][o]), np.interp(0.6, x[on][o], sig[on][o])])
 
 
+@pytest.mark.slow
 def test_mean_fault_states_make_the_normal_traction_second_order_under_varying_slip():
     """fault_states="mean": steady normal traction 0.60053, 0.60377, 0.60459 at h = 0.1, 0.05, 0.025 (differences
     ratio 3.9); the default point states 0.59763, 0.60236, 0.60389 (ratio 3.1, an O(h) term from the kinks under

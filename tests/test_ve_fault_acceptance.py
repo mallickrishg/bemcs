@@ -54,6 +54,7 @@ def _lid_tank_fault(place, kind, h, burgers=False):
 @pytest.mark.parametrize("g", [0.0, 0.05], ids=["no_gravity", "gravity"])
 @pytest.mark.parametrize("kind", ["shear", "opening"])
 @pytest.mark.parametrize("place", ["A", "B", "C"])
+@pytest.mark.slow
 def test_fault_in_the_lid_tank_has_no_growing_mode(place, kind, g, burgers):
     """h = 0.2: max Re eig <= 1e-8 max |eig| (largest seen 1.4e-9 relative to max |eig| ~ 1e2), and no
     SpuriousGrowthWarning."""

@@ -136,6 +136,7 @@ def test_dtn_of_a_disk():
     assert errs[1][0] < 3e-4 and errs[1][1] < 1.2e-3 and errs[1][0] < errs[0][0] / 3.5
 
 
+@pytest.mark.slow
 def test_dtn_of_an_open_boundary():
     """P = Re 1/(z - i) below a truncated line, sampled half an element below it: dP/dy on the line, 1.9e-4,
     1.2e-5, 2.2e-6 for h = 0.1, 0.05, 0.025 (the one-point map with boundary values: 2.0e-2, 5.2e-3, 1.3e-3)."""

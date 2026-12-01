@@ -210,6 +210,7 @@ def burgers_layer():
 
 
 @pytest.mark.parametrize("forced", [False, True])
+@pytest.mark.slow
 def test_matrix_exponential_fallback_equals_the_block_exponential(burgers_layer, forced):
     ve, y0 = burgers_layer
     t = np.array([0.3, 2.0, 11.0])
