@@ -16,26 +16,38 @@ A mesh is a set of straight line elements. Each element is a source of one of tw
 traction is prescribed are slip elements. Slip varies quadratically along each element.
 
 **Force elements** carry a line force. They represent material interfaces: a jump in shear modulus is replaced by
-an equivalent force on the interface, so the homogeneous-medium kernels can be used everywhere. Force varies
-linearly along each element.
+an equivalent force on the interface, so the homogeneous-medium kernels can be used everywhere. The same elements
+carry the sources of viscous flow and the buoyancy of density interfaces. Force varies quadratically along each
+element.
+
+By default an element with boundary condition `"h"` (a material interface) is a force element and every other
+element is a slip element ({doc}`mesh_input` says how to choose otherwise).
 
 ## Bases
 
-Element coefficients are combined into the unknowns of the solve through a basis:
+Element coefficients are combined into the unknowns of the solve through a basis. The defaults are the general
+quadratic form for slip and one quadratic hat per element for force:
 
-| Source | Basis | Unknowns | Notes |
-| --- | --- | --- | --- |
-| slip | `"quadratic"` (default) | 3 per element and direction | General form: continuity of slip and slip gradient is imposed by extra rows. |
-| slip | `"hat"` | 1 per non-tip element and direction | Reduced form: one-ring hats satisfy continuity by construction. Same solution as `"quadratic"`. |
-| force | `"hat"` (default) | 1 per force element and direction | Quadratic hats, like the slip hats: a C1 piecewise-quadratic force density along each chain, with free ends where a chain ends and cut at junctions and fault crossings. Interface rows are element means. |
-| force | `"trapezoid"` | 1 per 3-element patch | The older basis, still accepted by `solve`. First order with a stiff/soft contrast. |
+| Source | Default | Alternative |
+| --- | --- | --- |
+| slip | `"quadratic"`: 3 coefficients per element and direction, with continuity rows | `"hat"`: one one-ring hat per non-tip element and direction; the same solution, smaller |
+| force | `"hat"`: one quadratic hat per element and direction | `"trapezoid"`: the older piecewise-linear basis |
 
-A **one-ring hat** belongs to one element. It is non-zero on that element and its immediate neighbours (every
-element that shares one of its end nodes), equals 1 at its own element centre, and goes to zero with zero slope at
-the edge of that neighbourhood. At a triple junction the neighbourhood includes both other branches, so the hat
-satisfies the junction conditions (slip conservation and the gradient conditions) by construction.
+{doc}`bases` describes them and says which to use.
 
-Both bases use the default patches unless you pass a connectivity; see {doc}`mesh_input`.
+## Material properties live on element sides
+
+A region has no entry of its own. Its properties are given on the sides of the elements that bound it:
+
+| Property | Where | Used by |
+| --- | --- | --- |
+| shear modulus | `mu_minus`, `mu_plus` of every element | all solvers |
+| viscosity (Maxwell, Burgers) | a rheology table, one row per viscous element side | `ViscoelasticOperator` |
+| density | a density table, one row per element side with material | gravity |
+| Poisson's ratio | one number, `nu`, an argument of the solver | plane strain |
+
+`mesh.domain(geometry=...)` reads the regions and bodies from the mesh and checks that the element sides around
+each node agree; `print` it for a summary.
 
 ## Orientation and sign conventions
 

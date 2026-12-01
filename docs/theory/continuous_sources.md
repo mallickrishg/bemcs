@@ -71,38 +71,55 @@ of the main-fault elements (c, d) pass straight through the junction. The splay 
 puts equal and opposite slip on A and B, as slip conservation requires.
 ```
 
-## Force: linear elements and trapezoids
+## Force: quadratic elements and hats
 
-Line forces follow the same pattern with one order lower. Each force element carries two linear ramps (Figure 3a),
-the element basis. The unknowns of the solve are **trapezoids**: a trapezoid spans three elements, with unit force
-on its middle element, falling linearly to zero over the two outer elements, and continuous force at the two
-internal nodes (Figure 3b). Trapezoids are centred on every other element along a chain of force elements, so
-neighbouring trapezoids share exactly one element (where hats share two). Unlike slip, force has no continuity
-conditions across branches: where the force density can jump, the chain is broken and the element next to the break
-gets a half-hat (a single linear ramp with a free value at the break). Breaks are placed at force chains ending on a
-free surface, at fault crossings, at the ends of slip/force overlaps, and at **force junctions**, where three or
-more force elements meet (for example a layer interface meeting a vertical contact); there every branch ends with
-its own free value. The force kernels are the integrated Kelvin solution (plane strain) or its
-antiplane counterpart.
+Line forces follow the same pattern. Each force element carries a quadratic force density, and the unknowns of
+the solve are **quadratic hats**, one per force element: inside a chain of force elements they are the same
+functions as the slip hats. The force kernels are the integrated Kelvin solution (plane strain) or its antiplane
+counterpart.
+
+Force differs from slip in two ways:
+
+- **Chain ends are free.** Slip goes to zero at a fault tip. A force density does not vanish where an interface
+  ends on a wall or a free surface, so the hats near an end carry an extrapolated end value.
+- **No continuity across branches.** Where the force density can jump, the chain is cut and each side ends with
+  its own free value: at fault crossings, at the ends of an overlap with a traction crack, and at **force
+  junctions**, where three or more force elements meet (for example a layer interface meeting a vertical contact).
+
+The construction, the figure of the hats, and the reason for imposing interface conditions as element means are in
+{doc}`force_hats`.
+
+### Trapezoids (optional basis)
+
+The older force basis is one order lower. Each force element carries two linear ramps (Figure 3a), and the
+unknowns are **trapezoids**: a trapezoid spans three elements, with unit force on its middle element, falling
+linearly to zero over the two outer elements (Figure 3b). Trapezoids are centred on every other element along a
+chain, so neighbouring trapezoids share exactly one element (where hats share two). At a break the element next to
+it gets a half-hat: a single linear ramp with a free value at the break.
+
+Trapezoids cannot represent a linear force density, which makes them first order at a stiff/soft interface
+({doc}`force_hats`). They remain available as `basis={"force": "trapezoid"}`.
 
 ```{figure} ../figures/force_bases.png
 :width: 100%
 
-**Figure 3. Force bases.** (a) The two linear ramps of one force element; they sum to uniform force. (b) Trapezoids
-along a 9-element chain, centred on the shaded elements; neighbouring trapezoids overlap on one element.
+**Figure 3. The trapezoid basis.** (a) The two linear ramps of one force element; they sum to uniform force.
+(b) Trapezoids along a 9-element chain, centred on the shaded elements; neighbouring trapezoids overlap on one
+element.
 ```
 
 ## Antiplane and plane strain
 
 Both geometries use the same bases, shape functions and continuity rules:
 
-- **Antiplane** has one slip component (the jump in $u_z$) and one force component. An element has 3 slip (or 2
-  force) coefficients, and there is one hat per non-tip element (one trapezoid per patch).
+- **Antiplane** has one slip component (the jump in $u_z$) and one force component. An element has 3 slip and 3
+  force coefficients, and there is one hat per non-tip slip element and one per force element.
 - **Plane strain** has two components, shear $t$ and normal $n$ in the element's local frame, each with the same
-  shape functions. An element has 6 slip (or 4 force) coefficients, and there are two hats per non-tip element (two
-  trapezoids per patch), one per direction. Each hat or trapezoid is normalised to unit shear or unit normal value
-  in the local frame of its own (middle) element. Continuity across nodes is imposed on the global $(x, y)$ slip or
-  force vector, so at a kink a shear hat also carries some normal slip on the neighbouring element.
+  shape functions. An element has 6 slip and 6 force coefficients, and there are two hats per element, one per
+  direction. Each hat is normalised to unit shear or unit normal value in the local frame of its own element.
+  Continuity across nodes is imposed on the global $(x, y)$ slip or force vector, so at a kink a shear hat also
+  carries some normal slip on the neighbouring element.
 
 The figures were generated by `docs/figures/make_basis_figures.py` from the package's own basis transforms
-({func}`~bemcs.bemAssembly.one_ring_hat_coefficients`, {func}`~bemcs.bemAssembly.trapezoid_coefficients`).
+({func}`~bemcs.bemAssembly.one_ring_hat_coefficients`, {func}`~bemcs.bemAssembly.trapezoid_coefficients`,
+{func}`~bemcs.force_hats.force_hat_coefficients`).

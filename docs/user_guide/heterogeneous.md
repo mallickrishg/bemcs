@@ -13,20 +13,19 @@ reference medium.
 4. Check with `bemcs.plot_mesh(mesh)`: every closed polygon of `"t"` and `"h"` elements should enclose one uniform
    modulus.
 
-The force is represented by quadratic hats, one per interface element: a C1 piecewise-quadratic force density along
-each chain of interface elements (`bemcs.force_hats`), with the kernels of a quadratic line force
-(`bemcs.force_quadratic`). Where a fault crosses the interface, or where interfaces meet (a force junction, for
-example a layer interface meeting a vertical contact), the chain is cut and each side gets its own free force value;
-every chain end is free. The interface condition is imposed as a mean over each element, which keeps polygonal
-(curved) interfaces second order. In plane strain refine the interface around a fault crossing (see
-{doc}`mesh_input`).
+The force is represented by quadratic hats, one per interface element: a $C^1$ piecewise-quadratic force density
+along each chain of interface elements, with the kernels of a quadratic line force. Every chain end is free. Where
+a fault crosses the interface, or where interfaces meet (a force junction, for example a layer interface meeting a
+vertical contact), the chain is cut and each side gets its own free force value. See {doc}`bases`.
+
+The interface condition is imposed as a mean over the element near kinks, junctions, tips and crossings, and at
+the element centre elsewhere, which keeps polygonal (curved) interfaces second order. See {doc}`solving`.
 
 **Interfaces ending on boundaries.** An interface that ends on a wall or a free surface converges at second
-order with the default element-mean rows (`h_rows="mean"`, `t_rows="mean"`), independently of the modulus
-contrast: a stiff lid over a layer 1000x softer is within 0.4 % at h = 0.1. **Known limitation:** with a
-viscoelastic region below, an interface that ends exactly on the open tip of a clamped (`"u"`) boundary inside
-continuous material can give the operator a spurious growing mode; end the interface one element short of the
-clamped boundary, or close the boundary through.
+order with the default rows, independently of the modulus contrast: a stiff lid over a layer 1000 times softer is
+within 0.4 % at $h = 0.1$. **Known limitation:** with a viscoelastic region below, an interface that ends exactly
+on the open tip of a clamped (`"u"`) boundary inside continuous material can give the operator a spurious growing
+mode. End the interface one element short of the clamped boundary, or carry the boundary through.
 
 ## What is solved
 
@@ -51,10 +50,32 @@ material. Pass `mu_field="reference"` for the reference-medium stresses (see {do
 
 ## Accuracy
 
-The interface condition is exact at the collocation points and first order in element size between them.
-
-## Faults that reach an interface
-
-A node shared by a slip element and an interface element is treated as open for both: slip and force each taper to
-zero there, and no continuity is imposed between them. Stress is singular where a fault crosses a material
+With the defaults (force hats, element-mean rows) the solution is second order in the element length, on straight
+and curved interfaces and where an interface meets a wall, and the error does not grow with the stiffness
 contrast.
+
+| Case | Error |
+| --- | --- |
+| Stiff circular inclusion, 100:1, stress at its centre, 64 / 128 / 256 elements | 7.8 / 1.9 / 0.5 % |
+| Stiff lid over a soft layer in a tank with roller walls, 100:1, $\nu = 0.25$, $h$ = 0.1 / 0.05 / 0.025 | 0.13 / 0.03 / 0.01 % |
+
+Trapezoids, or force hats with `h_rows="point"`, are first order at kinks and junctions, and the interface
+condition multiplies that error by the contrast (9 % and 8 % for the inclusion at 256 elements). See
+{doc}`../theory/force_hats` and {doc}`../limitations`.
+
+## Faults that reach or cross an interface
+
+- **Slip:** a node shared by a slip element and an interface element is an open node for the fault: its slip
+  tapers to zero there unless the fault continues on the other side.
+- **Force:** the interface chain is cut at a fault crossing, and the force density takes a free value on each
+  side.
+- **Refine** the interface around a crossing in plane strain, for example 4 times finer within about one fault
+  length of it; `solve` warns otherwise (`CrossingRefinementWarning`).
+- **A fault lying on an interface** needs an integer number of interface elements per fault element
+  (`OverlapRefinementWarning`).
+- Stress is singular where a fault crosses a material contrast.
+
+## Interfaces without a modulus contrast
+
+An `"h"` element may have equal moduli on its two sides. It then carries no elastic force, but it marks a boundary
+between regions that differ in viscosity ({doc}`viscoelastic`) or in density ({doc}`gravity`).

@@ -6,25 +6,56 @@
 x = bemcs.solve(mesh, geometry="planestrain", nu=0.25)
 ```
 
-- `geometry`: `"antiplane"` or `"planestrain"`.
-- `mu`: reference shear modulus of the kernels (optional). It is arbitrary: the solution in true units does not
-  depend on it. The default is 1, or the `mu` recorded by `background` (an explicit `mu` that differs from it raises
-  an error). `assemble`, `evaluate_fields`, `plot_fields` and `get_kernels` (with a `Mesh`) take the same default.
-- `nu`: uniform Poisson's ratio (plane strain).
-- `side` and `dr`: when a condition has to be sampled off the element (see "Where conditions are sampled" below),
-  the side it is sampled on, $-n$ (`side=-1`, default) or $+n$, and the distance in element lengths (default
-  `1e-9`).
-- `use_numba`: by default (`None`) the numba kernels are used when numba is installed; `False` forces plain numpy.
-- `background`: a known field in the reference medium, for example a remote stress from
-  `bemcs.uniform_background(stress, geometry=..., mu_medium=...)`, where `stress` is the true remote stress in the
-  material of modulus `mu_medium`. Boundary and interface conditions then apply to the total field; pass the same `background` to
-  `evaluate_fields` to get total fields.
-- `return_system=True` also returns the linear system `(A, b, rows)`; `return_info=True` also returns a
-  `CoefficientLayout` describing every entry of `x`.
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `geometry` | required | `"antiplane"` or `"planestrain"` |
+| `nu` | none | uniform Poisson's ratio; required in plane strain |
+| `mu` | `None` | reference shear modulus of the kernels. Leave it out: the solution in true units does not depend on it. The default is 1, or the `mu` recorded by `background`. `assemble`, `evaluate_fields`, `plot_fields` and `get_kernels` take the same default. |
+| `background` | `None` | a known field in the reference medium, for example a remote stress from `bemcs.uniform_background(stress, geometry=..., mu_medium=...)`, where `stress` is the true remote stress in the material of modulus `mu_medium`. Boundary and interface conditions then apply to the total field. Pass the same `background` to `evaluate_fields` to get total fields. |
+| `gravity` | `None` | plane strain: a gravity dict ({doc}`gravity`) |
+| `h_rows`, `t_rows` | `None`, `"mean"` | where interface rows and traction rows are sampled (below) |
+| `side`, `dr` | `-1`, `1e-9` | when a condition has to be sampled off the element (below): the side, $-n$ or $+n$, and the distance in element lengths |
+| `driven` | `None` | bodies driven by a prescribed force or torque (below) |
+| `solver` | `"auto"` | `"auto"`, `"lu"` or `"lstsq"` (below) |
+| `proximity_tol` | `0.1` | distance, in element lengths, below which a collocation point close to another element warns; `None` disables the check |
+| `use_numba` | `None` | numba kernels when numba is installed; `False` forces plain numpy |
+| `return_system`, `return_info`, `return_driven` | `False` | also return the linear system `(A, b, rows)`, a `CoefficientLayout` describing every entry of `x`, and the rigid motion of each driven body |
 
-By default (`solver="auto"`) a square system is solved by LU factorisation. If it is singular to working precision,
-for example a domain with traction conditions only (a rigid-body null space), `solve` falls back to least squares and
-returns the minimum-norm solution. `solver="lstsq"` always uses least squares; `solver="lu"` never falls back.
+`bemcs.assemble` takes the same arguments and returns `(A, b, rows)` without solving.
+
+### The linear solver
+
+With `solver="auto"` a square system is solved by LU factorisation.
+
+- **Free bodies.** A bounded body whose boundary carries tractions only can move rigidly: one null mode in
+  antiplane, up to three in plane strain. `solve` finds these bodies from the mesh topology (`mesh.domain`) and
+  adds one gauge row per mode, which sets the rigid motion to zero, so the system stays regular. Data with no
+  equilibrium on such a body (a net force or torque) raise an `InconsistentSystemWarning`.
+- **Anything else that is singular** falls back to least squares, which returns the minimum-norm solution.
+
+`solver="lstsq"` always uses least squares (slower, no gauge rows); `solver="lu"` never falls back.
+
+### Cavities with a net load
+
+A closed loop of traction-only slip elements, such as a pressurised cavity, is represented by displacement
+discontinuities, which carry no net force or torque. When the prescribed tractions have a net load, `solve` puts a
+point source inside the loop that carries it (`bemcs.completion_sources`) and issues a `NetLoadWarning`, since the
+mesh does not say whether the loop is a cavity or a body. `evaluate_fields` adds the field of that source by
+default (`completion=True`).
+
+### Driven bodies
+
+To drive a body by a force or torque instead of a displacement, give its displacement-condition elements in
+`driven`:
+
+```python
+x, rigid = bemcs.solve(mesh, geometry="planestrain", nu=0.25, return_driven=True,
+                       driven=[{"elements": core, "force": (0.0, -1.0), "torque": None}])
+```
+
+The displacement of those elements becomes the given values plus an unknown rigid motion, fixed by the net load.
+`"force"` is a scalar in antiplane and `(Fx, Fy)` in plane strain; `"torque"` (plane strain) is taken about
+`"centre"`. `None` holds that motion instead.
 
 ### General and reduced forms
 
@@ -64,6 +95,9 @@ which an interface row multiplies by the contrast; their mean over the element i
 mean rows 7.8 / 1.9 / 0.5 %. `t_rows` applies the same rule to traction rows on slip elements (a free surface or
 cavity that bends) for any force basis; pure centre collocation is `h_rows="point", t_rows="point"`.
 
+Keep the defaults unless you are reproducing older results. The bases are described in {doc}`bases` and the
+derivation of the mean rows is in {doc}`../theory/force_hats`.
+
 ### Where conditions are sampled
 
 Each condition row evaluates the kernels at its collocation point. Some quantities jump across an element:
@@ -86,11 +120,24 @@ a quantity that jumps there. In that case the point moves `dr` element lengths t
 | prescribed slip (`"s"`) | | no kernel is sampled |
 
 Interface (`"h"`) rows are therefore always one-sided. This is intrinsic: the interface condition uses the modulus
-on the sampled side, $\kappa = \mu_{\mathrm{side}}(1/\mu_- - 1/\mu_+)$ (see {doc}`heterogeneous`). With force
-hats the row is the mean over 8 points along the element, sampled on the same side.
+on the sampled side, $\kappa = \mu_{\mathrm{side}}(1/\mu_- - 1/\mu_+)$ (see {doc}`heterogeneous`). An
+element-mean row is the mean over 8 points along the element, sampled on the same side.
 
 `evaluate_fields` does not move points: an observation point exactly on an element gets the two-sided average of
-any quantity that jumps there.
+any quantity that jumps there. A point exactly on an element node returns `nan`.
+
+### Warnings from `solve`
+
+| Warning | Meaning |
+| --- | --- |
+| `CollocationProximityWarning` | a collocation point lies close to an element of another chain (next section) |
+| `PointRowsWarning` | `h_rows="point"` or `t_rows="point"` next to a kink, junction, tip or crossing |
+| `CrossingRefinementWarning` | a fault crosses an interface whose elements are not finer than the fault's |
+| `TrapezoidCrossingWarning`, `PinnedForceWarning` | trapezoids only ({doc}`bases`) |
+| `NetLoadWarning` | a closed traction-only loop carries a net load; a point source was added |
+| `InconsistentSystemWarning` | the data have no equilibrium solution on a free body, or the least-squares fallback left a large residual |
+| `MeshPropertyWarning` | the material properties around a node are inconsistent ({doc}`mesh_input`) |
+| `GravityGeometryWarning`, `GravityInstabilityWarning` | with gravity ({doc}`gravity`) |
 
 ### Proximity warning
 

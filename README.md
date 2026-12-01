@@ -6,15 +6,21 @@
 [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue?logo=github)](https://mallickrishg.github.io/bemcs/)
 
 A two-dimensional boundary element method (antiplane and plane strain) built on **continuous sources**: quadratic
-slip elements whose slip and slip gradient are continuous across nodes, and linear line forces. Continuous slip
+slip elements whose slip and slip gradient are continuous across nodes, and quadratic line forces. Continuous slip
 removes the stress singularities at element ends that constant-slip elements have, and line forces on material
-interfaces model **piecewise-uniform heterogeneous media** with the kernels of a homogeneous reference medium.
+interfaces model **piecewise-uniform heterogeneous media**, **viscoelastic regions** and **gravity** with the
+kernels of a homogeneous reference medium. Only boundaries are meshed.
 
 - Faults and cracks with prescribed slip, displacement or traction, in global or local components, including kinks
   and triple junctions.
 - Material interfaces between regions of different shear modulus, free surfaces, and fault crossings.
+- Maxwell and Burgers viscoelasticity (antiplane and plane strain) as a small linear state-space model, ready to
+  couple to a fault law.
+- Gravity in plane strain: flat or radial, with self-gravity for circular bodies.
+- Green's functions for slip inversions and earthquake-cycle models.
 - Remote (background) stress fields; true stresses in every material.
-- Meshes in Python or from CSV files, with optional connectivity files; numba-accelerated kernels.
+- Meshes in Python or from CSV files, with optional connectivity, rheology and density files; numba-accelerated
+  kernels.
 
 >  *Developed for geophysical and tectonics modeling, with a focus on earthquake cycle deformation.*
 
@@ -81,10 +87,14 @@ Run the tests with `pytest` (`pytest --no-numba` for the plain-numpy kernels).
 The documentation is at **[https://mallickrishg.github.io/bemcs/](https://mallickrishg.github.io/bemcs/)**:
 
 * **[Getting started](https://mallickrishg.github.io/bemcs/getting_started.html)**: installation and a first solve
-* **[User guide](https://mallickrishg.github.io/bemcs/user_guide/index.html)**: mesh input and boundary conditions, connectivity files, solving,
-  heterogeneous materials
+* **[What bemcs can do](https://mallickrishg.github.io/bemcs/capabilities.html)**: features by geometry, with what warns and what is refused
+* **[User guide](https://mallickrishg.github.io/bemcs/user_guide/index.html)**: mesh input and boundary conditions, bases, solving,
+  heterogeneous materials, gravity, viscoelasticity, Green's functions
+* **[Theory](https://mallickrishg.github.io/bemcs/theory/index.html)**: continuous slip and force sources, the heterogeneous formulation,
+  quadratic force hats, viscoelasticity as a state-space model, gravity
+* **[Kernels reference](https://mallickrishg.github.io/bemcs/kernels.html)**: every kernel family and where it is used
+* **[Known limitations](https://mallickrishg.github.io/bemcs/limitations.html)**
 * **[Examples](https://mallickrishg.github.io/bemcs/examples_index.html)**: worked antiplane and plane-strain problems, run on every build
-* **[Theory](https://mallickrishg.github.io/bemcs/theory/index.html)**: continuous slip and force sources, the heterogeneous formulation
 * **[API reference](https://mallickrishg.github.io/bemcs/api.html)**
 
 The sources are in `docs/`. The site is rebuilt and published on every push to `main`. To build it locally:
@@ -99,8 +109,12 @@ open docs/_build/html/index.html
 
 | Module                    | Description                                             |
 | ------------------------- | ------------------------------------------------------- |
-| `bemcs.bemAssembly`       | `Mesh`, `solve`, field evaluation and plotting, bases, kernels and assembly |
+| `bemcs.bemAssembly`       | `Mesh`, `solve`, field evaluation and plotting, bases, kernels and assembly, gravity rows |
 | `bemcs.bemcs`             | Element geometry, closed-form element kernels, point sources                |
+| `bemcs.force_quadratic`, `bemcs.force_hats` | Quadratic line-force kernels and the force hat basis      |
+| `bemcs.viscoelastic`, `bemcs.viscoelastic_ps` | `ViscoelasticOperator`: antiplane and plane strain      |
+| `bemcs.pressure_layer`    | Pressure-layer kernels and the Dirichlet-to-Neumann map (plane-strain viscoelasticity) |
+| `bemcs.domain`            | Regions, bodies and rigid-body modes of a mesh; property checks             |
 
 The public functions are re-exported at the top level (`bemcs.Mesh`, `bemcs.solve`, ...); see the
 [API reference](https://mallickrishg.github.io/bemcs/api.html).

@@ -1,8 +1,8 @@
 # Mesh input and boundary conditions
 
 A model is a `bemcs.Mesh`: element geometry, a boundary condition on every element, and the shear modulus on each
-side. Build it in Python, or read it from CSV files: a mesh file and, optionally, one connectivity file per
-source type.
+side. Build it in Python, or read it from CSV files: a mesh file and, optionally, a connectivity file for the slip
+hats and companion tables for viscous parameters and densities.
 
 ## Boundary condition types
 
@@ -47,7 +47,8 @@ Tractions are **true tractions**: they use the modulus on the side where they ar
 
 Every element needs `mu_minus` and `mu_plus`:
 
-- **Interface (`"h"`) elements:** the two materials. They must differ.
+- **Interface (`"h"`) elements:** the two materials. They may be equal when only the viscosity or the density
+  jumps across the interface.
 - **Traction (`"t"`, `"t_local"`) elements, such as a free surface:** the modulus of the material that boundary
   belongs to, on both sides. It must match the adjacent interface side.
 - **Slip and displacement (`"s"`, `"u"`, `"u_local"`) elements:** not used by the rows or by `Mesh.modulus_at`, but
@@ -67,6 +68,8 @@ mesh = bemcs.Mesh(
     bc_value=bc_value,           # (n_els,) or (n_els, 2) floats
     mu_minus=mu_minus,           # (n_els,)
     mu_plus=mu_plus,             # (n_els,)
+    rheology=None,               # optional: viscous parameters per element side (below)
+    density=None,                # optional: densities per element side, for gravity (below)
 )
 ```
 
@@ -206,41 +209,64 @@ table.to_csv("slip_connectivity.csv", index=False)
 - `mesh.patch_connectivity(kind)`: the rows in use (given or default), `-1` padded.
 - `bemcs.one_ring_connectivity(els)`: the default hat rows, one per non-tip element, 4 wide at junctions.
 - `bemcs.bemAssembly.one_ring_support(els, e)`: the hat row of one element.
-- `mesh.split_force_trapezoids()`: trapezoid rows with the stride restarted at fault crossings (see below).
+- `mesh.split_force_trapezoids()`: trapezoid rows with the stride restarted at the break points of the force
+  chains ({doc}`bases`).
 
-### Checks
+## Rheology and density tables
 
-- **`HatConnectivityWarning`** (at `Mesh(...)`, slip basis `"hat"` with explicit connectivity): a non-tip slip
-  element is the centre of no row (its hat is missing), a row is centred on a tip element, or a row's elements are
-  not all the neighbours of its centre (for example a junction row without `e4`). The message gives the expected
-  row. `bemcs.bemAssembly.hat_connectivity_issues(els, conn)` returns the same problems as a list.
-- **`TrapezoidCrossingWarning`** (at `solve`, trapezoids only): a force trapezoid spans a node where a fault crosses the force chain,
-  or where a stretch of overlapping slip and force elements ends. The force density changes regime there, so a
-  trapezoid across it misrepresents the force and leaves a spurious net force on the interface.
-- **`PinnedForceWarning`** (at `solve`, trapezoids only): an interior node of a force chain is covered by no trapezoid, so its force is
-  pinned to zero. See "Break points" below.
+Viscous parameters and densities are not mesh columns. They go in companion tables keyed to the mesh rows, in the
+same long format: one row per **element side**.
 
-### Break points: fault crossings, force junctions and open ends
+```python
+mesh = bemcs.Mesh.from_csv("mesh.csv", rheology="rheology.csv", density="density.csv")
+mesh = bemcs.Mesh(els, ..., rheology=rheology_table, density=density_table)
+```
 
-The force density can jump at some nodes of a force chain, so the force hats are cut there, and the trapezoid
-layout restarts there (`mesh.trapezoid_restart_points()`):
+```text
+element,side,model,eta_M,mu_K,eta_K          element,side,rho
+12,minus,maxwell,1e19,,                      12,minus,3300
+12,plus,burgers,1e19,3e10,1e17               12,plus,2700
+```
 
-- **fault crossings**, where a fault crosses an interface (`mesh.fault_crossings`);
-- **ends of slip/force overlaps**, where a stretch of coincident slip and force elements ends;
-- **force junctions**, nodes where three or more force elements meet, for example a layer interface meeting a
-  vertical contact (`bemcs.force_junctions(els, labels)`, `mesh.force_junctions`);
-- **open force ends**, force chains ending on a free surface.
+| Table | Columns | Sides not listed | Used by |
+| --- | --- | --- | --- |
+| `rheology` | `element`, `side`, `model` (`maxwell` or `burgers`), `eta_M`, `mu_K`, `eta_K` | elastic | `ViscoelasticOperator` ({doc}`viscoelastic`) |
+| `density` | `element`, `side`, `rho` | void (density 0) | gravity ({doc}`gravity`) |
 
-Each side (each branch, at a junction) takes its own free force value there. With trapezoids, the stride is counted
-from the break and the element next to it gets a half-hat `[e, e, e]`; if you give your own trapezoid connectivity,
-start from `mesh.split_force_trapezoids()` to get the same layout.
+- `element` is the 0-based row of the mesh file; `side` is `minus` or `plus`.
+- Each table is a CSV path, a pandas DataFrame, or a dict of columns.
+- A missing required value, a value the model does not use, a side listed twice, an element out of range, an
+  unknown column, model or side is an error that names the file line or table row.
+- `mesh.rheology_table()` and `mesh.density_table()` write the tables back.
+- The tables are stored as per-element arrays in `mesh.rheology` and `mesh.density`.
 
-In plane strain, also refine the force elements around a crossing, for example 4 times finer within about one fault
-length of it.
+**Which sides to list.** Follow the convention of the shear moduli:
 
-**Trapezoids only: use an odd number of elements between break points.** Stride-2 trapezoids cover every interior
-node of a segment
-with an odd number of elements. With an even number, the node next to one end is left uncovered and its force is
-pinned to zero, which gave about 5 times larger errors in a layered-medium test. `solve` then issues a
-`PinnedForceWarning`. Fix it with an odd count (refining by a factor 3 keeps an odd count odd), a force connectivity
-that covers every interior node, or the force hats (the default).
+- interface (`"h"`) elements: each side that is viscous, and the density of each side;
+- traction and displacement boundaries: the rheology of their material on both sides; the density on the material
+  side only (the outside is void, or an ocean with its own density);
+- faults (`"s"`): the rheology and density of the material on each side.
+
+**Reordering.** `Mesh.from_csv(reorder=True)` swaps the end points of every element with `x2 < x1`, which
+reverses its normal. The element keeps its row, and its sides are swapped with it, so moduli, rheology and
+densities stay with their material. Boundary values are not changed, so `from_csv` warns
+(`ReorderedElementsWarning`) and lists the elements. The default, `reorder=False`, flips nothing.
+
+## Checks on a mesh
+
+`Mesh` and `solve` warn about layouts that are known to cause trouble. They never change the mesh: each message
+names the elements and a fix.
+
+| Warning | Raised at | Meaning |
+| --- | --- | --- |
+| `MeshGapWarning` | `Mesh(...)` | two end points nearly coincide but are not identical. They are treated as two open tips, which turns a closed loop into an open chain. Make the coordinates identical. |
+| `HatConnectivityWarning` | `Mesh(...)`, slip `"hat"` with explicit connectivity | a non-tip slip element is the centre of no row, a row is centred on a tip element, or a row does not hold all neighbours of its centre (for example a junction row without `e4`). `bemcs.bemAssembly.hat_connectivity_issues(els, conn)` returns the same problems as a list. |
+| `OverlapRefinementWarning` | `Mesh(...)` | a fault lies on an interface and a slip node inside the overlap is not a force node. Use an integer number of force elements per slip element. |
+| `ReorderedElementsWarning` | `Mesh.from_csv(reorder=True)` | elements were reversed; check the boundary values. |
+| `MeshPropertyWarning` | `mesh.domain(...)`, which `solve` and the viscoelastic operators call | element sides facing one material carry different properties; a fault on a property jump has no interface on it; a traction boundary has different rheology on its two sides; a fault element is crossed near its centre by a viscosity contrast. |
+| `CollocationProximityWarning` | `solve` | a collocation point lies close to an element of another chain ({doc}`solving`). |
+| `CrossingRefinementWarning` | `solve` | a fault crosses an interface whose elements are not finer than the fault elements ({doc}`bases`). |
+| `TrapezoidCrossingWarning`, `PinnedForceWarning` | `solve`, trapezoids only | a trapezoid spans a break point; an interior force node is covered by no trapezoid ({doc}`bases`). |
+
+`print(mesh.domain(geometry="planestrain"))` summarises what the mesh describes: connected pieces, regions
+(bounded or not, material or void), bodies, and the rigid-body modes that `solve` will gauge.

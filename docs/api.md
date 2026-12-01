@@ -1,5 +1,8 @@
 # API reference
 
+The functions and classes below are the public interface. Those under `bemcs` are re-exported at the top level
+(`bemcs.Mesh`, `bemcs.solve`, ...). The lower-level modules at the end may change more often.
+
 ## Mesh and solver
 
 ```{eval-rst}
@@ -13,15 +16,12 @@
    solve
    assemble
    interface_kappa
+   uniform_background
+   completion_sources
    CoefficientLayout
    close_collocation_points
-   CollocationProximityWarning
-   TrapezoidCrossingWarning
-   HatConnectivityWarning
-   PinnedForceWarning
    one_ring_connectivity
    force_junctions
-   uniform_background
 ```
 
 ### Mesh methods
@@ -33,12 +33,47 @@
    :nosignatures:
 
    Mesh.from_csv
+   Mesh.domain
    Mesh.modulus_at
+   Mesh.density_at
    Mesh.values_on_elements
    Mesh.patch_connectivity
    Mesh.connectivity_table
+   Mesh.rheology_table
+   Mesh.density_table
    Mesh.split_force_trapezoids
    Mesh.trapezoid_restart_points
+```
+
+## Viscoelasticity
+
+`ViscoelasticOperator(mesh, geometry="planestrain", nu=...)` returns a `PlaneStrainViscoelasticOperator`, which has
+the same interface.
+
+```{eval-rst}
+.. currentmodule:: bemcs
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   ViscoelasticOperator
+
+.. currentmodule:: bemcs.viscoelastic_ps
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   PlaneStrainViscoelasticOperator
+
+.. currentmodule:: bemcs.viscoelastic
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   StateSpace
 ```
 
 ## Green's functions
@@ -68,7 +103,40 @@
    plot_mesh
 ```
 
+## Warnings
+
+Every warning names the elements involved and a fix. None of them changes the mesh.
+
+```{eval-rst}
+.. currentmodule:: bemcs
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   MeshGapWarning
+   HatConnectivityWarning
+   OverlapRefinementWarning
+   ReorderedElementsWarning
+   MeshPropertyWarning
+   CollocationProximityWarning
+   PointRowsWarning
+   CrossingRefinementWarning
+   TrapezoidCrossingWarning
+   PinnedForceWarning
+   NetLoadWarning
+   InconsistentSystemWarning
+   GravityGeometryWarning
+   GravityInstabilityWarning
+   TruncatedPlateWarning
+   ClampedTipWarning
+   ThinLayerResolutionWarning
+   SpuriousGrowthWarning
+```
+
 ## Kernels
+
+See {doc}`kernels` for what each kernel represents.
 
 ```{eval-rst}
 .. currentmodule:: bemcs
@@ -117,13 +185,14 @@
    laplacian_pointforce_sy
 ```
 
-## Lower-level API (`bemcs.bemAssembly`)
+## Lower-level API
 
-These functions are not re-exported at the top level. They build the pieces that `solve` assembles: basis
-transforms, element kernels and continuity operators. Use them to build custom systems (for example with
-friction) or to inspect a basis. They may change more often than the functions above.
+These functions are not re-exported at the top level. They build the pieces that `solve` and the viscoelastic
+operators assemble: basis transforms, element kernels, continuity operators and border rows. Use them to build
+custom systems (for example with friction) or to inspect a basis. They may change more often than the functions
+above.
 
-### Bases
+### Bases (`bemcs.bemAssembly`, `bemcs.force_hats`)
 
 ```{eval-rst}
 .. currentmodule:: bemcs.bemAssembly
@@ -141,9 +210,19 @@ friction) or to inspect a basis. They may change more often than the functions a
    trapezoid_coefficients
    trapezoid_connectivity
    patch_elements
+
+.. currentmodule:: bemcs.force_hats
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   force_hat_coefficients
+   force_node_matrix_quadratic
+   chain_tips
 ```
 
-### Element kernels
+### Element kernels (`bemcs.bemAssembly`, `bemcs.force_quadratic`)
 
 ```{eval-rst}
 .. currentmodule:: bemcs.bemAssembly
@@ -154,9 +233,38 @@ friction) or to inspect a basis. They may change more often than the functions a
 
    element_kernels_slip
    element_kernels_force
+
+.. currentmodule:: bemcs.force_quadratic
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   element_kernels_force_quadratic
 ```
 
-### Operators
+### Pressure layer (`bemcs.pressure_layer`)
+
+```{eval-rst}
+.. currentmodule:: bemcs.pressure_layer
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   element_kernels_pressure_q
+   element_kernels_line_force_q
+   laplace_q
+   element_kernels_pressure
+   laplace_element_integrals
+   moments
+   run_trace
+   dtn_one_point
+```
+
+`dtn_two_point`, the Dirichlet-to-Neumann map used by the operator, is documented in its docstring.
+
+### Operators and rows (`bemcs.bemAssembly`)
 
 ```{eval-rst}
 .. currentmodule:: bemcs.bemAssembly
@@ -169,9 +277,14 @@ friction) or to inspect a basis. They may change more often than the functions a
    slip_node_matrices
    force_node_matrix
    plane_strain_compliance
+   mean_rule
+   gauge_border
+   driven_border
+   reaction_sources
+   row_field_values
 ```
 
-### Mesh helpers
+### Mesh helpers (`bemcs.bemAssembly`, `bemcs.domain`)
 
 ```{eval-rst}
 .. currentmodule:: bemcs.bemAssembly
@@ -182,6 +295,23 @@ friction) or to inspect a basis. They may change more often than the functions a
 
    tip_elements
    fault_crossings
+   coincident_force_elements
+   overlap_refinement_issues
    node_gaps
    values_on_elements
+   rheology_from_table
+   density_from_table
+
+.. currentmodule:: bemcs.domain
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   analyze
+   Domain
+   Region
+   Body
+   property_issues
+   viscous_tips
 ```

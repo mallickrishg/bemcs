@@ -66,6 +66,23 @@ What happened:
 The two crack-tip elements carry no boundary condition: fault tips are clamped (slip and slip gradient go to zero),
 so the tip elements only taper the slip. See {doc}`user_guide/solving`.
 
+## What to add next
+
+Each of these builds on the same `Mesh`:
+
+| To model | Add | Read |
+| --- | --- | --- |
+| a free surface, a wall, a cavity | slip elements with a traction or displacement condition | {doc}`user_guide/mesh_input` |
+| regions of different shear modulus | interface elements (`bc_type` `"h"`) with `mu_minus` and `mu_plus` | {doc}`user_guide/heterogeneous` |
+| gravity (plane strain) | a density table, and `gravity={"g": ...}` in `solve` | {doc}`user_guide/gravity` |
+| viscous regions | a rheology table, and `bemcs.ViscoelasticOperator(mesh, ...)` | {doc}`user_guide/viscoelastic` |
+| responses to unit slip, for inversions or earthquake cycles | `bemcs.get_greens_functions` | {doc}`user_guide/greens_functions` |
+
 ## Next steps
 
-- {doc}`user_guide/index`: conventions, the mesh CSV format, boundary condition types, heterogeneous materials.
+- {doc}`capabilities`: what is supported, what warns and what is refused.
+- {doc}`user_guide/index`: conventions, the mesh CSV format, boundary condition types, bases, the solver.
+- {doc}`examples_index`: worked problems, run on every build.
+- {doc}`limitations`: read before trusting a result.
+
+Run the tests with `pytest` (`pytest --no-numba` for the plain-numpy kernels).

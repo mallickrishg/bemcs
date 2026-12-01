@@ -1,31 +1,50 @@
 # bemcs
 
-**B**oundary **E**lement **M**ethod with **C**ontinuous **S**ources: boundary value problems in 2-D linear
-elasticity (antiplane and plane strain), built from
+**B**oundary **E**lement **M**ethod with **C**ontinuous **S**ources: 2-D boundary value problems (antiplane and
+plane strain) for geophysics, in which only the boundaries are meshed: faults, free surfaces and material
+interfaces.
 
-- **quadratic slip elements** whose slip and slip gradient are continuous across nodes, so the singular parts of
+It is built from two kinds of source, both continuous across element nodes:
+
+- **quadratic slip elements**, whose slip and slip gradient are continuous, so the singular stresses of
   neighbouring elements cancel;
-- **quadratic force elements**, combined into hats like the slip, that represent the equivalent body forces of
-  material interfaces (heterogeneous, piecewise-uniform elasticity).
+- **quadratic line-force elements**, which represent everything that a homogeneous medium lacks: contrasts of
+  shear modulus, viscous flow and buoyancy all become forces on interfaces.
 
-Developed for geophysical and tectonic modelling, with a focus on earthquake-cycle deformation.
+## What it does
 
-- **New here?** Start with {doc}`getting_started`.
-- **Setting up a model?** The {doc}`user_guide/index` explains elements, sign conventions, the mesh input format,
-  boundary conditions and the solver.
-- **Need Green's functions** for an inversion or an earthquake-cycle model? See {doc}`user_guide/greens_functions`.
-- **Learning by example?** See the {doc}`examples_index`, run on every build.
-- **Want the maths?** See {doc}`theory/index`.
-- **Before trusting a result:** read {doc}`limitations`.
+| | Antiplane | Plane strain |
+| --- | --- | --- |
+| Faults, cracks, free surfaces, kinks and triple junctions | yes | yes |
+| Piecewise-uniform shear modulus | yes | yes |
+| Green's functions for slip inversions and earthquake-cycle models | yes | yes |
+| Maxwell and Burgers viscoelasticity, as a small linear model in time | yes | yes |
+| Gravity: flat, radial, self-gravity | no effect | yes |
+
+The full list, with what warns and what is refused, is in {doc}`capabilities`.
+
+## Where to start
+
+- **New here?** {doc}`getting_started`: install and run a first solve.
+- **What can it do?** {doc}`capabilities`.
+- **Setting up a model?** The {doc}`user_guide/index`: conventions, meshes and boundary conditions, bases, the
+  solver, heterogeneous materials, gravity, viscoelasticity, Green's functions.
+- **Want the maths?** {doc}`theory/index`.
+- **Which kernels exist?** {doc}`kernels`.
+- **Before trusting a result:** {doc}`limitations`.
+- **Learning by example?** {doc}`examples_index`, run on every build.
+- **Looking up a function?** {doc}`api`.
 
 ```{toctree}
 :maxdepth: 2
 :hidden:
 
 getting_started
+capabilities
 user_guide/index
-examples_index
 theory/index
+kernels
 limitations
 api
+examples_index
 ```

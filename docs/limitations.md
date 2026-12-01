@@ -6,6 +6,8 @@ What bemcs cannot do, or does less accurately, and how each case shows up:
 - **Warned:** a named warning says what is wrong and how to change the mesh.
 - **Silent:** nothing warns. Check these by refining the mesh.
 
+The supported features are listed in {doc}`capabilities`. Each warning class is documented in the {doc}`api`.
+
 ## Geometry and the elastic solution
 
 **Singularities at kinks and junctions.** Singular stresses cancel exactly only where neighbouring elements are
@@ -45,6 +47,9 @@ wall converges more slowly than second order (0.04 % at element length 0.025 of 
 ratio is not supported.
 
 ## Viscoelasticity and gravity
+
+How to set these problems up is in {doc}`user_guide/viscoelastic` and {doc}`user_guide/gravity`; the formulation
+is in {doc}`theory/viscoelastic` and {doc}`theory/gravity`.
 
 ### Refused
 
@@ -95,6 +100,16 @@ ratio is not supported.
   around $10^{-4}$.
 - **The pressure layer** (the viscous pressure gradient carried across faults and boundaries) is checked to
   first order against exact solutions for a uniform Maxwell medium.
+- **No restoring force without gravity.** A viscous region under a load that is not self-equilibrated creeps
+  without bound when gravity is off: linearly in time, through zero eigenvalues. On a truncated half-space the
+  creep rate grows like the logarithm of the mesh half-width (1.20 to 2.10 for half-widths 10 to 160 under a
+  localized surface load), so the late response measures the mesh, not the physics. With gravity the same meshes
+  settle to isostasy.
+- **Late times with gravity on a truncated mesh** are limited by the truncation: doubling the mesh extent halved
+  the error of a fault below a free surface.
+- **The relaxed end state.** `asymptote` and `relaxed_displacement_change` raise when a zero mode appears to carry
+  relaxation, which happens for some closed plane-strain regions with displacement-held boundaries. Use
+  `displacement_change` at a late time instead.
 
 ### Model scope
 

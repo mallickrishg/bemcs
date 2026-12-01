@@ -3,6 +3,9 @@
 Each example is a script in the repository's `examples/` folder, run when the documentation is built; the figures
 below are its output. Run a script from its own folder, since some read or write files next to it.
 
+The examples cover elastic problems. For viscoelasticity and gravity, the user guide has short runnable scripts:
+{doc}`user_guide/viscoelastic` and {doc}`user_guide/gravity`.
+
 ## Antiplane
 
 ```{toctree}

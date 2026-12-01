@@ -241,8 +241,53 @@ def fig_force():
     plt.close(fig)
 
 
+# -----------------------------------------------------------------------------------------
+# Figure 4: force, quadratic elements and hats (the default force basis)
+# -----------------------------------------------------------------------------------------
+def fig_force_hats():
+    from bemcs.force_hats import force_hat_coefficients
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.4), gridspec_kw={"width_ratios": [1, 1.6]})
+
+    def shapes(q):  # N_0, N_1, N_2 at q = s / w: node values at x1, the midpoint, x2
+        return np.array([q * (q - 1) / 2, 1 - q * q, q * (q + 1) / 2])
+
+    ax = axes[0]
+    q = np.linspace(-1, 1, 100)
+    for j, (N, name) in enumerate(zip(shapes(q), ("$N_0$ (start node)", "$N_1$ (midpoint)", "$N_2$ (end node)"))):
+        ax.plot(q, N, color=COLORS[j], lw=2, label=name)
+    ax.plot(q, np.ones_like(q), color=INK, lw=2.5, label="sum (uniform force)")
+    ax.axhline(0, color=GREY, lw=0.8, zorder=0)
+    ax.set_xticks([-1, 0, 1], ["-w", "0", "w"])
+    ax.set_ylim(-0.2, 1.55)
+    ax.set_title("(a) one element: three quadratic shape functions", color=INK, fontsize=10)
+    ax.legend(frameon=False, fontsize=8, loc="upper center", ncol=2)
+    tidy(ax, "position along element s", "force")
+
+    ax = axes[1]
+    n = 7
+    els = straight_fault(n)
+    F = np.asarray(force_hat_coefficients(els, geometry="antiplane"))  # (3 n, n): node values per hat
+    for p in range(n):
+        col = COLORS[p % len(COLORS)]
+        for e in range(n):
+            c = F[3 * e:3 * e + 3, p]
+            if np.abs(c).max() > 0:
+                ax.plot(els.x_centers[e] + q * els.half_lengths[e], c @ shapes(q), color=col, lw=2.5)
+        ax.plot(els.x_centers[p], 1.0, "o", color=col, ms=5)
+    lo, hi = ax.get_ylim()
+    element_guides(ax, els, lo, hi)
+    ax.set_title("(b) force hats on an open chain: one per element, free values at both ends",
+                 color=INK, fontsize=10)
+    tidy(ax, "x", "force")
+    fig.tight_layout()
+    fig.savefig(OUT / "force_hats.png", dpi=160)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     fig_slip_general()
     fig_slip_reduced()
     fig_force()
+    fig_force_hats()
     print("wrote", *sorted(p.name for p in OUT.glob("*.png")))
