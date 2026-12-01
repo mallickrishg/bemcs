@@ -12,7 +12,7 @@ largest; h = 0.1, 0.05, 0.025; fault through (0.15, 0), dips 90/60/30 degrees):
   first order and large, 5e-2 to 1e-1 at h = 0.025, growing as the dip gets gentler;
 - with a free half-hat on each side of the crossing (the default `split_force_trapezoids`
   layout now): 3e-3 to 5e-3 at h = 0.025, the level of a fault near the interface without
-  a crossing (test_dundurs.py). The nodal basis: 1e-3 to 2e-3.
+  a crossing (test_dundurs.py).
 """
 
 import warnings
@@ -164,7 +164,7 @@ def test_tapering_to_zero_at_the_crossing_is_much_worse():
 
 def _refined(dip, h, mu2, M, force_basis="hat"):
     """Like `crossing_mesh`, with force elements h / M within |x - XC| < 1."""
-    base = crossing_mesh(dip, h, mu2, force="nodal")
+    base = crossing_mesh(dip, h, mu2)
     els0, nf = base.els, len(base.elements("slip"))
     r = np.round(np.arange(0, 1.0 + 1e-12, h / M), 12)
     tail = graded(h)

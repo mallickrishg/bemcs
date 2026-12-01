@@ -37,9 +37,9 @@ trapezoids stable only on the coarse test mesh; ClampedTipWarning); G4 and W = 3
 better with every row a mean (h_rows/t_rows = "all": G4 +0.64 %, W = 30 0.98) than with the default (means only
 near singular points), which keeps flat free surfaces superconvergent (G1).
 
-**Done, verified, not merged: quadratic hat forces** (branch `quadratic-forces`, rebased on main 017dbee; user decision 2026-11-30).
-The force basis becomes one quadratic hat per element, like slip. Trapezoids and tents are to be replaced (deletion
-only after the user's yes). Theory: `quadratic_forces_theory.md` section Q.
+**Done, merged to main 2026-12-01: quadratic hat forces** (branch `quadratic-forces`; user decision 2026-11-30).
+The force basis is one quadratic hat per element, like slip. **User decision 2026-12-01:** trapezoids stay as an
+option; the tents (`basis={"force": "nodal"}`, `kink_offset`) are removed (branch `remove-tent-forces`). Theory: `quadratic_forces_theory.md` section Q.
 
 | Step | State |
 |---|---|
@@ -666,7 +666,7 @@ checked by:
       element, and the odd error f'(x - c) there gives O(h). The same density linearly interpolated gives O(h^2)
       (traction error 1.25e-2 -> 5.8e-3 vs 3.8e-3 -> 9.6e-4). Antiplane has no such coupling along the line,
       hence h^2 there.
-- [x] **P1d. Plane-strain force basis: option 1 chosen (user, 2026-11-16) and implemented: `basis={"force": "nodal"}`.**
+- [x] **P1d. Plane-strain force basis: option 1 chosen (user, 2026-11-16) and implemented: `basis={"force": "nodal"}`. Removed 2026-12-01 (superseded by the force hats; user).**
   - **Basis:** continuous piecewise-linear force, one unknown (a global force vector) per node, collocated at the node
     with normal = the average of the two element normals (`nodal_force_layout`, `nodal_force_coefficients`,
     `Mesh.nodal_layout`). Trapezoids remain available for comparison.
@@ -694,7 +694,7 @@ checked by:
       converging.
     - The proximity check now skips collinear overlaps, and works on collocation points (nodes included).
   - **`assemble`'s `rows`** gains "x" and "y" (the collocation point of each row).
-  - **Tests:** `tests/test_nodal_force.py`.
+  - **Tests:** `tests/test_nodal_force.py` (removed with the tents, 2026-12-01).
   - **Decision (user, 2026-11-16): trapezoids stay the default force basis** for their simplicity; "nodal" (tents)
     is an option for plane-strain cases that need second order on straight interfaces.
     - **Tent apex:** on a straight interface the stress of a tent is finite at its apex (it tends to f/2); at a

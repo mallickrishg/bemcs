@@ -243,4 +243,4 @@ node of a segment
 with an odd number of elements. With an even number, the node next to one end is left uncovered and its force is
 pinned to zero, which gave about 5 times larger errors in a layered-medium test. `solve` then issues a
 `PinnedForceWarning`. Fix it with an odd count (refining by a factor 3 keeps an odd count odd), a force connectivity
-that covers every interior node, or the nodal force basis.
+that covers every interior node, or the force hats (the default).

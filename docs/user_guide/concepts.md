@@ -28,7 +28,7 @@ Element coefficients are combined into the unknowns of the solve through a basis
 | slip | `"quadratic"` (default) | 3 per element and direction | General form: continuity of slip and slip gradient is imposed by extra rows. |
 | slip | `"hat"` | 1 per non-tip element and direction | Reduced form: one-ring hats satisfy continuity by construction. Same solution as `"quadratic"`. |
 | force | `"hat"` (default) | 1 per force element and direction | Quadratic hats, like the slip hats: a C1 piecewise-quadratic force density along each chain, with free ends where a chain ends and cut at junctions and fault crossings. Interface rows are element means. |
-| force | `"trapezoid"`, `"nodal"` | 1 per 3-element patch / per node | The older bases, still accepted by `solve`. First order with a stiff/soft contrast. |
+| force | `"trapezoid"` | 1 per 3-element patch | The older basis, still accepted by `solve`. First order with a stiff/soft contrast. |
 
 A **one-ring hat** belongs to one element. It is non-zero on that element and its immediate neighbours (every
 element that shares one of its end nodes), equals 1 at its own element centre, and goes to zero with zero slope at

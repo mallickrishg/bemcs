@@ -69,9 +69,7 @@ a quantity that jumps there. In that case the point moves `dr` element lengths t
 
 Interface (`"h"`) rows are therefore always one-sided. This is intrinsic: the interface condition uses the modulus
 on the sampled side, $\kappa = \mu_{\mathrm{side}}(1/\mu_- - 1/\mu_+)$ (see {doc}`heterogeneous`). With force
-hats the row is the mean over 8 points along the element, sampled on the same side. With the
-nodal (tent) force basis, nodes at a kink of the interface are sampled further off, at `kink_offset` element
-lengths (default 0.5).
+hats the row is the mean over 8 points along the element, sampled on the same side.
 
 `evaluate_fields` does not move points: an observation point exactly on an element gets the two-sided average of
 any quantity that jumps there.

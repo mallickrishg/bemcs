@@ -140,13 +140,9 @@ def _rows_from_kernels(mesh, rows, U, S, Ur=None, row_type=None, robin=True, Uc=
             v = ratio[i] * (dx * tx[i] + dy * ty[i])
         elif t == "h":
             kappa = _ba.interface_kappa(mesh.mu_minus[e], mesh.mu_plus[e], smp["side"])
-            if smp["nodal"][i] >= 0:
-                v = -kappa * (tx[i] if c == 0 else ty[i])
-                gn = nx[i] if c == 0 else ny[i]
-            else:
-                R = mesh.els.rot_mats[e]
-                v = -kappa * (R[0, c] * tx[i] + R[1, c] * ty[i])
-                gn = R[0, c] * nx[i] + R[1, c] * ny[i]
+            R = mesh.els.rot_mats[e]
+            v = -kappa * (R[0, c] * tx[i] + R[1, c] * ty[i])
+            gn = R[0, c] * nx[i] + R[1, c] * ny[i]
             if grav is not None and drho[e] != 0:
                 mu_opp = mesh.mu_plus[e] if smp["side"] < 0 else mesh.mu_minus[e]
                 v = v - smp["mu"] / mu_opp * drho[e] * gn * chi_h[i]
@@ -445,11 +441,8 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 n_vec = np.array([smp["nx"][i], smp["ny"][i]])
                 if t == "h":
                     mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
-                    if smp["nodal"][i] >= 0:
-                        proj = np.eye(2)[c]
-                    else:
-                        R = mesh.els.rot_mats[e]
-                        proj = R[:, c]
+                    R = mesh.els.rot_mats[e]
+                    proj = R[:, c]
                     for s, sgn in ((-1, 1.0), (1, -1.0)):
                         k = by_point_side.get((p, s))
                         if k is not None:  # the jump of the deviatoric viscous traction rho - pi n, per side

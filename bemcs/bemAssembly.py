@@ -1081,11 +1081,11 @@ _DEFAULT_BASIS = {"slip": "quadratic", "force": "hat"}  # Mesh defaults
 _NODES = {"slip": 3, "force": 2}  # nodes per element of the element basis
 _BASES = {
     "slip": ("quadratic", "constant", "hat"),
-    "force": ("hat", "quadratic", "linear", "constant", "trapezoid", "nodal"),
+    "force": ("hat", "quadratic", "linear", "constant", "trapezoid"),
 }
 _PATCH_BASES = ("hat", "trapezoid")
 # force bases built on the quadratic-force element DOFs (node values at x1, midpoint, x2; `force_quadratic`); the
-# others ("linear", "constant", "trapezoid", "nodal") on the linear ramps
+# others ("linear", "constant", "trapezoid") on the linear ramps
 _QUADRATIC_FORCE = ("quadratic", "hat")
 
 
@@ -1893,103 +1893,12 @@ def _shared_point(els, a, b):
     raise ValueError(f"elements {a} and {b} share no end point")
 
 
-def nodal_force_layout(els, breaks=None, tol=1e-9):
-    """Degrees of freedom of the nodal (continuous piecewise-linear) force basis on the
-    force elements `els`.
-
-    - Every chain node gets a hat (unit force at the node, linear to zero at the two
-      neighbouring nodes), collocated at the node.
-    - At a break point (`breaks`: fault crossings, open force ends, ends of slip/force
-      overlaps; see `Mesh.trapezoid_restart_points`) the force may differ on the two
-      sides. An interior break node gets one half-hat on each adjacent element; a chain
-      tip at a break (an open end) gets one half-hat. A half-hat is collocated at its
-      element's centre, since the break point itself lies on a slip element.
-    - Other chain tips are tapered: zero force, no unknown.
-
-    Returns a dict of arrays, one entry per unknown: "kind" ("node" / "end"), "owner"
-    (an element of the unknown, for boundary-condition data), "x", "y" (collocation
-    point), "nx", "ny" (unit normal there), "L" (local element length), and "support"
-    (a list of (element, ramp) pairs where the unknown's value is 1).
-    """
-    breaks = np.zeros((0, 2)) if breaks is None else np.asarray(breaks, float).reshape(-1, 2)
-    L_max = 2 * np.max(np.asarray(els.half_lengths)) if len(els.x_centers) else 1.0
-
-    def is_break(p):
-        return len(breaks) > 0 and np.hypot(breaks[:, 0] - p[0], breaks[:, 1] - p[1]).min() < tol * L_max
-
-    out = {k: [] for k in ("kind", "owner", "x", "y", "nx", "ny", "L", "support", "kink")}
-
-    def add(kind, owner, x, y, nx, ny, L, support, kink=0.0):
-        for k, v in zip(out, (kind, owner, x, y, nx, ny, L, support, kink)):
-            out[k].append(v)
-
-    def add_end(e, ramp):
-        add("end", e, float(els.x_centers[e]), float(els.y_centers[e]), float(els.x_normals[e]),
-            float(els.y_normals[e]), 2 * float(els.half_lengths[e]), [(e, ramp)])
-
-    for chain, closed in _chains(els):
-        n = len(chain)
-        pairs = [(chain[i - 1], chain[i]) for i in range(1, n)] + ([(chain[-1], chain[0])] if closed else [])
-        for a, b in pairs:
-            p, ra, rb = _shared_point(els, a, b)
-            if is_break(p):
-                add_end(a, ra)
-                add_end(b, rb)
-                continue
-            nx = els.x_normals[a] + els.x_normals[b]
-            ny = els.y_normals[a] + els.y_normals[b]
-            nn = np.hypot(nx, ny)
-            cosang = np.clip(els.x_normals[a] * els.x_normals[b] + els.y_normals[a] * els.y_normals[b], -1, 1)
-            add("node", b, p[0], p[1], float(nx / nn), float(ny / nn),
-                float(els.half_lengths[a] + els.half_lengths[b]), [(a, ra), (b, rb)], float(np.arccos(cosang)))
-        if not closed:
-
-            def ends_of(e):
-                return [((float(els.x1[e]), float(els.y1[e])), 1), ((float(els.x2[e]), float(els.y2[e])), 0)]
-
-            if n == 1:
-                tips = [(chain[0], p, r) for p, r in ends_of(chain[0])]
-            else:
-                s0, _, _ = _shared_point(els, chain[0], chain[1])
-                s1, _, _ = _shared_point(els, chain[-1], chain[-2])
-                tips = [(chain[0], p, r) for p, r in ends_of(chain[0]) if p != s0]
-                tips += [(chain[-1], p, r) for p, r in ends_of(chain[-1]) if p != s1]
-            for e, p, r in tips:
-                if is_break(p):
-                    add_end(e, r)
-    res = {k: np.array(v) if k != "support" else v for k, v in out.items()}
-    # an element collocated twice (two half-hats on one element) cannot be resolved
-    ends = res["owner"][res["kind"] == "end"] if len(res["owner"]) else np.zeros(0, dtype=int)
-    u, c = np.unique(ends, return_counts=True)
-    dup = u[c > 1]
-    if len(dup):
-        raise ValueError(f"force element(s) {list(dup)} carry two half-hats (break points at both ends): "
-                         "refine the force mesh so that at least two elements lie between break points")
-    return res
-
-
-def nodal_force_coefficients(els, layout, *, geometry):
-    """Transform from linear-force element DOFs to the nodal basis: (2 n_els, n_dof) in
-    antiplane; (2 n_els, 2, n_dof, 2) [element dof, local direction, unknown, global
-    direction] in plane strain (the unknowns are global force components x, y)."""
-    n_els, n_d = len(els.x_centers), len(layout["owner"])
-    pe = 1 if geometry == "antiplane" else 2
-    T = np.zeros((n_els * 2, pe, n_d, pe))
-    for j, support in enumerate(layout["support"]):
-        for e, r in support:
-            R = np.asarray(els.rot_mats[e])
-            T[2 * e + r, :, j, :] = R.T if pe == 2 else 1.0  # local = R^T global
-    return T[:, 0, :, 0] if geometry == "antiplane" else T
-
-
 def patch_elements(els, basis, connectivity=None, kind="slip"):
     """Element at the centre of each patch: the middle element of each connectivity
     row; by default every non-tip element for slip hats (one-ring), every element for force hats, and every other
     element along each chain for trapezoids (`trapezoid_connectivity`)."""
     if kind == "force" and basis == "hat":
         return np.arange(len(els.x_centers))
-    if basis == "nodal":
-        return nodal_force_layout(els)["owner"]
     if connectivity is not None:
         return _check_connectivity(connectivity, len(els.x_centers))[:, 1]
     if basis == "hat":
@@ -2130,8 +2039,6 @@ def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=Non
         return force_hat_coefficients(els, geometry=geometry, breaks=breaks, tapered=tapered)
     if basis == "hat":
         return hat_coefficients(els, connectivity, geometry=geometry)
-    if basis == "nodal":
-        return nodal_force_coefficients(els, nodal_force_layout(els, breaks), geometry=geometry)
     return trapezoid_coefficients(els, connectivity, geometry=geometry, breaks=breaks)
 
 
@@ -2438,7 +2345,7 @@ def _source_kernels(kind, x_obs, y_obs, els, geometry, mu, nu, basis, connectivi
         index, node = np.repeat(np.arange(n_els), n_nodes), np.tile(np.arange(n_nodes), n_els)
     elif basis == "constant":
         index, node = np.arange(n_els), np.full(n_els, -1)
-    elif index is not None:  # given by the caller (a Mesh's nodal force layout)
+    elif index is not None:  # given by the caller
         node = np.full(len(index), -1)
     else:  # patch bases: connectivity row, or the element of a one-ring patch
         index = patch_elements(els, basis, connectivity, kind=kind)
@@ -2527,7 +2434,7 @@ def get_force_kernels(
 
     Most users should build a `Mesh` and call `get_kernels` instead.
 
-    basis : {"hat", "quadratic", "linear", "constant", "trapezoid", "nodal"}
+    basis : {"hat", "quadratic", "linear", "constant", "trapezoid"}
         "hat" (the default): one quadratic hat per element, C1 piecewise-quadratic force along each chain with free
         ends (`force_hats`); "quadratic": 3 node values per element (x1, midpoint, x2; `force_quadratic`);
         "linear": 2 ramps per element, (w+s)/2w and (w-s)/2w; "constant": 1 per element (sum of the ramps);
@@ -2596,7 +2503,6 @@ class CoefficientLayout:
                 "1 per force element: amplitude of its quadratic hat, unit force at the element's centre "
                 "(neighbouring hats also contribute there)",
                 "trapezoid": "1 per trapezoid: force on its middle element (only that trapezoid covers it)",
-                "nodal": "1 per node (tent) or half-hat",
             }[b]
             n_src = (c.stop - c.start) // pe
             lines.append(f"  x[{c.start}:{c.stop}] {k}, {b} basis, {n_src} source coefficients ({what})")
@@ -2878,7 +2784,7 @@ class Mesh:
         {"slip": ..., "force": ...}. Defaults: "quadratic" slip, "hat" force (one quadratic hat per force
         element, `force_hats`).
         For `solve`: slip "quadratic" (general form with continuity rows) or
-        "hat" (one-ring hats); force "hat" (the default; "trapezoid" and "nodal" are the older bases).
+        "hat" (one-ring hats); force "hat" (the default; "trapezoid" is the older basis).
     connectivity : dict, optional
         {"slip": (n, 3) int, "force": (m, 3) int} with *global* element
         indices. Optional for "hat" and "trapezoid"; defaults from the mesh
@@ -3359,28 +3265,16 @@ class Mesh:
         pts = self.trapezoid_restart_points(tol) if points is None else points
         return idx[trapezoid_connectivity(sub, breaks=pts, tol=tol)]
 
-    def nodal_layout(self):
-        """`nodal_force_layout` of the force elements (local element indices), with breaks at
-        `trapezoid_restart_points()`. Cached."""
-        key = ("nodal",)
-        if key not in self._cache:
-            sub, _, _ = self.subset("force")
-            self._cache[key] = nodal_force_layout(sub, breaks=self.trapezoid_restart_points())
-        return self._cache[key]
-
     def transform(self, kind, *, geometry):
         """Basis transform of one source type (`basis_transform`; the identity for the
         element basis). Cached."""
         key = ("transform", kind, geometry)
         if key not in self._cache:
             sub, _, conn = self.subset(kind)
-            if self.basis[kind] == "nodal":
-                self._cache[key] = nodal_force_coefficients(sub, self.nodal_layout(), geometry=geometry)
-            else:
-                breaks = (self.trapezoid_restart_points()
-                          if kind == "force" and self.basis[kind] in ("trapezoid", "hat") else None)
-                self._cache[key] = basis_transform(sub, kind=kind, basis=self.basis[kind], geometry=geometry,
-                                                   connectivity=conn, breaks=breaks)
+            breaks = (self.trapezoid_restart_points()
+                      if kind == "force" and self.basis[kind] in ("trapezoid", "hat") else None)
+            self._cache[key] = basis_transform(sub, kind=kind, basis=self.basis[kind], geometry=geometry,
+                                               connectivity=conn, breaks=breaks)
         return self._cache[key]
 
     def _subset(self, kind):
@@ -3403,8 +3297,6 @@ class Mesh:
         """Number of source coefficients of one type (axis 1 of the kernels)."""
         b = self.basis[kind]
         n = len(self.elements(kind))
-        if b == "nodal":
-            return len(self.nodal_layout()["owner"])
         if b in _PATCH_BASES and self.connectivity[kind] is None:  # default patches
             sub, _, _ = self.subset(kind)
             return len(patch_elements(sub, b, kind=kind))
@@ -3442,9 +3334,6 @@ class Mesh:
                 el, nd = np.repeat(idx, nn), np.tile(np.arange(nn), len(idx))
             elif b == "constant":
                 el, nd = idx, np.full(len(idx), -1)
-            elif b == "nodal":
-                el = idx[self.nodal_layout()["owner"]]
-                nd = np.full(len(el), -1)
             else:
                 el = idx[patch_elements(sub, b, conn, kind=k)]
                 nd = np.full(len(el), -1)
@@ -3466,7 +3355,7 @@ class Mesh:
     def node_values(self, x, kind, *, geometry, frame="local"):
         """Slip at s = -w, 0, +w of every element of that type, shape (n, 3, n_dir), or
         force at (x1, midpoint, x2), shape (n, 3, n_dir), for the quadratic force bases (hat, quadratic), or at the
-        start and end node, shape (n, 2, n_dir), for the linear ones (linear, constant, trapezoid, nodal), from a
+        start and end node, shape (n, 2, n_dir), for the linear ones (linear, constant, trapezoid), from a
         solution x. frame: "local" (t, n) or "global" (x, y); antiplane has n_dir = 1."""
         sub, _, _ = self.subset(kind)
         c = self.element_coefficients(x, kind, geometry=geometry)
@@ -3703,7 +3592,6 @@ def get_kernels(x_obs, y_obs, mesh, *, geometry, mu=1.0, nu=None, use_numba=None
         U, S, info = _source_kernels(
             k, x_obs, y_obs, sub, geometry, mu, nu, mesh.basis[k], conn, use_numba,
             transform=mesh.transform(k, geometry=geometry),
-            index=mesh.nodal_layout()["owner"] if mesh.basis[k] == "nodal" else None,
         )
         if mesh.basis[k] not in _PATCH_BASES or conn is None:
             info.src_index = idx[info.src_index]  # subset -> global element index
@@ -3904,31 +3792,18 @@ H_MEAN_POINTS = 8  # quadrature points of the element-averaged interface rows (`
 MEAN_REACH = 2.0  # element-mean rows within this many element lengths of a singular node (`_near_singular_nodes`)
 _QUAD_FORCE_MEAN = np.array([1.0, 4.0, 1.0]) / 6  # mean over an element of N_0, N_1, N_2 (node values x1, mid, x2)
 
-_KINK_TOL = 1e-6  # radians: a nodal collocation node where the interface bends more is a kink
-
 
 def _collocation_points(mesh):
     """The collocation points of `assemble`, in row order: dict of arrays "owner" (the
     element whose boundary condition and moduli the row uses), "x", "y", "nx", "ny",
     "sx", "sy" (unit normal and tangent), "L" (length scale for the offset), "kind",
-    "nodal" (index into `Mesh.nodal_layout`, -1 if not nodal), "local" (index of the
+    "local" (index of the
     owner within its kind's subset), and "own" (list of the point's own elements)."""
-    rec = {k: [] for k in ("owner", "x", "y", "nx", "ny", "sx", "sy", "L", "kind", "nodal", "local", "own", "kink")}
+    rec = {k: [] for k in ("owner", "x", "y", "nx", "ny", "sx", "sy", "L", "kind", "local", "own")}
     els = mesh.els
     for k in mesh.kinds:
         sub, idx, conn = mesh.subset(k)
         b = mesh.basis[k]
-        if b == "nodal":
-            lay = mesh.nodal_layout()
-            for jj in range(len(lay["owner"])):
-                e = int(idx[lay["owner"][jj]])
-                nx, ny = lay["nx"][jj], lay["ny"][jj]
-                for key, v in (("owner", e), ("x", lay["x"][jj]), ("y", lay["y"][jj]), ("nx", nx), ("ny", ny),
-                               ("sx", ny), ("sy", -nx), ("L", lay["L"][jj]), ("kind", k), ("nodal", jj),
-                               ("local", int(lay["owner"][jj])), ("kink", lay["kink"][jj]),
-                               ("own", [int(idx[ee]) for ee, _ in lay["support"][jj]])):
-                    rec[key].append(v)
-            continue
         if b == "quadratic":
             local = np.setdiff1d(np.arange(len(idx)), tip_elements(sub))  # tips: clamped tapers
         elif b == "constant":
@@ -3940,7 +3815,7 @@ def _collocation_points(mesh):
             for key, v in (("owner", e), ("x", els.x_centers[e]), ("y", els.y_centers[e]),
                            ("nx", els.x_normals[e]), ("ny", els.y_normals[e]), ("sx", els.x_shears[e]),
                            ("sy", els.y_shears[e]), ("L", 2 * els.half_lengths[e]), ("kind", k),
-                           ("nodal", -1), ("local", int(le)), ("kink", 0.0), ("own", [e])):
+                           ("local", int(le)), ("own", [e])):
                 rec[key].append(v)
     return {key: (np.array(v) if key != "own" else v) for key, v in rec.items()}
 
@@ -4078,7 +3953,7 @@ class PinnedForceWarning(UserWarning):
     left out. Measured (example_layered_medium.py, contact between layer junctions): 5x
     larger errors than with odd segments. Fix: an odd number of elements between break
     points (refining by a factor 3 keeps the parity), a connectivity that covers every
-    interior node, or the nodal force basis."""
+    interior node, or the force hats (the default)."""
 
 
 def _warn_pinned_force_nodes(mesh, stacklevel=3):
@@ -4114,7 +3989,7 @@ def _warn_pinned_force_nodes(mesh, stacklevel=3):
             "crossings, open ends) with an even number of elements, and on a closed loop (no break points) "
             "with an odd number of elements. Use an odd number of elements between break points (refine by a "
             "factor 3 to keep it odd), an even number on a closed loop, a force connectivity that covers every "
-            "interior node, or the nodal force basis. A pinned node on a smooth interface costs several "
+            "interior node, or the force hats (the default). A pinned node on a smooth interface costs several "
             "per cent (a soft core in a disk: 4 to 7 %).",
             PinnedForceWarning,
             stacklevel=stacklevel,
@@ -4677,7 +4552,7 @@ def _gravity_roles(mesh):
 
 
 def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
-             proximity_tol=0.1, background=None, kink_offset=0.5, _stacklevel=3, _row_type=None, gravity=None,
+             proximity_tol=0.1, background=None, _stacklevel=3, _row_type=None, gravity=None,
              _robin=True, h_rows="mean", t_rows="mean"):
     """Linear system A x = b for a mesh with boundary conditions (see `solve`).
 
@@ -4717,9 +4592,9 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     n_cols = mesh.n_columns(geometry=geometry)
     if "slip" in mesh.kinds and mesh.basis["slip"] not in ("quadratic", "hat", "constant"):
         raise ValueError(f"slip basis {mesh.basis['slip']!r} is not supported by solve")
-    if "force" in mesh.kinds and mesh.basis["force"] not in ("hat", "nodal", "trapezoid"):
+    if "force" in mesh.kinds and mesh.basis["force"] not in ("hat", "trapezoid"):
         raise ValueError("solve uses the force hats (the default, Mesh(basis={'force': 'hat'})); the older "
-                         "'nodal' and 'trapezoid' bases are still accepted")
+                         "'trapezoid' basis is still accepted")
 
     # collocation points and the operators giving slip / force density there
     rec = _collocation_points(mesh)
@@ -4729,7 +4604,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     _warn_trapezoids_across_crossings(mesh, stacklevel=_stacklevel)
     _warn_crossing_refinement(mesh, stacklevel=_stacklevel)
     _warn_pinned_force_nodes(mesh, stacklevel=_stacklevel)
-    ops = []  # per collocation point: (pe, n_cols) slip / force density, local frame (global for nodal)
+    ops = []  # per collocation point: (pe, n_cols) slip / force density, local frame
     cache = {}
     for i_pt in range(len(colloc)):
         k, le = rec["kind"][i_pt], int(rec["local"][i_pt])
@@ -4749,19 +4624,8 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
         op = np.zeros((pe, n_cols))
         if k == "slip" or mesh.basis[k] in _QUADRATIC_FORCE:  # centre node (3 per element), local frame
             op[:, cols] = M[pe * (3 * le + 1) : pe * (3 * le + 2)] @ T
-        elif rec["nodal"][i_pt] < 0:  # trapezoids: force density at the element centre, local frame
+        else:  # trapezoids: force density at the element centre, local frame
             op[:, cols] = 0.5 * (M[pe * 2 * le : pe * (2 * le + 1)] + M[pe * (2 * le + 1) : pe * (2 * le + 2)]) @ T
-        else:  # nodal: force density at the collocation point, global frame
-            jj = int(rec["nodal"][i_pt])
-            lay = mesh.nodal_layout()
-            if lay["kind"][jj] == "node":
-                e_loc, r = lay["support"][jj][0]
-                nd = 2 * e_loc + (1 - r)  # node rows are (start, end); ramp 0 is the end node
-                local = M[pe * nd : pe * (nd + 1)] @ T
-            else:
-                e_loc = lay["support"][jj][0][0]
-                local = 0.5 * (M[pe * 2 * e_loc : pe * (2 * e_loc + 1)] + M[pe * (2 * e_loc + 1) : pe * (2 * e_loc + 2)]) @ T
-            op[:, cols] = local if pe == 1 else np.asarray(sub.rot_mats[e_loc]) @ local
         ops.append(op)
 
     # kernels at the collocation points, offset to the sampled side
@@ -4769,10 +4633,6 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     nx, ny = (rec["nx"], rec["ny"]) if len(colloc) else (np.zeros(0), np.zeros(0))
     sx, sy = (rec["sx"], rec["sy"]) if len(colloc) else (np.zeros(0), np.zeros(0))
     off = dr * L * _needs_side(mesh, rec, colloc)
-    if len(colloc) and kink_offset:
-        # at a kink the force layer of straight elements has a log-singular stress at the node
-        # (a polygon artefact): sample a finite distance away
-        off = np.where(rec["kink"] > _KINK_TOL, np.maximum(off, kink_offset * L), off)
     xo = (rec["x"] + side * off * nx) if len(colloc) else np.zeros(0)
     yo = (rec["y"] + side * off * ny) if len(colloc) else np.zeros(0)
     U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
@@ -4875,7 +4735,6 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
 
     A, b, rows = [], [], {"element": [], "component": [], "type": [], "x": [], "y": [], "_point": []}
     for i, e in enumerate(colloc):
-        nodal = rec["nodal"][i] >= 0
         for c in range(pe):
             t = mesh.bc_type[e, c] if _row_type is None else _row_type
             if t == "s":
@@ -4896,8 +4755,6 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                 kappa = interface_kappa(mesh.mu_minus[e], mesh.mu_plus[e], side)
                 if pe == 1:  # antiplane force kernel convention: mu0 lap(u) = f delta
                     row = ops[i][0] + kappa * flat(Tg, i, 0)
-                elif nodal:  # global frame: f - kappa T = 0
-                    row = ops[i][c] - kappa * flat(Tg, i, c)
                 else:  # plane-strain Kelvin convention: force acts along f
                     R = els.rot_mats[e]
                     t_local_c = R[0, c] * flat(Tg, i, 0) + R[1, c] * flat(Tg, i, 1)  # (R^T T)_c
@@ -4905,7 +4762,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                 if gravity is not None and pe == 2 and drho[e] != 0:
                     # a density jump adds the line force (mu / mu_opp) [rho] (g u_e + phi_1) n (reference units)
                     mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
-                    gn = (nx[i] if c == 0 else ny[i]) if nodal else (R[0, c] * nx[i] + R[1, c] * ny[i])
+                    gn = R[0, c] * nx[i] + R[1, c] * ny[i]
                     row = row - mu / mu_opp * drho[e] * gn * chi_h[i]
             if gravity is not None and _robin and t in ("t", "t_local") and robin[e] != 0:
                 # true traction of the modified stress plus chi n = the physical traction (note 4.2)
@@ -4931,13 +4788,11 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
                     rhs -= robin[e] * dirn * chi_bg_r[i]
                 if gravity is not None and t == "h" and pe == 2 and drho[e] != 0:
                     mu_opp = mesh.mu_plus[e] if side < 0 else mesh.mu_minus[e]
-                    gn = (nx[i] if c == 0 else ny[i]) if nodal else (R[0, c] * nx[i] + R[1, c] * ny[i])
+                    gn = R[0, c] * nx[i] + R[1, c] * ny[i]
                     rhs += mu / mu_opp * drho[e] * gn * chi_bg_h[i]
                 if t == "h":
                     if pe == 1:
                         rhs -= kappa * t_bg[i, 0]
-                    elif nodal:
-                        rhs += kappa * t_bg[i, c]
                     else:
                         rhs += kappa * (R[0, c] * t_bg[i, 0] + R[1, c] * t_bg[i, 1])
             b.append(rhs)
@@ -4948,7 +4803,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             rows["y"].append(rec["y"][i])
             rows["_point"].append(i)
     rows["_sample"] = {"x": xo, "y": yo, "nx": nx, "ny": ny, "sx": sx, "sy": sy, "mu_side": mu_side,
-                       "nodal": rec["nodal"] if len(colloc) else np.zeros(0), "side": side, "mu": mu,
+                       "side": side, "mu": mu,
                        "L": L, "owner": colloc, "h_mean": h_mean, "t_mean": t_mean}
     if gravity is not None:
         rows["_sample"].update({"robin_x": rx, "robin_y": ry, "gravity": gravity, "field_h": field_h,
@@ -5145,18 +5000,13 @@ def row_field_values(mesh, rows, field, *, geometry, row_type=None):
             kappa = interface_kappa(mesh.mu_minus[e], mesh.mu_plus[e], smp["side"])
             if pe == 1:
                 v[r] = kappa * tg[i, 0]
-            elif smp["nodal"][i] >= 0:
-                v[r] = -kappa * tg[i, c]
             else:
                 R = mesh.els.rot_mats[e]
                 v[r] = -kappa * (R[0, c] * tg[i, 0] + R[1, c] * tg[i, 1])
             if grav is not None and drho[e] != 0:  # as in `assemble`
                 mu_opp = mesh.mu_plus[e] if smp["side"] < 0 else mesh.mu_minus[e]
-                if smp["nodal"][i] >= 0:
-                    gn = nx[i] if c == 0 else ny[i]
-                else:
-                    R = mesh.els.rot_mats[e]
-                    gn = R[0, c] * nx[i] + R[1, c] * ny[i]
+                R = mesh.els.rot_mats[e]
+                gn = R[0, c] * nx[i] + R[1, c] * ny[i]
                 v[r] -= smp["mu"] / mu_opp * drho[e] * gn * chi_h[i]
         if grav is not None and t in ("t", "t_local") and robin[e] != 0 and row_type is None:
             dirn = (nx[i] if c == 0 else ny[i]) if t == "t" else float(c == 1)
@@ -5727,7 +5577,7 @@ def _warn_unbalanced(load, b, b_scale, info, stacklevel):
 
 
 def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None, return_system=False,
-          return_info=False, proximity_tol=0.1, solver="auto", background=None, kink_offset=0.5, driven=None,
+          return_info=False, proximity_tol=0.1, solver="auto", background=None, driven=None,
           return_driven=False, gravity=None, h_rows="mean", t_rows="mean"):
     """Solve a BEM problem defined by a Mesh with boundary conditions.
 
@@ -5735,7 +5585,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     piecewise-quadratic force density along each chain with free ends wherever a chain ends
     (a free surface, a wall, a junction) and cut at fault crossings (`Mesh.fault_crossings`),
     where the density jumps (`force_hats`). The interface rows are element means
-    (`h_rows`). The older trapezoids ("trapezoid") and tents ("nodal") are still accepted.
+    (`h_rows`). The older trapezoids ("trapezoid") are still accepted.
 
     The formulation follows the mesh bases:
 
@@ -5746,7 +5596,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
       BC row per direction at the centre of each hat element;
     - force "hat": one row per direction and force element, the mean over the element
       of the interface condition; force "trapezoid": at the centre of each trapezoid's
-      middle element; "nodal": at each node (half-hats at their element's centre).
+      middle element.
 
     Rows are exact: slip ("s") and force density ("h") at a collocation centre come
     from the basis transforms. "u", "u_local", "t", "t_local" and "h" rows sample the
@@ -5781,13 +5631,6 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         (`TrapezoidCrossingWarning`) when a force trapezoid spans a node where a fault
         crosses the force chain; both warnings point to a fix in the mesh or
         connectivity, which remain the user's choice.
-    kink_offset : float
-        Nodal force basis only: where the interface bends at a collocation node (a
-        polygonal approximation of a curved interface), the force layer of straight
-        elements has a log-singular stress at the node. The node is then sampled
-        kink_offset element lengths off the interface, on the sampled side (default
-        0.5; 0 disables). Straight nodes use the usual tiny offset `dr`. Curved
-        interfaces converge at first order either way (tasks.md P1c).
     h_rows : {"mean", "all", "point"}
         Force hats only: interface rows as the mean over their element within MEAN_REACH (2) element lengths of a
         kink, junction, tip or crossing and at the centre elsewhere (default "mean"; second order on curved,
@@ -5858,7 +5701,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
     A, b, rows = assemble(mesh, geometry=geometry, mu=mu, nu=nu, side=side, dr=dr, use_numba=use_numba,
                           proximity_tol=proximity_tol,
                           background=_with_sources(background, sources, geometry, mu_ref, nu),
-                          kink_offset=kink_offset, _stacklevel=4, gravity=gravity, h_rows=h_rows, t_rows=t_rows)
+                          _stacklevel=4, gravity=gravity, h_rows=h_rows, t_rows=t_rows)
     bad = ~np.isfinite(A).all(axis=1)
     if bad.any():
         raise FloatingPointError(
@@ -5892,7 +5735,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
                 warnings.simplefilter("ignore")
                 CT, bt, _ = assemble(mesh, geometry=geometry, mu=mu, nu=nu, side=side, dr=dr, use_numba=use_numba,
                                      background=_with_sources(background, sources, geometry, mu_ref, nu),
-                                     kink_offset=kink_offset, _row_type="t", proximity_tol=None, gravity=gravity)
+                                     _row_type="t", proximity_tol=None, gravity=gravity)
             tail.append(drv.values + drv.W @ bt)
         E, R, (n_m, n_u, n_d, _) = _border_system(mesh, A, rows, border, drv, CT, geometry, nu)
         Ab, cf, rf = _bordered_full(A, E, R)
