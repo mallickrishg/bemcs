@@ -85,7 +85,7 @@ Measured, Mexican hat with $V = 1 + 0.5e^{-x^2}$, flank $x = 0.6$, $h = 0.1, 0.0
 | node | rows | why |
 |---|---|---|
 | two-element node on a resolved curve between two prescribed-slip elements (bc "s") | **local** | the rows alone decide how the given slip is represented; local passes the rigid-motion patch test, and shear becomes second order |
-| isolated corner (`slip_gradient_corners`: kink > 5° and > 2x each neighbouring kink) | global (as before) | at a real corner $\nabla\mathbf u$ has 4 free components and the 2 gradient rows are wrong in either frame. Tank with 90° corners, elastic: local is 3-8x better at $\nu = 0.25$ and 5x worse at $\nu = 0.45$; keep the former rows |
+| corner (`slip_gradient_corners`: kink > 45°, or > 5° and > 2x each neighbouring kink) | global (as before) | at a real corner $\nabla\mathbf u$ has 4 free components and the 2 gradient rows are wrong in either frame. Tank with 90° corners, elastic: local is 3-8x better at $\nu = 0.25$ and 5x worse at $\nu = 0.45$; keep the former rows |
 | node of a solved-slip element (free surface "t", crack "t_local", wall "u") | global (as before) | the boundary rows decide the slip, and the element-mean traction rows (`t_rows="mean"`) are already second order there. Elastic disk vs Michell, local: N = 64/128/256 1.42 / 1.16 / 1.07x the error (both second order); arc crack: unchanged |
 | triple junction of three prescribed-slip branches | rotation rows (C.8) | the former Jacobian rows exclude rigid block rotations |
 | other triple junctions (e.g. a fault meeting a free surface), open node (tip) | unchanged (Jacobian rows, clamped tips) | solved slip, as above |
@@ -193,7 +193,12 @@ vanishes for constant curvature) is open.
 `solve` warns (`IrregularCurvedFaultWarning`) when two prescribed-slip elements meet at a kink above
 1e-3 rad (not a corner) with a length ratio above 1.25. The warning names the cause and both fixes: grade smoothly,
 or use `chord_slip`. The mesh and the values are not changed. It also fires when the values already come from
-`chord_slip`, because the mesh check cannot tell.
+`chord_slip`, because the mesh check cannot tell. A first version also fired on the recommended back-slip
+closure: a Gabor bend closed by one element per side, where a 0.05 element meets a 2-long straight one at 90°.
+Two adjacent 90° corners hid each other in the neighbour test (neither is twice the other), so they were
+treated as curve nodes. Every kink above 45° is now a corner (a curve resolved with 8 or fewer elements per turn
+is not resolved). The loop does not warn, its corners keep the global rows, and every measurement in this note
+is unchanged to 5e-11 (the closure carries a uniform translation, exact in both frames).
 
 **Solved slip and force interfaces are not affected.** There are no prescribed values to be consistent with, and
 the element-mean rows sum the kink logs with trapezoid-rule weights, which are second order on any spacing.
@@ -241,8 +246,22 @@ surface, keep the Jacobian rows (C.6). Antiplane rows are unchanged.
 **Measured.** Three rigidly rotating blocks ($\omega$ = 0.3, -0.5, 0.8), probes at the junctions and inside, quadratic
 and hat bases: round-off (1e-15 to 1e-12) for the straight triangle at every m, and for curved spiral branches
 inside a circle with even or uneven (ratio 3) elements. The former rows give 1e-2 to 0.6. All existing validations
-are unchanged (no test mesh has a junction of three prescribed-slip branches); the solution on a fault meeting a free
-surface is identical to 1e-15.
+are unchanged (no test mesh has a junction of three prescribed-slip branches); the solutions on a fault meeting a free
+surface (`test_junction_connectivity`) and on four random crossing-crack sets (`test_crossing_cracks`) are identical
+to the base commit within 3e-15.
+
+Viscoelastic: the three blocks in a uniform Maxwell full space (every element viscous on both sides). Rotation rows:
+the fault-traction states are 1e-12 and nothing relaxes (displacement change 5e-13). Former rows: traction states
+0.23 (straight) / 0.43 (curved), and a spurious relaxation of 1.7e-3 / 1.4e-3.
+
+Conditioning (condition number of the solve matrix, m = 4 / 8 / 16, former | rotation rows):
+
+| case | quadratic basis | hat basis |
+|---|---|---|
+| straight | 7.5e2 / 1.5e3 / 3.0e3 \| 5.2e2 / 1.0e3 / 2.1e3 | 5.0 \| 2.8 |
+| curved | 2.5e2 / 4.8e2 / 9.3e2 \| 3.2e2 / 6.9e2 / 1.4e3 | 2.0 \| 2.3 |
+
+The same order and the same linear growth with m: the rows stay well posed.
 
 ## C.9 Tests and measurements
 

@@ -69,7 +69,9 @@ meshes, before and after (C.7 table). Use plain values on smooth meshes, `chord_
 |---|---|---|
 | Triangle split by three radii, m = 2 / 4 / 8 / 16 elements per segment | 0.58 / 0.42 / 0.25 / 0.077 | 6e-15 / 5e-14 / 1e-13 / 1e-12 |
 | Spiral branches in a circle, m = 8, even / uneven elements, quadratic and hat | 1e-2 to 7e-2 | < 1e-12 |
-| Fault meeting a free surface (solved slip; rows unchanged) | | identical to 1e-15 |
+| Fault meeting a free surface; random crossing cracks (solved slip; rows unchanged) | | identical to 3e-15 |
+| Three rigid blocks in a Maxwell full space: fault-traction states / relaxation | 0.23-0.43 / 1.7e-3 | 1e-12 / 5e-13 |
+| Condition number, quadratic m = 16 straight / curved; hats | 3.0e3 / 9.3e2; 5.0 / 2.0 | 2.1e3 / 1.4e3; 2.8 / 2.4 |
 
 **Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
 reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.

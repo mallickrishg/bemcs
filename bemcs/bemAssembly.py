@@ -1094,6 +1094,9 @@ DEFAULT_SLIP_GRADIENT_FRAME = "auto"
 # kink angle of each neighbouring two-element node along the chain (an isolated bend, not a resolved curve)
 CORNER_RATIO = 2.0
 CORNER_MIN_ANGLE = np.deg2rad(5.0)
+# ... and every kink above CORNER_MAX_CURVE_ANGLE is a corner (a curve resolved by 8 or fewer elements per turn is
+# not resolved); this keeps adjacent corners, e.g. a closure loop with one element per side, from hiding each other
+CORNER_MAX_CURVE_ANGLE = np.deg2rad(45.0)
 
 
 def _check_gradient_frame(frame):
@@ -1109,7 +1112,9 @@ def slip_gradient_corners(els, ratio=None, min_angle=None):
     The kink angle at a node shared by exactly two elements is the angle between their tangents (0 on a straight
     run). A node is a corner if its angle exceeds `min_angle` (CORNER_MIN_ANGLE, 5 degrees) and `ratio`
     (CORNER_RATIO, 2) times the angle at each neighbouring two-element node (the other ends of its two elements;
-    tips and junctions count as 0): an isolated bend, which refinement does not smooth. Nodes on a resolved
+    tips and junctions count as 0): an isolated bend, which refinement does not smooth. Every kink above
+    CORNER_MAX_CURVE_ANGLE (45 degrees) is a corner too, so that neighbouring corners (a closure loop with one
+    element per side) do not hide each other. Nodes on a resolved
     curve (neighbouring angles alike, e.g. every node of a regular polygon) are not corners. Under
     slip_gradient_frame="auto" corners keep the global-frame gradient rows and all other two-element nodes get
     the local-frame rows (notes/curved_faults_theory.md)."""
@@ -1131,7 +1136,7 @@ def slip_gradient_corners(els, ratio=None, min_angle=None):
             continue
         nb = [angle.get(r, 0.0) for e in at[q]
               for r in ((float(x1[e]), float(y1[e])), (float(x2[e]), float(y2[e]))) if r != q]
-        if th > ratio * max(nb + [0.0]):
+        if th > CORNER_MAX_CURVE_ANGLE or th > ratio * max(nb + [0.0]):
             corners.append(q)
     return np.array(corners, float).reshape(-1, 2)
 

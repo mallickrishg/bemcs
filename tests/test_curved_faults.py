@@ -577,3 +577,51 @@ def test_rigid_blocks_meeting_at_junctions_are_stress_free(curved, uneven, basis
         out[frame] = np.sqrt(f["sxx"]**2 + f["syy"]**2 + 2 * f["sxy"]**2).max()
     assert out["auto"] < 1e-9
     assert out["global"] > 1e-2
+
+
+def test_closure_loop_corners_do_not_warn_but_a_jittered_bend_does():
+    """The recommended way to load a bend, a closed back-slip loop with one element per closure side: its four
+    90-degree corners are corners (adjacent corners must not hide each other) and the even bend gives no
+    IrregularCurvedFaultWarning; the same loop with jittered bend nodes warns."""
+    def loop(jitter):
+        u = np.linspace(0, 3, 61)
+        if jitter:
+            j = np.random.default_rng(2).uniform(-0.3, 0.3, len(u)) * 0.05
+            j[[0, -1]] = 0
+            u = u + j
+        xr = np.r_[u, np.linspace(3, 5, 9)[1:]]
+        xf = np.r_[-xr[:0:-1], xr]
+        pts = np.r_[np.c_[xf, _gabor(xf)], [[5, -2], [-5, -2], [-5, 0]]]
+        pts[-1] = pts[0]
+        nf = len(xf) - 1
+
+        def val(els):
+            v = np.zeros((len(els.x1), 2))
+            v[:nf, 0] = 1.0
+            c = slice(nf, None)
+            v[c, 0], v[c, 1] = els.x_shears[c], els.x_normals[c]
+            return v
+        return _slip_mesh(pts, val, None)
+    mesh = loop(False)
+    corners = sorted(map(tuple, GF.slip_gradient_corners(mesh.els)))
+    assert corners == [(-5.0, -2.0), (-5.0, 0.0), (5.0, -2.0), (5.0, 0.0)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", bemcs.IrregularCurvedFaultWarning)
+        bemcs.solve(mesh, geometry="planestrain", nu=NU)
+    with pytest.warns(bemcs.IrregularCurvedFaultWarning):
+        bemcs.solve(loop(True), geometry="planestrain", nu=NU)
+
+
+@pytest.mark.parametrize("curved", [False, True])
+def test_rigid_blocks_in_a_maxwell_full_space_do_not_relax(curved):
+    """The three rigid blocks with every element viscous on both sides: no stress, so the fault-traction states
+    are zero and nothing relaxes (rotation rows: 1e-12; the former Jacobian rows: fault tractions 0.23 / 0.43 and
+    a spurious displacement change 1.7e-3 / 1.4e-3, straight / curved)."""
+    els, val = _three_blocks(8, curved, False)
+    n = len(val)
+    mesh = bemcs.Mesh(els, bc_type=np.full((n, 2), "s"), bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat"},
+                      rheology={"eta_minus": np.ones(n), "eta_plus": np.ones(n)})
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU)
+    y0 = ve.initial_state()
+    du = ve.displacement_change(y0, [1.0, 10.0], np.array([0.0, 0.03, 0.0]), np.array([0.3, 0.05, 1.3]))
+    assert np.abs(y0[ve.fault]).max() < 1e-9 and np.abs(du).max() < 1e-9
