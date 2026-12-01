@@ -681,8 +681,10 @@ def dtn_two_point(els, sides, Rp, Rq, xs, ys, xb, yb, offsets=None, closed=True,
     points (xs, ys) inside it. Unknowns: one P_b and one q per sample, at (xb, yb), the sample's foot on the
     boundary (moved just inside the zone). Rp, Rq (3 n_els, n_s): the quadratic nodal values of the P and q
     traces from those unknowns (`run_trace`). Green's identity P(x) = int G q - int P dG/dn_out holds exactly at
-    both point sets (no Taylor shift between them):
+    both point sets (no Taylor shift between them)::
+
         samples:  SL_s Rq q - DL_s Rp P_b = P_s,      feet:  SL_b Rq q - DL_b Rp P_b - P_b = 0.
+
     Where two samples coincide (the samples of the two elements at a right-angle corner, each `offsets` along its
     own normal, land on the same point) or nearly so, the sample rows lose rank and q there is undetermined: the
     Taylor relation P_b - off q = P_s (off = `offsets`, the sample's distance from its foot) is added to the least
@@ -690,7 +692,7 @@ def dtn_two_point(els, sides, Rp, Rq, xs, ys, xb, yb, offsets=None, closed=True,
     on an unjittered 4 x 3 box q at the corners went from O(1) (1.7, 0.92, 0.57 for h = 0.2, 0.1, 0.05) to first
     order (4.4e-2, 2.2e-2, 1.1e-2) and stays fourth order elsewhere; a circle is unchanged.
     A bounded (`closed`) zone adds the compatibility row int q = 0 (which also removes the degenerate single
-    layer of a boundary of logarithmic capacity 1). Coincident faces (a fault in the zone) see only q_+ + q_-:
+    layer of a boundary of logarithmic capacity 1). Coincident faces (a fault in the zone) see only the sum of the two face fluxes:
     the split between them is not determined, and the minimum-norm solution is returned; the layer needs only
     the sum, [dP/dn]. Returns Dp, Dq (n_s, n_s): P_b = Dp P_s, q = Dq P_s."""
     sgn = np.repeat(-np.asarray(sides, float), 3)  # dG/dn_out = -side dG/dn'

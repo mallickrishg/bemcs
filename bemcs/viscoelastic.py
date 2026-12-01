@@ -178,18 +178,19 @@ def _warn_clamped_force_tips(mesh, stacklevel):
 
 
 class ViscoelasticOperator:
-    """Rate-form viscoelastic state-space model of a mesh (antiplane strain).
+    """Rate-form viscoelastic state-space model of a mesh. `geometry="planestrain"` builds a
+    `PlaneStrainViscoelasticOperator` (pressure states, pressure layer, gravity); this class is antiplane.
 
     Parameters
     ----------
     mesh : Mesh
         With `bc_type`, `mu_minus`/`mu_plus` and `rheology` (`Mesh(rheology=...)` or the
         companion rheology file of `Mesh.from_csv`). Rows "s", "u", "t"/"t_local" and "h"; slip hats or the
-        general quadratic form; trapezoid force. Every prescribed row is an input (its rate); a zero
+        general quadratic form; force hats (default) or trapezoids. Every prescribed row is an input (its rate); a zero
         rate is the homogeneous condition there (fixed slip, fixed displacement, fixed traction).
     geometry : "antiplane"
     mu : reference shear modulus of the kernels (leave it out; the result does not depend on it).
-    nu : Poisson's ratio (plane strain, not implemented yet).
+    nu : Poisson's ratio (plane strain only, required there, nu < 1/2).
     side : -1 or +1, the side the interface and fault tractions are sampled on (as in `solve`).
         The result does not depend on it.
     driven : list of dicts, optional
@@ -222,8 +223,7 @@ class ViscoelasticOperator:
     def __init__(self, mesh, *, geometry="antiplane", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
                  driven=None, h_rows=None, t_rows="mean"):
         if geometry != "antiplane":
-            raise NotImplementedError("ViscoelasticOperator: plane strain is not implemented yet "
-                                      "(stages 2 and 3 of viscoelastic_theory.md)")
+            raise ValueError(f"geometry must be 'antiplane' or 'planestrain', got {geometry!r}")
         if side not in (-1, 1):
             raise ValueError("side must be -1 or +1")
         if mesh.rheology is None:

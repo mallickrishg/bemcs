@@ -1762,13 +1762,16 @@ def force_open_ends(els, labels, bc_type=None, tol=1e-9):
     on a free-surface element: a slip element with a traction condition ("t" or "t_local"),
     at its end or inside it. (k, 2) points.
 
-    There the force basis is open: a free force value instead of tapering to zero, because
+    Used by the optional trapezoid force basis (force hats are free at every chain end): there
+    the trapezoid layout is open, a free force value instead of tapering to zero, because
     the interface reaches the free surface with non-zero force density. Only this case is
     open:
+
     - a chain that ends on a prescribed-slip fault ("s" elements only), e.g. a layer offset
       across a fault, keeps the ordinary tapered tip;
     - a fault that cuts through an interface (the chain passes through the fault) is a
       crossing (`fault_crossings`, `TrapezoidCrossingWarning`), not an open end.
+
     A node shared by the free surface and a fault (e.g. a fault on a contact, breaking the
     surface) is open, since the free surface touches it. Without bc_type (a kernel-only
     mesh) there are no open ends. The slip elements are unaffected: their topology is that
@@ -2817,12 +2820,14 @@ class Mesh:
     connectivity : dict, optional
         {"slip": (n, 3) int, "force": (m, 3) int} with *global* element
         indices. Optional for "hat" and "trapezoid"; defaults from the mesh
-        topology: one-ring hats on every non-tip slip element, and trapezoids
-        centred on every other element along each chain of force elements.
-        Where a force chain ends on a slip element (e.g. an interface meeting the
-        free surface, `mesh.force_open_ends`) the force is open there: the default
-        layout adds an open-end patch [e, e, e] (a free force value at the tip, see
-        `trapezoid_coefficients`) and counts the trapezoid stride from that end.
+        topology: one-ring hats on every non-tip slip element. Force hats (the
+        default force basis) need no connectivity: one hat per force element, free
+        at every chain end and cut at fault crossings (`force_hats`). For the
+        optional trapezoids the default layout centres a trapezoid on every other
+        element along each force chain; where a chain ends on a slip element
+        (`mesh.force_open_ends`) it adds an open-end patch [e, e, e] (a free force
+        value at the tip, see `trapezoid_coefficients`) and counts the stride from
+        that end.
         Slip hats next to a triple junction (three slip elements sharing a node, e.g. a
         fault breaking the free surface) need all neighbours of their centre: give such
         rows a 4th element (columns 4 and up, -1 where unused), e.g. [e1, e2, e3, e4]
@@ -2887,9 +2892,9 @@ class Mesh:
     density : path, DataFrame or dict, optional
         Density per element side, the same long format with columns element, side, rho.
         Sides not listed are void (density 0). Stored as `mesh.density` (DENSITY_KEYS:
-        rho_minus, rho_plus); `density_table` writes it back. Not used by any solver yet
-        (gravity, viscoelastic_theory.md section 4). (A dict keyed by DENSITY_KEYS is also
-        accepted.)
+        rho_minus, rho_plus); `density_table` writes it back. Used by `solve(gravity=...)` and
+        the plane-strain viscoelastic operator with gravity (viscoelastic_theory.md section 4). (A dict keyed
+        by DENSITY_KEYS is also accepted.)
     """
 
     def __init__(self, els, labels=None, basis=None, connectivity=None, bc_type=None,
@@ -4047,13 +4052,14 @@ def _warn_pinned_force_nodes(mesh, stacklevel=3):
 class CrossingRefinementWarning(UserWarning):
     """A fault crosses a material interface (a force chain with a modulus contrast) and
     the force elements there are not finer than the fault elements. At a crossing the
-    interface force density jumps and varies steeply within about half a fault length;
-    the trapezoids resolve that at first order, and the error surfaces as a net force
-    on the interface: a near-rigid offset of the displacement (growing like log L with
-    the mesh extent) that stresses do not show. Measured (tasks.md P2, plane strain, layer
-    over a half-space, h = fault element length = 0.025): 1e-2 to 7e-2 with uniform
-    elements, 2e-3 to 2e-2 with force elements 4x finer within about one fault length
-    of the crossing. Refinement is the user's choice; the warning does not change the mesh."""
+    interface force density jumps and varies steeply within about half a fault length.
+    Force hats are cut at the crossing, so the jump itself is represented, but coarse
+    force elements next to it under-resolve the steep variation; the error surfaces as a
+    net force on the interface: a near-rigid offset of the displacement (growing like
+    log L with the mesh extent) that stresses do not show. Measured with the older
+    trapezoids (tasks.md P2, plane strain, layer over a half-space, h = fault element
+    length = 0.025): 1e-2 to 7e-2 with uniform elements, 2e-3 to 2e-2 with force elements
+    4x finer within about one fault length of the crossing. Refinement is the user's choice; the warning does not change the mesh."""
 
 
 def _warn_crossing_refinement(mesh, tol=1e-9, ratio=0.5, stacklevel=3):

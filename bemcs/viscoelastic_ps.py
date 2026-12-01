@@ -9,12 +9,15 @@ the modified stress sigma' (= the stress without gravity), whose deviatoric part
 
 Rates (note 3.4, 3.5), with rho = (aM + aK) t - aK tK and pi = (aM + aK) p - aK pK on a side:
 
-    'h' rows:  dF' - kappa dT = (mu0 / mu_opp) (rho_- - rho_+) + mu0 kappa P_side n
+    'h' rows:  dF' - kappa dT = (mu0 / mu_opp) ((rho - pi n)_- - (rho - pi n)_+)   (the whole line force; the
+               layer's own interface jump is dropped, note 3.5a cause 3)
     't' rows:  (mu / mu0) dT = dt_given + rho - pi n        (on the material side)
     dt = (mu / mu0) dT - rho + pi n,   dp = (mu / mu0) p_hat - g_nu pi,   dtK = (t - tK) / tau,  dpK = ...
 
 with dT including the pressure layer, and p_hat the reference pressure rate of the slip and line forces only.
-Faults inside viscous regions are stage 7 and are refused.
+Faults with prescribed slip inside viscous regions carry face states and the pressure layer (note 3.6); traction
+cracks inside viscous material are refused. Gravity: flat, radial or self-gravity, with a density-jump state at
+internal density interfaces next to viscous material (note 4).
 """
 
 import warnings
@@ -167,10 +170,10 @@ def _material_side(mesh, e, side):
 
 class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     """`ViscoelasticOperator` in plane strain (built by `ViscoelasticOperator(mesh, geometry="planestrain",
-    nu=...)`). Same interface: A, G, initial_state, relax, integral, displacement_change, velocity, asymptote,
-    state_space. States (`state_info["kind"]`): "traction" vectors (x, y components), "pressure" per viscous
-    side, "kelvin_traction", "kelvin_pressure". `gravity` (flat, {"g": g}) uses the densities of the mesh:
-    the elastic-gravitational matrix of `solve(gravity=...)`. `pressure_offset`: the pressure states are
+    nu=...)`). Same interface: A, G, initial_state, relax, integral, displacement_change, velocity, asymptote
+    (`state_space` and `background_rate` are antiplane only so far). States (`state_info["kind"]`): "traction" vectors (x, y components), "pressure" per viscous
+    side, "kelvin_traction", "kelvin_pressure". `gravity` (flat {"g": g}, or radial / self-gravity as in `solve`) uses the
+    densities of the mesh: the elastic-gravitational matrix of `solve(gravity=...)`. `pressure_offset`: the pressure states are
     sampled that many element lengths into each side (on the element the tangential stress next to a
     line-force layer is under-resolved for every h). `h_rows`, `t_rows`: the row rules of `solve`, used by the
     elastic matrix, the traction states and the pressure-layer columns alike."""

@@ -260,9 +260,8 @@ above.
    moments
    run_trace
    dtn_one_point
+   dtn_two_point
 ```
-
-`dtn_two_point`, the Dirichlet-to-Neumann map used by the operator, is documented in its docstring.
 
 ### Operators and rows (`bemcs.bemAssembly`)
 
@@ -295,6 +294,7 @@ above.
 
    tip_elements
    fault_crossings
+   force_open_ends
    coincident_force_elements
    overlap_refinement_issues
    node_gaps

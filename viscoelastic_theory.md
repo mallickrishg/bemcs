@@ -2,8 +2,10 @@
 
 *Governing equations in rate form, gravity (flat and circular domains), the operator that `bemcs` provides
 and how a user couples it to a nonlinear fault law, mesh input, implementation on the heterogeneous-elastic
-solver (one-ring hat slip, trapezoidal force), tests, and open issues. Antiplane is implemented
-(section 5.6); plane strain and gravity are design.*
+solver, tests, and open issues. Antiplane and plane strain are implemented, with gravity (flat, radial,
+self-gravity) in plane strain. Since 2026-12-01 the force basis is quadratic hats with element-mean rows
+(`quadratic_forces_theory.md`); trapezoids remain an option, tents are removed. Sections below that describe
+trapezoids are the development history; the user-facing description is in `docs/`.*
 
 ---
 
@@ -834,8 +836,8 @@ quadratic hats where it follows the slip of a fault. Element-wise constant or li
 at nodes are not used: they put log or $1/r$ singularities at the nodes, the collocation points then
 sample them, and the error does not fall with refinement. The kernels are derived per element (linear or
 quadratic element shape functions, where they are elementary) and contracted with the basis transform,
-as `basis_transform` and `_apply_transform` do for slip and force today. Tents (the nodal basis) stay an
-option, not the default.
+as `basis_transform` and `_apply_transform` do for slip and force today. (Since 2026-12-01 force densities
+use quadratic hats and the tents are removed; the pressure layer uses quadratic densities.)
 
 - **Pressure layer (built, 3.5b):** displacement-rate and stress-rate kernels for a unit $[\mathcal{P}]$ double
   layer and a unit $[\partial_n\mathcal{P}]$ single layer on a quadratic element, from $H_i$ and $\partial_nH_i$
@@ -1365,8 +1367,8 @@ void), so assembly and `ViscoelasticOperator` do not change. A dict keyed by tho
 accepted (an advanced form, used by the tests); it must also describe Maxwell or Burgers bodies (a Kelvin
 element needs both `mu_K` and `eta_K`, and a finite `eta`). `mesh.rheology_table()` and
 `mesh.density_table()` write the long tables back, like `connectivity_table`. The mesh file no longer
-reads per-element `eta_*` columns: given, they are an error that points to the companion files. No solver
-uses the density yet.
+reads per-element `eta_*` columns: given, they are an error that points to the companion files. The density
+is used by `solve(gravity=...)` and the plane-strain operator with gravity (section 4).
 
 **Domain-level settings are not mesh data:** $\nu$ (uniform, for now) and the gravity specification are
 arguments of the operator.
@@ -1570,7 +1572,7 @@ bemcs.get_greens_functions(..., times=...)   time-dependent Green's functions as
 3. **Basis for the pressure data** on faces and interfaces: pressure jumps are proportional to
    $\partial_\ell v$ on faults, and the pressure-layer integrals need a piecewise-linear interpolation of
    $[\mathcal{P}]$. Decided: singularity-free bases (section 3.7): trapezoids on interfaces, the hat
-   derivative on faults; tents only as an option.
+   derivative on faults (since 2026-12-01: quadratic force hats; tents removed).
 4. **Conditioning of the eigen-decomposition.** $\mathbf A$ is not symmetric. If $\mathbf T$ is
    ill-conditioned, fall back to `expm`, a Schur form, or the ODE solver. Eigenvalues are real and
    non-positive in every antiplane test; plane strain and gravity are open.
