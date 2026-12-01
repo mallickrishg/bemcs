@@ -104,18 +104,18 @@ def test_every_source_is_one_non_negative_hat(case):
 
 
 def test_from_files_with_inferred_connectivity_matches_rybicki():
-    """The < 10-line workflow: a mesh file and its connectivity files (BCs on the rows)."""
+    """The < 10-line workflow: a mesh file (with its BCs) and its slip connectivity file; force hats need none."""
     path = os.path.join(EXAMPLES, "fault_through_interface")
     if not os.path.exists(path + ".csv"):
         pytest.skip("run examples/antiplane/ConstructMesh.py first")
     x_obs = np.r_[-np.geomspace(5, 0.02, 10), np.geomspace(0.02, 5, 10)]
     gf = _quiet(bemcs.get_greens_functions, path + ".csv", x_obs, np.full_like(x_obs, -1e-9),
                 geometry="antiplane",
-                connectivity=[path + "_force_connectivity.csv", path + "_slip_connectivity.csv"])
+                connectivity=[path + "_slip_connectivity.csv"])
     depth = -gf.sources["y"]
     D = 1.63
     u = gf(gf.amplitudes(np.where(depth < D, np.cos(0.5 * np.pi * depth / D) ** 2, 0.0)))["uz"]
-    assert np.abs(u - layered_image_series(x_obs, D, LAYERED_H, LAYERED_MU1, LAYERED_MU2)).max() < 1e-4  # measured 6e-5 (h = 0.05)
+    assert np.abs(u - layered_image_series(x_obs, D, LAYERED_H, LAYERED_MU1, LAYERED_MU2)).max() < 1e-5  # measured 1.0e-6 with force hats (trapezoids 6e-5), h = 0.05
 
 
 def test_options_and_errors():

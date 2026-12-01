@@ -46,7 +46,7 @@ def _interior(t, mu_tilde):
 
 def _errors(n, rheology, mu_tilde, times):
     m0 = inclusion_mesh(n, MU_I)
-    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "trapezoid"},
+    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "hat"},
                       rheology=rheology)
     ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU)
     bg = bemcs.uniform_background(tuple(S_INF), geometry="planestrain", nu=NU, mu_medium=MU_M)
@@ -83,7 +83,7 @@ def test_burgers_inclusion_relaxes_like_the_correspondence_solution():
 
 def test_plane_strain_needs_nu():
     m0 = inclusion_mesh(24, MU_I)
-    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "trapezoid"},
+    mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=MU_M, basis={"force": "hat"},
                       rheology={"eta_minus": 1.0})
     with pytest.raises(ValueError, match="needs nu"):
         bemcs.ViscoelasticOperator(mesh, geometry="planestrain")
@@ -132,7 +132,7 @@ def _viscous_tank(h, H):
     lab, inter = lab[keep], lab[keep] == "f"
     below = np.ones(len(lab), bool) if H == 0 else els.y_centers < -H - 1e-9
     return bemcs.Mesh(els, labels=lab, bc_type=mesh0.bc_type[keep], bc_value=mesh0.bc_value[keep], mu_minus=1.0,
-                      mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"} if inter.any() else {"slip": "hat"},
+                      mu_plus=1.0, basis={"slip": "hat", "force": "hat"} if inter.any() else {"slip": "hat"},
                       rheology={"eta_minus": np.where(inter | below, 1.0, np.inf),
                                 "eta_plus": np.where(below & ~inter, 1.0, np.inf)},
                       density={"rho_minus": np.full(len(lab), RHO), "rho_plus": np.where(inter, RHO, 0.0)})
@@ -275,7 +275,7 @@ HS_REF = np.array([[-0.170524, -0.13784, -0.09182, -0.051847],
                    [-0.544931, -0.42298, -0.20419, 0.002942]])
 
 
-def _halfspace_lid(L, h, end_h, H=0.5, alpha=1.2911, ratio=1.08, h_max=2.0, burgers=False):
+def _halfspace_lid(L, h, end_h, H=0.5, alpha=1.2911, ratio=1.08, h_max=2.0, burgers=False, force_basis="hat"):
     """Surface and lid base on [-L, L]: h near the load, growing to h_max, graded back to end_h at the ends
     (end_h >= h_max: no grading). Maxwell (eta = 1) below the lid, or Burgers (Kelvin mu_K = 2, eta_K = 0.5)."""
     xs, step = [0.0], h
@@ -296,13 +296,13 @@ def _halfspace_lid(L, h, end_h, H=0.5, alpha=1.2911, ratio=1.08, h_max=2.0, burg
     val = np.zeros((2 * n, 2))
     val[:n, 1] = -np.exp(-(els.x_centers[:n] / alpha) ** 2)
     kw = dict(labels=np.where(inter, "f", "s"), bc_type=[["h", "h"] if f else ["t", "t"] for f in inter],
-              bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"},
+              bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": force_basis},
               rheology={"eta_minus": np.where(inter, 1.0, np.inf), "eta_plus": np.full(2 * n, np.inf)},
               density={"rho_minus": np.ones(2 * n), "rho_plus": np.where(inter, 1.0, 0.0)})
     if burgers:
         kw["rheology"].update({"mu_K_minus": np.where(inter, 2.0, np.inf), "eta_K_minus": np.where(inter, 0.5, np.inf)})
     m0 = _quiet(bemcs.Mesh, els, **kw)
-    return _quiet(bemcs.Mesh, els, connectivity={"force": m0.split_force_trapezoids()}, **kw)
+    return m0  # force hats: cut at the crossings by default
 
 
 def test_truncated_lid_over_a_maxwell_half_space_with_gravity():
@@ -369,12 +369,11 @@ def _crossing_tank(h, W=8.0, D=4.0, H=1.0):
     below = (els.y_centers < -H - 1e-9) & ~inter
     kw = dict(labels=lab, bc_type=np.r_[np.asarray(m0.bc_type).reshape(nb, 2), [["s", "s"]] * n_f].astype(str),
               bc_value=np.r_[np.zeros((nb, 2)), np.column_stack([np.cos(0.5 * np.pi * uc) ** 2, 0 * uc])],
-              mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"},
+              mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "hat"},
               rheology={"eta_minus": np.where(inter | below, 1.0, np.inf),
                         "eta_plus": np.where(below & fault, 1.0, np.inf)},
               density={"rho_minus": np.ones(len(lab)), "rho_plus": np.where(inter | fault, 1.0, 0.0)})
-    conn = _quiet(bemcs.Mesh, els, **kw).split_force_trapezoids()
-    return _quiet(bemcs.Mesh, els, connectivity={"force": conn}, **kw)
+    return _quiet(bemcs.Mesh, els, **kw)  # force hats: cut at the crossings by default
 
 
 def test_fault_crossing_the_lid_base_is_stable():
@@ -395,9 +394,16 @@ def test_coarse_truncated_lid_ends_warn():
     """Under-resolved open lid ends (elements of 4H = 2 at the truncation, no grading) carry a growing mode without
     gravity (8.4e-3 at L = 40 alpha; gravity damps it on this mesh), and the runtime check names the truncated end
     (note 3.5a resolution rules). Graded to H/5 the same lid has none (-1.4e-4). With the one-point DtN the coarse
-    ends grew already at L = 15 alpha (2.2e-2; now -7.9e-4) and the graded L = 40 alpha lid grew too (8e-5)."""
+    ends grew already at L = 15 alpha (2.2e-2; now -7.9e-4) and the graded L = 40 alpha lid grew too (8e-5).
+    Measured on trapezoids (4.8e-2 now), which still show the warning; with force hats and element-mean rows the same
+    coarse ends are stable (-3.1e-5)."""
     with pytest.warns(bemcs.SpuriousGrowthWarning, match="truncated end"):
-        bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 2.0), geometry="planestrain", nu=0.25)
+        bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 2.0, force_basis="trapezoid"), geometry="planestrain",
+                                   nu=0.25)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        ve = bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 2.0), geometry="planestrain", nu=0.25)
+    assert ve.check_stability() < 1e-8 * np.abs(np.linalg.eigvals(ve.A)).max()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ve = bemcs.ViscoelasticOperator(_halfspace_lid(40 * 1.2911, 0.4, 0.1), geometry="planestrain", nu=0.25)

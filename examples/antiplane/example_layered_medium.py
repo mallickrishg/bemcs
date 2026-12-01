@@ -21,16 +21,13 @@
 #
 # Each layer interface meets the contact at a **junction** of four force elements. The force density of
 # each branch takes its own value there, so every branch ends with a free (open) end, like the contact's
-# end at the free surface (`mesh.force_junctions`, `mesh.force_open_ends`; bemcs's default trapezoid
-# layout does this). Tapering the branches to zero at the junction instead gave 3-4x larger errors (part 1:
+# end at the free surface (`mesh.force_junctions`, `mesh.force_open_ends`; bemcs's default force hats
+# do this). Tapering the branches to zero at the junction instead gave 3-4x larger errors (part 1:
 # 2.6e-2 and 1.1e-2 instead of 8.6e-3 and 3.0e-3).
 #
-# **Odd segments.** Stride-2 trapezoids with a free end at both ends tile only an odd number of
-# elements. A segment between two break points (here: the contact between the free surface and the
-# first junction, and between junctions) with an even number of elements leaves the node next to one
-# end pinned to zero (`PinnedForceWarning`), which cost a factor 5 in accuracy in part 2. So the layer
-# depths are odd multiples of the element length, and the convergence studies refine by a factor 3,
-# which keeps them odd.
+# The layer depths are odd multiples of the element length and the convergence studies refine by a factor
+# 3: a constraint of the older stride-2 trapezoids, kept so the results compare with earlier runs (the
+# force hats take any number of elements).
 #
 # **Exact check.** If the stack on the right is the one on the left scaled by a constant c
 # (mu_right(z) = c mu_left(z)), the solution is u = a S for x < 0 and u = b S for x > 0, where S is the
@@ -122,7 +119,7 @@ def layered_medium_mesh(mu_left, mu_right, depths, h=0.05, L=300.0, h_max=None, 
     els.x1, els.y1, els.x2, els.y2 = (c.astype(float) for c in cols[:4])
     bemcs.standardize_els_geometry(els, reorder=False)
     return bemcs.Mesh(els, bc_type=cols[4], bc_value=cols[7].astype(float), mu_minus=cols[5].astype(float),
-                      mu_plus=cols[6].astype(float), basis={"slip": "hat", "force": "trapezoid"})
+                      mu_plus=cols[6].astype(float), basis={"slip": "hat", "force": "hat"})
 
 
 def surface_displacement(mesh, x_obs):
@@ -327,6 +324,5 @@ print("part 2 self-convergence vs h = %g: %s" % (h_ref, ", ".join(f"{e:.1e}" for
 # **Meshing notes.** Interface depths above D are fault nodes, so each junction is a node of the fault,
 # the contact and both layer interfaces. Elements away from the fault are log-spaced, capped at five
 # times the thinnest layer so that the free surface and the interfaces stay resolved relative to each
-# other. The default force layout restarts the trapezoids at every junction and gives each branch a
-# free end there, and an open end where the contact meets the free surface. Segments of the contact
-# between break points have an odd number of elements (see the top of this file).
+# other. The default force hats are cut at every junction, with a free end on each branch there and
+# where the contact meets the free surface.

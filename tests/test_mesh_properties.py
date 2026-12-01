@@ -241,8 +241,6 @@ def test_layered_viscoelastic_case_from_files(tmp_path):
     pd.DataFrame({"x1": els.x1, "z1": els.y1, "x2": els.x2, "z2": els.y2, "label": mesh.labels,
                   "BC_type": mesh.bc_type[:, 0], "value": mesh.bc_value[:, 0],
                   "mu_minus": mesh.mu_minus, "mu_plus": mesh.mu_plus}).to_csv(mesh_path, index=False)
-    conn_path = os.path.join(tmp_path, "force.csv")
-    mesh.connectivity_table("force", geometry="antiplane", bc=False).to_csv(conn_path, index=False)
     # the rheology file written by hand (not by rheology_table)
     rh_path = os.path.join(tmp_path, "rheology.csv")
     with open(rh_path, "w") as f:
@@ -251,13 +249,12 @@ def test_layered_viscoelastic_case_from_files(tmp_path):
             f.write(f"{e},minus,burgers,1.0,1.5,0.6\n")
         for e in np.flatnonzero(below):
             f.write(f"{e},minus,maxwell,2.0,,\n{e},plus,maxwell,2.0,,\n")
-    from_file = bemcs.Mesh.from_csv(mesh_path, basis=mesh.basis, connectivity={"force": conn_path},
-                                    rheology=rh_path)
+    from_file = bemcs.Mesh.from_csv(mesh_path, basis=mesh.basis, rheology=rh_path)  # force hats: no connectivity
     for k in RHEOLOGY_KEYS:
         np.testing.assert_array_equal(from_file.rheology[k], mesh.rheology[k])
     # the written table reads back to the same arrays too
     mesh.rheology_table().to_csv(rh_path, index=False)
-    again = bemcs.Mesh.from_csv(mesh_path, basis=mesh.basis, connectivity={"force": conn_path}, rheology=rh_path)
+    again = bemcs.Mesh.from_csv(mesh_path, basis=mesh.basis, rheology=rh_path)
     for k in RHEOLOGY_KEYS:
         np.testing.assert_array_equal(again.rheology[k], mesh.rheology[k])
 
@@ -311,7 +308,7 @@ def test_reorder_flags_a_partly_flipped_loop(tmp_path):
     pd.DataFrame({"x1": els.x1, "z1": els.y1, "x2": els.x2, "z2": els.y2, "BC_type": "h", "value": 0.0,
                   "mu_minus": 3.0, "mu_plus": 1.0}).to_csv(mesh_path, index=False)
     with pytest.warns(bemcs.ReorderedElementsWarning, match="head to head or tail to tail"):
-        _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, reorder=True, basis={"force": "trapezoid"})
+        _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, reorder=True, basis={"force": "hat"})
 
 
 def _quiet_except_reorder(f, *a, **k):
@@ -334,15 +331,13 @@ def test_reorder_gives_the_same_viscoelastic_operator(tmp_path):
                   "z2": sw(els.y2, els.y1), "label": mesh.labels, "BC_type": mesh.bc_type[:, 0],
                   "value": mesh.bc_value[:, 0], "mu_minus": sw(mesh.mu_minus, mesh.mu_plus),
                   "mu_plus": sw(mesh.mu_plus, mesh.mu_minus)}).to_csv(mesh_path, index=False)
-    conn_path = os.path.join(tmp_path, "force.csv")
-    mesh.connectivity_table("force", geometry="antiplane", bc=False).to_csv(conn_path, index=False)
     t = mesh.rheology_table()
     t.loc[rev[t["element"]], "side"] = t.loc[rev[t["element"]], "side"].map({"minus": "plus", "plus": "minus"})
     rh_path = os.path.join(tmp_path, "rheology.csv")
     t.to_csv(rh_path, index=False)
     with pytest.warns(bemcs.ReorderedElementsWarning) as rec:
         b = _quiet_except_reorder(bemcs.Mesh.from_csv, mesh_path, basis=mesh.basis,
-                                  connectivity={"force": conn_path}, rheology=rh_path, reorder=True)
+                                  rheology=rh_path, reorder=True)
     assert not any("head to head" in str(w.message) for w in rec)
     for k in RHEOLOGY_KEYS:
         np.testing.assert_array_equal(b.rheology[k], mesh.rheology[k])
@@ -364,7 +359,7 @@ def test_reorder_gives_the_same_viscoelastic_operator(tmp_path):
 
 LOOP_N = 24
 LOOP = {
-    "h": {"mu": (3.0, 1.0), "rho": (3.0, 1.0), "basis": {"force": "trapezoid"},
+    "h": {"mu": (3.0, 1.0), "rho": (3.0, 1.0), "basis": {"force": "hat"},
           "rheology": ("burgers", 2.0, 1.5, 0.6), "outside_rheology": None},
     "t": {"mu": (1.0, 1.0), "rho": (None, 2.7), "basis": {"slip": "hat"},
           "rheology": ("maxwell", 2.0, None, None), "outside_rheology": ("maxwell", 2.0, None, None)},

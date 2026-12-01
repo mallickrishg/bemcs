@@ -7,16 +7,115 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 
 ## 0. OPEN PROBLEMS AND TO-DO (as of 2026-11-30): read this first
 
-**Next major task: quadratic hat forces** (user decision, branch `quadratic-forces`). The force basis becomes one
-quadratic hat per element, like slip. Trapezoids and tents are to be replaced.
-1. Derive analytic kernels for a quadratically varying line force, in antiplane and plane strain. Benchmark the
-   linear case against the existing kernels and test against known analytic and numerical solutions.
-2. Hats, one-ring hats and triple junctions as for slip. Add a free-end rule for forces, since F is nonzero
-   where an interface meets a wall or truncation.
-3. Port to numba (`use_numba=None` default), with a numba-vs-numpy test.
-4. Switch `solve`, `evaluate_fields`, the VE operators, the gravity rows and every example to the new basis.
-5. Return to VE+gravity and re-measure: the G4 slow pole, the elastic lid over μ2 = 0.01 / 1e-3, the W = 30
-   tank, the stiff inclusion, and the gate matrix.
+**Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
+reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.
+
+| Case | Trapezoids (before) | Force hats + element-mean rows (after) |
+|---|---|---|
+| Isolated chain, linear F_n: shear bias at centres | -0.28 h F' (nu = 0) | 1e-17 |
+| Inclusion mu_i = 100, inside stress, n = 64/128/256 | 73 / 35 / 17 % | 8.9 / 2.2 / 0.53 % |
+| Inclusion mu_i = 4 / 0.25 / 0.01, n = 256 | 3.6e-3 / ~2e-3 / ~6e-3 | 1.2e-4 / 4.6e-5 / 8.5e-5 |
+| Lid mu2 = 0.01, nu = 0.25, h = 0.1/0.05/0.025 | 19.5 / 10.5 / ~6 % | 0.13 / 0.03 / 0.01 % |
+| Lid mu2 = 1e-3, nu = 0 / 0.25 / 0.45, h = 0.1 -> 0.025 | 45 -> 13 % (nu = 0.25) | 0.40 -> 0.025 / 0.18 -> 0.019 / 0.49 -> 0.017 % |
+| G4 slow pole, h = 0.1/0.05/0.025 (exact 3.967e-3) | +23.7 / +19.5 / +15.6 % | +1.09 / +0.23 / +0.07 % |
+| W = 30 tank, n = 2 relaxed (t/tau 300) / exact | 577 / 2794 (0.21) | 2624 / 2794 (0.94) |
+| Density 1 (light lid / Maxwell), late, h = 0.2/0.1/0.05 | 0.09 / 0.05 / 0.02 % | 0.03 / 0.01 / 0.00 % |
+| Density 2 (small drho), late | 0.60 / 0.21 / 0.17 % | 0.10 / 0.03 / 0.01 % |
+| Density 3a (dense lid / Maxwell), late | 2.7 / 1.2 / 0.8 % | 0.64 / 0.15 / 0.06 % |
+| Density 3b RT growth rate (exact 0.12928) | 0.12838 / 0.12895 / 0.12912 | 0.1295 / 0.1293 / 0.1293 |
+| Density v2 (Maxwell / Maxwell), late | 0.01 / 0.01 / 0.00 % | 0.07 / 0.01 / 0.00 % |
+| Density v3 (inverted Maxwell), late | 0.35 / 0.18 / 0.11 % | 0.01 / 0.02 / 0.02 % |
+| Ring core rho 1.05, self-gravity, late, N = 64/128/256 | 3.06 / 1.74 / 0.92 % | 0.23 / 0.05 / 0.01 % (on 224b0cb) |
+| G6 Maxwell disk (self-gravity), N = 64/128 | 5.6e-3 / 3.4e-3 | 6.0e-3 / 1.5e-3 (2nd order) |
+| G7 ring over Maxwell core, N = 64/128 | 2.3e-2 / 1.6e-2 | 2.3e-3 / 5.3e-4 |
+| Edge matrix late (E1, E2, E6, E9, E10), h = 0.2 / 0.1 | 0.8-2.4 % / 0.6-1.6 % | 0.05-0.21 % / 0.00-0.08 %; E9 junction growth gone |
+| Savage-Prescott layered Maxwell (antiplane), h = 0.1/0.05 | 9.4e-4 / 4.3e-4 | 4.8e-5 / 4.4e-5 (floor) |
+| Fault in closed viscous tank, h = 0.1 | 4.7e-2 .. 7.4e-2 | 2.4e-3 .. 4.0e-3 |
+
+What did not improve: the antiplane clamped-plate growing mode (interface ending on a clamped tip; hats 0.19,
+trapezoids stable only on the coarse test mesh; ClampedTipWarning); G4 and W = 30 at h = 0.1-0.2 are a little
+better with every row a mean (h_rows/t_rows = "all": G4 +0.64 %, W = 30 0.98) than with the default (means only
+near singular points), which keeps flat free surfaces superconvergent (G1).
+
+**Done, verified, not merged: quadratic hat forces** (branch `quadratic-forces`, rebased on main 017dbee; user decision 2026-11-30).
+The force basis becomes one quadratic hat per element, like slip. Trapezoids and tents are to be replaced (deletion
+only after the user's yes). Theory: `quadratic_forces_theory.md` section Q.
+
+| Step | State |
+|---|---|
+| 1. Kernels, quadratic line force, both geometries | **done.** `bemcs/force_quadratic.py` (closed-form moments shared with the pressure layer, endpoint-factored; Gauss-Legendre beyond 4 w). `tests/test_force_quadratic.py`: mpmath point-source quadrature to 1e-11 down to 1e-6 L from the nodes and on the element; linear/constant reproduce the old kernels to rounding (the old closed form loses ~1e-13 at R/w = 100, the new one does not); jump, equilibrium, reversal. An independent sympy derivation (subagent) agrees to <= 1.5e-14 everywhere, 1e-8 L from nodes included. |
+| 2. Hat basis, free-end rule | **done.** `bemcs/force_hats.py`: B-splines in arc length per chain (cut at junctions and fault crossings); interior hats = slip one-ring hats (bit-identical); free ends fold the tip B-spline in through the blossom, so the span holds every quadratic up to the end (linear on 2 elements, constant on 1). |
+| 3. Numba | **done** (default backend; numba vs numpy 1e-13 test). |
+| 4. Default everywhere | **partly.** Wired: kernels, transforms, layout, `assemble`/`solve` 'h' rows, `evaluate_fields`. Element-averaged 'h' rows (`h_rows="mean"`, default for hats). **Waiting:** the gravity rows and VE operators, until branch `fix-density-jump` (session 4c1818) is on main and this branch is rebased (agreed with session 920786c7). Mesh default, tests, examples: next. |
+| 5. Verify | **in progress**, table below. |
+| 6. VE + gravity re-measure | after the rebase. |
+
+Findings so far (lid: `_tank`, mu2 = 0.01, nu = 0.25; error of surface u_y):
+
+| Case | trapezoid | hat |
+|---|---|---|
+| Isolated chain, linear F_n: shear bias at centres | -0.28 h F' (nu = 0) | 1e-17 |
+| Inclusion mu_i = 100, inside stress, n = 64 / 128 / 256 | 73 / 35 / 17 % | 8.9 / 2.2 / 0.53 % (2nd order, with mean 'h' rows) |
+| Inclusion mu_i = 4, n = 256 | 3.6e-3 | 1.2e-4 |
+| Lid, h = 0.1 / 0.05 / 0.025 | 19.5 / 10.5 / - % | 6.7 / 3.5 / 1.9 % (1st order: junction) |
+
+Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error):
+
+| Variant | nu = 0 | nu = 0.25 | nu = 0.45 |
+|---|---|---|---|
+| hats, C1 wall slip (current) | 12 / 7.0 / - % | 6.7 / 3.5 / 1.9 % | 0.99 / 1.3 / - % |
+| wall slip C0 at the junctions (+1 collocation point each, soft side) | 0.08 / 0.70 / 0.89 % | 0.43 / 0.31 / 0.24 % | 2.1 / 1.8 / 1.4 % |
+| same, extra point on the stiff side | | 3.2 / 1.5 / 0.65 % | |
+| ghost force extension 0.5 past each wall (no break) | 1.8 / 0.28 / 0.28 % | 4.0 / 1.6 / 0.58 % | 9.1 / 4.9 / 2.8 % |
+| grading to h/4 at the junctions (C1) | | 0.15 / 0.03 / 0.06 % | |
+| grading to h/16 ... h/256 | | 3.0-3.5 / 1.1-1.4 / 0.43-0.58 % | |
+| homogeneous tank (floor, corners) | 0.55 / 0.37 / 0.25 % | same | same |
+
+- **Curved interfaces (new finding).** Hats alone were still first order on the circle: a continuous force density on
+  a polygon has a log-singular stress at every kink (angle ~ h); at element midpoints these sum to an O(h) traction
+  error, (1 - ln 2) h kappa_curv F per node pair, whatever the basis; the 'h' row multiplies it by the contrast. Its
+  mean over the element is exact, so the interface rows are now element means (8 smoothstep-Gauss points).
+- **RESOLVED (2026-12-01, 224b0cb): the interface-wall (roller) junction.** Full table (testing session; h = 0.1 /
+  0.05 / 0.025): mu2 = 0.01: nu = 0 -0.05/-0.03/-0.01 %, 0.25 +0.13/+0.03/+0.01 %, 0.45 +0.21/+0.05/+0.01 %;
+  mu2 = 1e-3: nu = 0 -0.21/-0.10/-0.04 %, 0.25 +0.23/+0.05/+0.01 %, 0.45 +0.42/+0.10/+0.02 % (trapezoids at
+  mu2 = 1e-3, nu = 0.25: 45/24/13 %). What stays open in the junction family: a force chain ending on a clamped
+  ('u') slip tip (below). Reproduced by the verifier entry for entry. Residual R1 (not blocking): the nu = 0 column
+  converges at only ~1.2 and grows 4x from mu2 = 0.01 to 1e-3 (a small leftover junction term where the (1 - 2 nu)
+  coupling peaks): 0.04 % at h = 0.025 and 1000:1. W = 30 n = 4 (6 % of n = 2) is +9.8 % late at h = 0.2 (main
+  +20.6 %); h = 0.1 pending. Element-mean traction rows on slip elements (`t_rows="mean"`, default) make the lid
+  second order with no contrast amplification: mu2 = 0.01, nu = 0.25: 0.13 / 0.029 / 0.0069 % (h = 0.1 / 0.05 /
+  0.025); nu = 0.45: 0.21 / 0.049 %; mu2 = 1e-3, nu = 0.45: 0.42 / 0.096 %; nu = 0 (testing session): -0.05 / -0.03
+  / -0.01 %; homogeneous tank 0.037 / 0.010 % (was 0.55 / 0.37 %). The roller walls' t_local rows were point
+  samples next to the 90-degree corner and the interface kink, where the slip layer's kink log terms sum to an
+  O(h) error (the same mechanism as Q.3). G4 slow pole +0.64 / +0.29 / +0.13 % (trapezoids +23.7 / +19.5 /
+  +15.6); W = 30 tank relaxed n = 2 about 2744 vs 2808 (trapezoids 577). The history below is kept.
+- **(history) OPEN: interface-wall junction (user decision 2026-11-30: deferred, slip stays C1).** The remaining lid error is
+  first order and contrast-amplified, global along the interface (F error 7.9 / 4.3 / 2.5 % both next to the wall and
+  mid-span), not the force basis. The force layer ends at the wall with F != 0; in the reference medium that end
+  radiates a log-singular stress the wall slip must cancel, so the wall DD carries a singular (y log y-type) term,
+  not just the slope kink of the boundary displacement (eps_yy jumps by the contrast). Neither C0 wall slip nor a
+  ghost extension is robust across nu (table); grading is erratic. Needs an analysis of the end singularity meeting a
+  boundary (enrichment or a matched end function) before any fix.
+  - Candidate remedy (the user's idea, relayed 2026-11-30; needs the user's go-ahead): a **mixed one-ring junction**.
+    Where a force chain ends on a slip chain, build the ring from both kinds. The wall slip gradient may jump
+    there, and the jump is tied to the force hat's end value by a row that cancels the log coefficient of the
+    stress (as the triple-junction rows do), not by collocation. The C0 experiment above is the uncoupled version
+    (slope jump fixed by an extra collocation point); the coupled one is untested. Acceptance: the lid at
+    mu2 = 0.01 / 1e-3 and nu = 0 / 0.25 / 0.45; the wall-cut load (exact 0, now 0.065 at h = 0.1); edge-matrix E9
+    at h = 0.2 (one spurious growing mode, +1.8e-4, at a middle interface-roller junction).
+- The homogeneous tank itself is first order (0.55 / 0.37 / 0.25 %), from its corners; not contrast-amplified.
+- **OPEN (junction family, VE): clamped plate ends.** `test_driven.test_clamped_plate_ends_act_at_leading_order`
+  (antiplane plate over a Maxwell half-space, interface ending where a clamped end wall's open slip tip is): force
+  hats give a growing mode, rate 0.18-0.22 at every end refinement (h_max 5 / 2 / 1 / 0.5), point or mean rows,
+  free or tapered force tip. Trapezoids are stable only on the coarse test mesh (h_max = 1 / 0.5: 0.023 / 0.077).
+  The test stays on trapezoids until the junction is treated.
+  Localized by the testing session (224b0cb): the mode sits where a force chain ends exactly on the open tip of a
+  clamped ('u') slip chain that stops inside continuous material (the wall tip is crack-like, sqrt(r), which an
+  open-tip hat cannot represent; the free force end puts a log-singular traction on the same node). Stopping the
+  interface one element short of the wall, or free ('t') wall ends, are stable. Element-mean rows do not reach it
+  (the wall rows are 'u' rows). Planned: a warning at operator build for this layout.
+- Free-end rule: every force chain end is free. Tapering clamped walls and truncations (as trapezoids did) was tried
+  and reverted: no effect on the clamped-plate mode (0.216 vs 0.189 free) or on the truncated plate (identical).
 
 **Why (diagnosis in `viscoelastic_theory.md` §3.5b "Open").** At a stiff/soft interface the error is O(h) times the
 contrast, from two sources:
@@ -55,9 +154,10 @@ At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
 - **Baseline for the quadratic-forces comparison**: `BASELINE.md` in side-session notes
   `local_1c438518…/baseline_main_0ee4a24/` (trapezoids on 0ee4a24: bias, inclusion, elastic lid × μ2 × ν × h,
   G4 pole, W = 30 tank, density cases), with `run_baseline.sh` to produce the "after" column.
-- **Interface–wall junctions** (user, 2026-11-30): extend the one-ring hats to mixed junctions. Where a force
-  chain ends on a slip chain, the slip gradient may jump, coupled to the force end value, so the log-singular
-  stresses cancel. This is part of the quadratic-forces step 2.
+- **Interface–wall junctions**: see "OPEN: interface-wall junction" above (measurements, the failed uncoupled
+  fixes, and the coupled mixed one-ring junction as the candidate remedy).
+- No gravity, L = 1000 / HMAX = 2: the growth goes away only with elements graded down at +-L (the warning fires
+  otherwise). Mesh guidance, not a bug.
 - No gravity, half-space L = 1000 with HMAX = 100 (a flagged mesh): 32 growing modes, against 3 before the case-C
   fix.
 - The lid tank's zero eigenvalue is 2e-9 (was 1e-13).

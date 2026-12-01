@@ -29,7 +29,7 @@ def _layered(geometry):
     mu_minus = np.r_[np.full(nf + n, MU1), np.full(n, MU2 if below else MU1)]
     mu_plus = np.r_[np.full(nf + n, MU1), np.full(n, MU1 if below else MU2)]
     return bemcs.Mesh(els, labels=labels, bc_type=bc_type, bc_value=bc_value, mu_minus=mu_minus,
-                      mu_plus=mu_plus, basis={"slip": "hat", "force": "trapezoid"})
+                      mu_plus=mu_plus, basis={"slip": "hat", "force": "hat"})
 
 
 @pytest.mark.parametrize("geometry", ["antiplane", "planestrain"])

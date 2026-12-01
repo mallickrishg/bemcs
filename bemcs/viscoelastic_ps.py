@@ -219,6 +219,8 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 raise NotImplementedError(f"traction element(s) {cracks[:10].tolist()} have viscous material and density "
                                           "on both sides (cracks inside viscous material): not implemented; faults with "
                                           "prescribed slip are")
+        from .viscoelastic import _warn_clamped_force_tips
+        _warn_clamped_force_tips(mesh, stacklevel=3)
         from .domain import viscous_tips
         tips = viscous_tips(mesh, mesh.domain(geometry=geometry, side=side), include_boundaries=True)
         if tips:
@@ -390,10 +392,24 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 px[i] += off * smp["nx"][i]
                 py[i] += off * smp["ny"][i]
         Ue, Se = self._layer_kernels(px, py)
+        hm = smp.get("h_mean")
+
+        def _mean_stress(fn, S_):
+            """S_ (n_pts, n_src, 3) with the interface points replaced by the element mean of `assemble`'s
+            h_mean rule, so the layer columns of the mean 'h' rows and of the traction states (CT) read the same
+            average as the elastic part (V1). Displacements (u rows, chi) stay point samples, as in assemble."""
+            out = np.array(S_)
+            for mm in (hm, smp.get("t_mean")):
+                if mm is None or not len(mm["rows"]):
+                    continue
+                Sq = fn(mm["x"].ravel(), mm["y"].ravel())[1].transpose(0, 2, 1)
+                Sq = Sq.reshape(len(mm["rows"]), mm["x"].shape[1], *Sq.shape[1:])
+                out[mm["rows"]] = np.tensordot(mm["w"], Sq, axes=([0], [1]))
+            return out
         Ur = None
         if self.gravity is not None:
             Ur = self._layer_kernels(smp["robin_x"], smp["robin_y"])[0]
-        Ue_, Se_ = Ue.transpose(0, 2, 1), Se.transpose(0, 2, 1)
+        Ue_, Se_ = Ue.transpose(0, 2, 1), _mean_stress(self._layer_kernels, Se.transpose(0, 2, 1))
         sg = smp.get("selfgrav")
         Uc_pl = None
         if sg is not None:  # the layer's displacement on the density surfaces (self-gravity)
@@ -415,10 +431,10 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             if sg is not None:
                 Uc_fl = [self._fault_layer_kernels(qx, qy)[0].transpose(0, 2, 1)
                          for qx, qy in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"]))]
-            A_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf.transpose(0, 2, 1),
+            Sf_ = _mean_stress(self._fault_layer_kernels, Sf.transpose(0, 2, 1))
+            A_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf_,
                                       None if Urf is None else Urf.transpose(0, 2, 1), Uc=Uc_fl)
-            CT_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf.transpose(0, 2, 1), row_type="t",
-                                       robin=False)
+            CT_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf_, row_type="t", robin=False)
 
         # right-hand sides of the rows: R_r maps r = [rho; pi] to the rows
         Rr = np.zeros((n_rows, 3 * n_r))

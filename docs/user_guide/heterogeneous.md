@@ -13,11 +13,20 @@ reference medium.
 4. Check with `bemcs.plot_mesh(mesh)`: every closed polygon of `"t"` and `"h"` elements should enclose one uniform
    modulus.
 
-The force is represented by trapezoids: linear force over 3-element patches, by default centred on every other
-element along each chain of interface elements. Neighbouring trapezoids share exactly one element. Where a fault
-crosses the interface, or where interfaces meet (a force junction, for example a layer interface meeting a vertical
-contact), the stride restarts and each side gets its own free force value. Use an odd number of interface elements
-between such break points, and in plane strain refine the interface around a fault crossing (see {doc}`mesh_input`).
+The force is represented by quadratic hats, one per interface element: a C1 piecewise-quadratic force density along
+each chain of interface elements (`bemcs.force_hats`), with the kernels of a quadratic line force
+(`bemcs.force_quadratic`). Where a fault crosses the interface, or where interfaces meet (a force junction, for
+example a layer interface meeting a vertical contact), the chain is cut and each side gets its own free force value;
+every chain end is free. The interface condition is imposed as a mean over each element, which keeps polygonal
+(curved) interfaces second order. In plane strain refine the interface around a fault crossing (see
+{doc}`mesh_input`).
+
+**Interfaces ending on boundaries.** An interface that ends on a wall or a free surface converges at second
+order with the default element-mean rows (`h_rows="mean"`, `t_rows="mean"`), independently of the modulus
+contrast: a stiff lid over a layer 1000x softer is within 0.4 % at h = 0.1. **Known limitation:** with a
+viscoelastic region below, an interface that ends exactly on the open tip of a clamped (`"u"`) boundary inside
+continuous material can give the operator a spurious growing mode; end the interface one element short of the
+clamped boundary, or close the boundary through.
 
 ## What is solved
 

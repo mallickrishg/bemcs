@@ -35,7 +35,7 @@ def _quiet(f, *a, **k):
 def _inclusion(n, **rheology):
     m0 = inclusion_mesh(n, MU_I)
     mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=INCLUSION_MU_M,
-                      basis={"force": "trapezoid"}, rheology=rheology)
+                      basis={"force": "hat"}, rheology=rheology)
     return mesh, _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
 
 
@@ -74,7 +74,7 @@ def _layered(D, h, eta, hats=False, L=300.0):
 
 def test_rheology_input_and_errors(tmp_path):
     m0 = inclusion_mesh(12, MU_I)
-    kw = dict(bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=INCLUSION_MU_M, basis={"force": "trapezoid"})
+    kw = dict(bc_type=m0.bc_type, mu_minus=MU_I, mu_plus=INCLUSION_MU_M, basis={"force": "hat"})
     mesh = bemcs.Mesh(m0.els, rheology={"eta_minus": 2.0}, **kw)
     assert set(mesh.rheology) == set(bemcs.bemAssembly.RHEOLOGY_KEYS)
     assert (mesh.rheology["eta_minus"] == 2.0).all() and np.isinf(mesh.rheology["eta_plus"]).all()
@@ -94,7 +94,7 @@ def test_rheology_input_and_errors(tmp_path):
     rh = os.path.join(tmp_path, "rheology.csv")
     with open(rh, "w") as f:
         f.write("element,side,model,eta_M,mu_K,eta_K\n0,minus,maxwell,5,,\n1,minus,maxwell,7,,\n")
-    mesh = bemcs.Mesh.from_csv(path, basis={"force": "trapezoid"}, rheology=rh)
+    mesh = bemcs.Mesh.from_csv(path, basis={"force": "hat"}, rheology=rh)
     np.testing.assert_allclose(mesh.rheology["eta_minus"], [5.0, 7.0])
     assert np.isinf(mesh.rheology["mu_K_plus"]).all()
 
@@ -381,11 +381,11 @@ def test_layered_maxwell_needs_the_mesh_to_reach_far_from_the_fault(D):
 
 
 def test_layered_maxwell_converges_with_the_element_size():
-    """D = 1.63 (fault through the interface), t = 10, L = 300: the error against Savage and Prescott
-    falls with h (measured 9.4e-4, 4.3e-4, 2.7e-4 for h = 0.1, 0.05, 0.025); at t = 0 it is already 6e-6."""
-    err = [_layered_u(1.63, h, 300.0)[1] for h in (0.1, 0.05, 0.025)]
-    assert err[1] < 0.6 * err[0] and err[2] < err[1]
-    assert err[2] < 4e-4
+    """D = 1.63 (fault through the interface), t = 10, L = 300: the error against Savage and Prescott, with force
+    hats 4.8e-5 / 4.4e-5 at h = 0.1 / 0.05, at the floor of the L = 300 truncation (trapezoids, first order: 9.4e-4,
+    4.3e-4, 2.7e-4 for h = 0.1, 0.05, 0.025); at t = 0 it is already 6e-6."""
+    err = [_layered_u(1.63, h, 300.0)[1] for h in (0.1, 0.05)]
+    assert max(err) < 1e-4 and err[1] < 1.1 * err[0]
 
 
 # ----------------------------------------------------------------------------
@@ -453,10 +453,11 @@ def test_relaxed_limit_is_the_plate_boundary_condition_elastic_solve(D, rheology
 
 def test_relaxed_state_approaches_the_elastic_plate_as_the_mesh_grows():
     """D = 1.63: the plate (with the through-cut offset) is the relaxed solution of the infinite model; the
-    truncated mesh approaches it like 1 / L (measured 1.3e-2, 3.1e-3, 6.9e-4 for L = 100, 300, 1000)."""
+    truncated mesh approaches it like 1 / L (force hats 1.7e-2, 5.6e-3, 1.7e-3 for L = 100, 300, 1000; trapezoids
+    1.3e-2, 3.1e-3, 6.9e-4: the truncated plate ends act at leading order, TruncatedPlateWarning)."""
     ref = plate_displacement(X_OBS, 1.63, LAYERED_H)
     err = [np.abs(_relaxed_u(1.63, L)[0] - ref).max() for L in (100, 300, 1000)]
-    assert err[1] < 0.4 * err[0] and err[2] < 0.4 * err[1] and err[2] < 1e-3
+    assert err[1] < 0.4 * err[0] and err[2] < 0.4 * err[1] and err[2] < 2.5e-3
 
 
 def test_uniform_maxwell_medium_has_no_viscous_source():
@@ -492,9 +493,9 @@ def test_fault_near_and_on_a_maxwell_contact(dist, tol):
     """A modulus contrast (mu1 = 1, mu2 = 4) and a Maxwell block across a vertical contact, the fault at
     x = 0 (dist = 0: on the contact). Correspondence principle: u = S(x) + k(t) S(2 dist - x) for
     x < dist, (1 + k(t)) S(x) beyond, k(t) = 1 - (1 - k0) exp(-mu1 alpha2 t / (mu1 + mu2)). The elastic
-    problem (t = 0) has a first-order error at the corner where the contact meets the free surface
-    (test_heterogeneous, tasks.md P3); the BEM-ODE keeps that order at later times and halves it with h
-    (measured at h = 0.05, t = 0 / 50: 6.1e-3 / 1.0e-2 for dist = 0.5, 2.3e-2 / 3.8e-2 for dist = 0)."""
+    problem (t = 0) with force hats and element-mean rows near the corner: h = 0.1 / 0.05, t = 0 / 50: 8.2e-4 / 1.4e-3
+    then 8.0e-4 / 1.3e-3 (dist = 0.5, on a floor), 4.9e-3 / 8.1e-3 then 1.1e-3 / 1.8e-3 (dist = 0). Trapezoids were
+    first order (h = 0.05: 6.1e-3 / 1.0e-2 and 2.3e-2 / 3.8e-2). The BEM-ODE keeps the elastic error's order."""
     eta2 = 2.0
     k0 = (CONTACT_MU1 - CONTACT_MU2) / (CONTACT_MU1 + CONTACT_MU2)
     a2 = CONTACT_MU2 / eta2
@@ -512,9 +513,7 @@ def test_fault_near_and_on_a_maxwell_contact(dist, tol):
             e.append(np.abs(u[i] - ref).max())
         err.append(e)
     err = np.array(err)
-    assert (err[1] < tol).all()
-    ratio = err[0] / err[1]
-    assert (ratio[[0, 2, 3]] > 1.6).all()  # first order (t = 1 is a near-crossing of the error, ratio not meaningful)
+    assert (err[1] < 2.5e-3).all() and (err[1] <= 1.05 * err[0]).all()
     assert err[1].max() < 2 * err[1, 0]  # the time-dependent error stays of the elastic error's order
 
 

@@ -22,15 +22,14 @@
 #
 # **The trench** is a junction of four elements: the two surface elements on either side, and the top fault
 # element, meshed as a slip element and a force element. The slip hats there are 4 wide (the `e4` column
-# of the connectivity file). The force chain of the slab top starts on the free surface, an open end (non-zero
-# force density at the surface). The force trapezoids restart there and at the bottom of the fault
-# (`split_force_trapezoids`).
+# of the connectivity file). The force chain of the slab top starts on the free surface, a free end (non-zero
+# force density at the surface). The interfaces carry one quadratic force hat per element (bemcs's default),
+# built from the mesh; the hats are cut at the bottom of the fault, where the slip/force overlap ends.
 #
-# Running this file writes three files, read by `example_subduction_bimaterial.py`:
-# - `subduction.csv`: one row per element, `x1, z1, x2, z2, label, mu_minus, mu_plus`;
+# Running this file writes two files, read by `example_subduction_bimaterial.py`:
+# - `subduction.csv`: one row per element, `x1, z1, x2, z2, label, BC_type, value, mu_minus, mu_plus`;
 # - `subduction_slip_connectivity.csv`: one row per slip hat, `e1, e2, e3, e4, BC_type_1, value_1,
-#   BC_type_2, value_2`;
-# - `subduction_force_connectivity.csv`: one row per force trapezoid, `e1, e2, e3, BC_type_1, ...`.
+#   BC_type_2, value_2`.
 #
 # It also plots the mesh, for a check before solving.
 
@@ -59,7 +58,7 @@ H0 = 2.0  # element length on and near the fault
 GROWTH = 0.08  # element length / distance from the fault, away from it
 H_MAX = 100.0  # longest element
 
-BASIS = {"slip": "hat", "force": "trapezoid"}
+BASIS = {"slip": "hat", "force": "hat"}
 
 
 def topography(x):
@@ -220,32 +219,30 @@ def _els(t):
     return els
 
 
+def _mesh_kw(t):
+    return dict(bc_type=t["BC_type"].to_numpy(), bc_value=np.c_[t["value"].to_numpy(), np.zeros(len(t))],
+                mu_minus=t["mu_minus"].to_numpy(), mu_plus=t["mu_plus"].to_numpy(), basis=BASIS,
+                labels=t["label"].to_numpy())
+
+
 def connectivity_tables(t):
-    """Slip hats (one-ring, with the trench junction in e4) and force trapezoids (restarted at the
-    trench and the bottom of the fault), with the boundary conditions on their rows."""
-    bc_value = np.c_[t["value"].to_numpy(), np.zeros(len(t))]
-    kw = dict(bc_type=t["BC_type"].to_numpy(), bc_value=bc_value, mu_minus=t["mu_minus"].to_numpy(),
-              mu_plus=t["mu_plus"].to_numpy(), basis=BASIS, labels=t["label"].to_numpy())
-    m = bemcs.Mesh(_els(t), **kw)
-    m = bemcs.Mesh(m.els, **kw, connectivity={"force": m.split_force_trapezoids()})
-    return m, {k: m.connectivity_table(k, geometry="planestrain") for k in ("slip", "force")}
+    """Slip hats (one-ring, with the trench junction in e4), with the boundary conditions on their rows."""
+    m = bemcs.Mesh(_els(t), **_mesh_kw(t))
+    return m, {"slip": m.connectivity_table("slip", geometry="planestrain")}
 
 
 def subduction_mesh(L=L, h0=H0):
-    """The mesh as a bemcs.Mesh (without going through files), with geometry and moduli per element
-    and the boundary conditions on the connectivity rows (as in the files). Returns (mesh, table)."""
+    """The mesh as a bemcs.Mesh (without going through files). Returns (mesh, table)."""
     t = element_table(L, h0)
     _, tables = connectivity_tables(t)
-    return bemcs.Mesh(_els(t), labels=t["label"].to_numpy(), mu_minus=t["mu_minus"].to_numpy(),
-                      mu_plus=t["mu_plus"].to_numpy(), basis=BASIS, connectivity=tables), t
+    return bemcs.Mesh(_els(t), **_mesh_kw(t), connectivity=tables), t
 
 
 def write_files(name="subduction"):
     t = element_table()
     m, tables = connectivity_tables(t)
-    t[["x1", "z1", "x2", "z2", "label", "mu_minus", "mu_plus"]].to_csv(f"{name}.csv", index=False)
-    for kind, table in tables.items():
-        table.to_csv(f"{name}_{kind}_connectivity.csv", index=False)
+    t[["x1", "z1", "x2", "z2", "label", "BC_type", "value", "mu_minus", "mu_plus"]].to_csv(f"{name}.csv", index=False)
+    tables["slip"].to_csv(f"{name}_slip_connectivity.csv", index=False)
     return t, m, tables
 
 
@@ -346,10 +343,10 @@ if __name__ == "__main__":
     for w in caught:
         print(f"WARNING {w.category.__name__}: {w.message}")
     counts = t.groupby(["part", "label"], sort=False).size()
-    print(f"wrote subduction.csv and its two connectivity files: {len(t)} elements")
+    print(f"wrote subduction.csv and its slip connectivity file: {len(t)} elements")
     print(counts.to_string())
     print(f"fault length {t.attrs['s_fault']:.1f} km, {len(tables['slip'])} slip hats, "
-          f"{len(tables['force'])} force trapezoids")
+          f"{(t['label'] == 'f').sum()} force hats")
     print("slip hats at the trench junction:")
     print(tables["slip"][tables["slip"]["e4"] >= 0].to_string(index=False))
     close = bemcs.close_collocation_points(m.els)

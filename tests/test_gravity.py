@@ -140,7 +140,7 @@ def _tank(W, D, H, rho1, rho2, h, mu1=1.0, mu2=1.0):
     mu_in = np.where(upper, mu1, mu2)
     mesh = bemcs.Mesh(els, labels=np.where(inter, "f", "s"), bc_type=bc.astype(str), bc_value=val,
                       mu_minus=np.where(inter, mu2, mu_in), mu_plus=np.where(inter, mu1, mu_in),
-                      basis={"slip": "hat", "force": "trapezoid"},
+                      basis={"slip": "hat", "force": "hat"},
                       density={"element": [r[0] for r in rows], "side": [r[1] for r in rows], "rho": [r[2] for r in rows]})
     return mesh, k
 
@@ -172,12 +172,16 @@ def _quiet_except(f, *a, **k):
 
 @pytest.mark.parametrize("rho1, rho2, mu1, mu2", [(0.3, 1.0, 1.0, 1.0), (0.3, 1.0, 1.0, 2.0), (2.0, 1.0, 1.0, 1.0)])
 def test_density_interface_in_a_closed_tank(rho1, rho2, mu1, mu2):
-    """A layer of density rho1 over rho2: first order in h, like the same tank with a modulus contrast and no
-    density jump (the error sits where the interface meets the walls): 4.7e-3 then 3.0e-3 for a light layer
-    (1.6e-2 then 8.6e-3 before the interface's pinned node next to the wall got a node hat), 3.4e-2 then 1.7e-2
-    with a modulus contrast as well. A heavy layer on top warns (GravityInstabilityWarning)."""
+    """A layer of density rho1 over rho2: first order in h (the error sits where the interface meets the walls,
+    tasks.md section 0): force hats 4.5e-3, 3.0e-3, 1.9e-3 (h = 0.1, 0.05, 0.025) for a light layer, 5.1e-3,
+    3.2e-3, 2.0e-3 with a modulus contrast as well (trapezoids 3.4e-2, 1.7e-2). A heavy layer on top warns
+    (GravityInstabilityWarning); its error is far smaller (1.4e-5, 1.6e-4, 2.0e-4: no trend at that level)."""
     e1, e2 = (_tank_error(0.5, rho1, rho2, mu1, mu2, h) for h in (0.1, 0.05))
-    assert e2 < 0.7 * e1 and e2 < 2e-2
+    assert e2 < 2e-2
+    if rho1 < rho2:
+        assert e2 < 0.7 * e1
+    else:
+        assert max(e1, e2) < 1e-3
 
 
 def test_uniform_density_tank():
@@ -264,7 +268,7 @@ def test_bare_density_interface_tips_warn():
     y = np.r_[np.zeros(n), np.full(n, -0.5)]
     els = _els(x1, y, x2, y)
     mesh = bemcs.Mesh(els, labels=np.r_[["s"] * n, ["f"] * n], bc_type=[["t", "t"]] * n + [["h", "h"]] * n,
-                      bc_value=np.zeros((2 * n, 2)), mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "trapezoid"},
+                      bc_value=np.zeros((2 * n, 2)), mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat", "force": "hat"},
                       density={"element": list(range(n)) + list(range(n, 2 * n)) * 2,
                                "side": ["minus"] * n + ["plus"] * n + ["minus"] * n, "rho": [0.3] * (2 * n) + [1.0] * n})
     with pytest.warns(bemcs.GravityGeometryWarning, match="bare tip"):

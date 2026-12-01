@@ -7,11 +7,11 @@
 # slip / km).
 #
 # The mesh is built by `ConstructMesh_subduction.py` (run it first, or this script runs it). It writes the
-# three files read here:
-# - `subduction.csv`: geometry, source type and moduli of every element;
-# - `subduction_slip_connectivity.csv`: the slip hats, with their boundary conditions (prescribed slip on
-#   the fault, traction-free on the free surface; the trench hats have a 4th element, `e4`);
-# - `subduction_force_connectivity.csv`: the force trapezoids of the material interfaces (`h`).
+# two files read here:
+# - `subduction.csv`: geometry, source type, boundary condition and moduli of every element (prescribed slip
+#   on the fault, traction-free on the free surface, `h` on the material interfaces);
+# - `subduction_slip_connectivity.csv`: the slip hats (the trench hats have a 4th element, `e4`).
+# The interfaces carry one quadratic force hat per element, built from the mesh.
 #
 # The megathrust is meshed twice, with slip and force elements on the same nodes: slip is prescribed, and
 # the true traction is continuous across it.
@@ -39,10 +39,7 @@ if not os.path.exists("subduction.csv"):
 mesh = bemcs.Mesh.from_csv(
     "subduction.csv",
     basis=C.BASIS,
-    connectivity={
-        "slip": "subduction_slip_connectivity.csv",
-        "force": "subduction_force_connectivity.csv",
-    },
+    connectivity={"slip": "subduction_slip_connectivity.csv"},
 )
 print(mesh)
 

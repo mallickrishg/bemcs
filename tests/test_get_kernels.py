@@ -233,8 +233,8 @@ def test_level2_geometry_and_mu_keyword_only(els_curved, obs_points, kind):
         ("slip", dict(mu=-1.0), "mu"),
         ("slip", dict(geometry="planestrain", nu=0.5), "nu"),
         ("slip", dict(basis="linear"), "not available"),
-        ("force", dict(basis="quadratic"), "not available"),
-        ("force", dict(basis="hat"), "not available"),
+        ("force", dict(basis="cubic"), "not available"),
+        ("force", dict(basis="hat", connectivity=np.array([[0, 1, 2]])), "take no connectivity"),
         ("slip", dict(connectivity=CONN), "only used with patch bases"),
         ("force", dict(basis="trapezoid", connectivity=np.array([[0, 1]])), r"\(n_patches, 3\)"),
         ("force", dict(basis="trapezoid", connectivity=np.array([[0.0, 1, 2]])), "int"),
@@ -284,7 +284,7 @@ def test_level2_shapes_and_info(els_curved, obs_points, case):
 
 def test_level2_defaults(els_curved, obs_points):
     for geometry in GEOMETRIES:
-        for kind, default in (("slip", "quadratic"), ("force", "linear")):
+        for kind, default in (("slip", "quadratic"), ("force", "hat")):
             *_, info = LEVEL2[kind](*obs_points, els_curved, geometry=geometry, mu=1.0, nu=NU)
             assert info.basis == {kind: default}
 
@@ -365,7 +365,7 @@ def test_mesh_validation(els_curved, args, kwargs, match):
 
 def test_mesh_defaults_and_repr(els_curved):
     mesh = bemcs.Mesh(els_curved, ["s", "f", "s", "f"])
-    assert mesh.basis == {"slip": "quadratic", "force": "linear"}
+    assert mesh.basis == {"slip": "quadratic", "force": "hat"}
     assert mesh.kinds == ["slip", "force"]
     np.testing.assert_array_equal(mesh.elements("slip"), [0, 2])
     assert "slip: 2 elements" in repr(mesh)
@@ -433,7 +433,7 @@ def test_mixed_mesh_is_slip_block_then_force_block(els_curved, obs_points, geome
 def test_mesh_with_patches_uses_global_connectivity(els_curved, obs_points, geometry):
     """Hat slip on elements 1-3 (global indices) plus linear force on element 0."""
     mesh = bemcs.Mesh(
-        els_curved, ["f", "s", "s", "s"], basis={"slip": "hat"},
+        els_curved, ["f", "s", "s", "s"], basis={"slip": "hat", "force": "linear"},
         connectivity={"slip": np.array([[1, 2, 3]])},
     )
     U, S, info = bemcs.get_kernels(*obs_points, mesh, geometry=geometry, mu=MU, nu=NU)

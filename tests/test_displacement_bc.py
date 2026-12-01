@@ -165,7 +165,7 @@ def test_rows_move_off_the_element_only_where_the_sampled_quantity_jumps():
     for bc, expected in {"u": False, "h": True}.items():
         mesh = bemcs.Mesh(els, labels=["s"] * n_f + ["f"] * n_l, bc_type=["s"] * n_f + [bc] * n_l,
                           bc_value=np.zeros((n_f + n_l, 2)), mu_minus=1.0, mu_plus=np.r_[np.ones(n_f), np.full(n_l, 2.0)],
-                          basis={"slip": "hat", "force": "trapezoid"})
+                          basis={"slip": "hat", "force": "hat"})
         need, owner = _sides(mesh)
         assert (need[owner >= n_f] == expected).all(), bc
 

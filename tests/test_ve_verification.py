@@ -95,7 +95,7 @@ BURGERS = {"eta": 1.0, "mu_K": 2.0, "eta_K": 0.5}
 
 def _inclusion(n, rh):
     m0 = inclusion_mesh(n, 3.0)
-    return bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=3.0, mu_plus=INCLUSION_MU_M, basis={"force": "trapezoid"},
+    return bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=3.0, mu_plus=INCLUSION_MU_M, basis={"force": "hat"},
                       rheology={k + "_minus": v for k, v in rh.items()})
 
 
@@ -242,7 +242,7 @@ def _tank(W, D, h, interfaces=(), fault=None, mus=(1.0,), rhos=(1.0,), rho_out=0
         kw["rheology"] = {"eta_minus": np.full(n, eta), "eta_plus": np.where(kind == "top", np.inf, eta)}
     return bemcs.Mesh(els, labels=np.where(inter, "f", "s"), bc_type=bc.astype(str), bc_value=val,
                       mu_minus=mus[li_m], mu_plus=mus[li_p],
-                      basis={"slip": "hat", "force": "trapezoid"} if inter.any() else {"slip": "hat"},
+                      basis={"slip": "hat", "force": "hat"} if inter.any() else {"slip": "hat"},
                       density={"rho_minus": rhos[li_m], "rho_plus": rho_p}, **kw)
 
 
@@ -587,7 +587,7 @@ def test_operator_layer_densities_on_an_interface_converge():
     out = []
     for n in (48, 96):
         m0 = inclusion_mesh(n, 3.0)
-        mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=3.0, mu_plus=1.0, basis={"force": "trapezoid"},
+        mesh = bemcs.Mesh(m0.els, bc_type=m0.bc_type, mu_minus=3.0, mu_plus=1.0, basis={"force": "hat"},
                           rheology={"eta_minus": 1.0})
         out.append([e.max() for e in _density_errors(_quiet(bemcs.ViscoelasticOperator, mesh,
                                                               geometry="planestrain", nu=0.27))])

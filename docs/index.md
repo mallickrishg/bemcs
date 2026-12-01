@@ -5,7 +5,7 @@ elasticity (antiplane and plane strain), built from
 
 - **quadratic slip elements** whose slip and slip gradient are continuous across nodes, so the singular parts of
   neighbouring elements cancel;
-- **linear force elements**, combined into trapezoidal patches, that represent the equivalent body forces of
+- **quadratic force elements**, combined into hats like the slip, that represent the equivalent body forces of
   material interfaces (heterogeneous, piecewise-uniform elasticity).
 
 Developed for geophysical and tectonic modelling, with a focus on earthquake-cycle deformation.
