@@ -4553,13 +4553,14 @@ def _gravity_roles(mesh):
 
 def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
              proximity_tol=0.1, background=None, _stacklevel=3, _row_type=None, gravity=None,
-             _robin=True, h_rows="mean", t_rows="mean"):
+             _robin=True, h_rows=None, t_rows="mean"):
     """Linear system A x = b for a mesh with boundary conditions (see `solve`).
 
     `t_rows`: the same for traction rows ("t", "t_local") on slip elements (the kink log terms of a slip layer on a
     polygon are the same; measured by the testing session on an elastic disk: second order with means, first at the
     centres).
-    `h_rows` (force hats only): "mean" (default) imposes each interface row as the mean over its element,
+    `h_rows`: None (default) is "mean" for force hats and "point" for trapezoids (centre collocation, the only rule
+    they have; "mean" or "all" with trapezoids raises). For force hats: "mean" imposes each interface row as the mean over its element,
     mean(F - kappa t) = 0 (`mean_rule`, H_MEAN_POINTS points); "point" at the element centre. On a polygon a
     continuous force density leaves a log-singular stress at every kink of angle theta ~ h; at a midpoint these sum
     to an O(h) traction error (2 theta (1 - ln 2) per element) that the 'h' row multiplies by the contrast, while
@@ -4678,9 +4679,12 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     # tip or crossing: where the log terms live); on straight runs the centre collocation is kept (superconvergent,
     # and consistent with traction loads given at the centres); "all" averages every row; "point" none.
     h_mean = t_mean = None
+    h_rows = _resolve_h_rows(mesh, h_rows)
     for name, val in (("h_rows", h_rows), ("t_rows", t_rows)):
         if val not in ("mean", "all", "point"):
             raise ValueError(f"{name} must be 'mean', 'all' or 'point', got {val!r}")
+    if _row_type is None:
+        _warn_point_rows(mesh, rec, colloc, h_rows, t_rows, stacklevel=_stacklevel)
     kq = dict(geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
     if (h_rows != "point" and _row_type in (None, "t") and "force" in mesh.kinds
             and mesh.basis["force"] in _QUADRATIC_FORCE and len(colloc)):
@@ -4823,6 +4827,49 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     rows = {k: np.array(v) for k, v in rows.items()}
     rows["_sample"] = sample
     return np.array(A), np.array(b), rows
+
+
+class PointRowsWarning(UserWarning):
+    """Point (centre) collocation of interface rows of force hats (`h_rows="point"`) or of traction rows on slip
+    elements (`t_rows="point"`) next to a kink, junction, tip or crossing. There the stress of a continuous force or
+    slip layer on straight elements has log terms that sum to an O(h) error at element centres (exact as element
+    means), so the solution is first order, and the 'h' rows multiply the error by the stiffness contrast (a stiff
+    inclusion at 100:1: hats with point rows are slightly worse than trapezoids). The default rows ("mean") are second
+    order there and keep centre collocation on straight runs."""
+
+
+def _resolve_h_rows(mesh, h_rows):
+    """The interface row rule: None is "mean" for the quadratic force bases and "point" for the linear ones
+    (trapezoids), which have only centre collocation."""
+    quad = "force" in mesh.kinds and mesh.basis["force"] in _QUADRATIC_FORCE
+    if h_rows is None:
+        return "mean" if quad else "point"
+    if not quad and "force" in mesh.kinds and h_rows != "point":
+        raise ValueError(f"h_rows={h_rows!r} needs the force hats (Mesh(basis={{'force': 'hat'}})); force "
+                         f"{mesh.basis['force']!r} has centre collocation only (h_rows='point' or None)")
+    return h_rows
+
+
+def _warn_point_rows(mesh, rec, colloc, h_rows, t_rows, stacklevel=3):
+    """`PointRowsWarning` when point rows lie next to a singular node (`_near_singular_nodes`)."""
+    if not len(colloc):
+        return
+    bc = mesh.bc_type[colloc]
+    found = []
+    if h_rows == "point" and "force" in mesh.kinds and mesh.basis["force"] in _QUADRATIC_FORCE:
+        ih = np.flatnonzero((rec["kind"] == "force") & (bc == "h").all(axis=1))
+        if len(ih) and _near_singular_nodes(mesh.els, colloc[ih], MEAN_REACH, mesh.trapezoid_restart_points()).any():
+            found.append("h_rows (interface rows of the force hats)")
+    if t_rows == "point" and "slip" in mesh.kinds:
+        it_ = np.flatnonzero((rec["kind"] == "slip") & np.isin(bc, ("t", "t_local")).any(axis=1))
+        extra = mesh.trapezoid_restart_points() if "force" in mesh.kinds else None
+        if len(it_) and _near_singular_nodes(mesh.els, colloc[it_], MEAN_REACH, extra).any():
+            found.append("t_rows (traction rows on slip elements)")
+    if found:
+        warnings.warn(
+            f"point collocation of {' and '.join(found)} next to a kink, junction, tip or crossing: first order there, "
+            "and at an interface the error is multiplied by the stiffness contrast. The default 'mean' rows are second "
+            "order there and point-collocated on straight runs.", PointRowsWarning, stacklevel=stacklevel)
 
 
 def _near_singular_nodes(els, owners, reach, extra=None):
@@ -5578,7 +5625,7 @@ def _warn_unbalanced(load, b, b_scale, info, stacklevel):
 
 def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None, return_system=False,
           return_info=False, proximity_tol=0.1, solver="auto", background=None, driven=None,
-          return_driven=False, gravity=None, h_rows="mean", t_rows="mean"):
+          return_driven=False, gravity=None, h_rows=None, t_rows="mean"):
     """Solve a BEM problem defined by a Mesh with boundary conditions.
 
     Force basis: quadratic hats ("hat", the default): one per force element, a C1
@@ -5631,13 +5678,15 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         (`TrapezoidCrossingWarning`) when a force trapezoid spans a node where a fault
         crosses the force chain; both warnings point to a fix in the mesh or
         connectivity, which remain the user's choice.
-    h_rows : {"mean", "all", "point"}
-        Force hats only: interface rows as the mean over their element within MEAN_REACH (2) element lengths of a
-        kink, junction, tip or crossing and at the centre elsewhere (default "mean"; second order on curved,
-        polygonal interfaces and at junctions), every row a mean ("all"), or every row at the centre ("point";
-        first order at kinks and junctions). See `assemble`.
+    h_rows : {None, "mean", "all", "point"}
+        Interface ("h") rows. None (default): "mean" for force hats, "point" for trapezoids. Force hats: the mean
+        over their element within MEAN_REACH (2) element lengths of a kink, junction, tip or crossing and at the
+        centre elsewhere ("mean"; second order on curved, polygonal interfaces and at junctions), every row a mean
+        ("all"), or every row at the centre ("point"; first order at kinks and junctions, `PointRowsWarning`).
+        Trapezoids: centre collocation only ("mean" or "all" raise). See `assemble`.
     t_rows : {"mean", "all", "point"}
-        Traction rows ("t", "t_local") on slip elements: the same choice (default "mean").
+        Traction rows ("t", "t_local") on slip elements: the same choice (default "mean"), for any force basis;
+        pure centre collocation with trapezoids is h_rows=None (or "point") with t_rows="point".
     background : callable, optional
         A known reference-medium field (e.g. `uniform_background` for a remote
         stress). The total field is background + BEM: boundary conditions ("u", "u_local", "t",

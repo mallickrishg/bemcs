@@ -172,10 +172,11 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     side, "kelvin_traction", "kelvin_pressure". `gravity` (flat, {"g": g}) uses the densities of the mesh:
     the elastic-gravitational matrix of `solve(gravity=...)`. `pressure_offset`: the pressure states are
     sampled that many element lengths into each side (on the element the tangential stress next to a
-    line-force layer is under-resolved for every h)."""
+    line-force layer is under-resolved for every h). `h_rows`, `t_rows`: the row rules of `solve`, used by the
+    elastic matrix, the traction states and the pressure-layer columns alike."""
 
     def __init__(self, mesh, *, geometry="planestrain", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
-                 driven=None, gravity=None, pressure_offset=0.5, check_stability=True):
+                 driven=None, gravity=None, pressure_offset=0.5, check_stability=True, h_rows=None, t_rows="mean"):
         if nu is None:
             raise ValueError("plane strain needs nu (the elastic part keeps its bulk modulus: nu < 1/2)")
         if side not in (-1, 1):
@@ -230,7 +231,8 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                 "(to about a fifth of the plate thickness at its ends: coarse end elements under a plate that ends "
                 "there carry a spurious growing mode).",
                 TruncatedPlateWarning, stacklevel=2)
-        kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba)
+        kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba, h_rows=h_rows,
+                  t_rows=t_rows)
         self._kw = dict(kw, gravity=self.gravity)
         M, _, rows = _ba.assemble(mesh, _stacklevel=3, gravity=self.gravity, **kw)
         with warnings.catch_warnings():

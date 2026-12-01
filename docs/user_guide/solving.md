@@ -41,10 +41,28 @@ They give the same solution. The reduced form is smaller and better conditioned.
 
 - one boundary-condition row per direction at the centre of every non-tip slip element (general form) or hat
   element (reduced form);
-- one interface row per direction and force element: the mean over the element of the interface condition
-  (force hats; `h_rows="point"` imposes it at the centre instead; trapezoids: at the centre of each trapezoid's
-  middle element);
+- one interface row per direction and force element (force hats) or per trapezoid (at the centre of its middle
+  element), sampled by the row rule below;
 - in the general form, the continuity rows.
+
+### Choosing the force basis and the row rule
+
+`solve` and both viscoelastic operators take `h_rows` (interface rows) and `t_rows` (traction rows on slip
+elements):
+
+| Force basis | `h_rows` | Rows | Accuracy |
+|---|---|---|---|
+| `"hat"` (default) | `None` / `"mean"` (default) | element means within 2 element lengths of a kink, junction, tip or crossing; centre elsewhere | second order on curved interfaces and at junctions; exact centre rows on straight runs (flat free surfaces, centre-valued loads) |
+| `"hat"` | `"all"` | every row an element mean | second order; slightly worse than `"mean"` on flat free surfaces with gravity, whose loads are centre values |
+| `"hat"` | `"point"` | every row at the element centre | best on straight interfaces; first order at kinks and junctions, with the error multiplied by the stiffness contrast (`PointRowsWarning`) |
+| `"trapezoid"` | `None` / `"point"` | centre of each trapezoid's middle element (`"mean"`, `"all"` raise) | first order; the error grows with the stiffness contrast |
+
+Why means: on a polygon (a curved interface meshed with straight elements) a continuous force or slip density leaves
+a log-singular stress at every node where the elements bend. At an element's centre these add up to an O(h) error,
+which an interface row multiplies by the contrast; their mean over the element is exact. A stiff inclusion at 100:1
+(centre stress, 64 / 128 / 256 elements): trapezoids 28 / 17 / 9 %, hats with point rows 34 / 17 / 8 %, hats with
+mean rows 7.8 / 1.9 / 0.5 %. `t_rows` applies the same rule to traction rows on slip elements (a free surface or
+cavity that bends) for any force basis; pure centre collocation is `h_rows="point", t_rows="point"`.
 
 ### Where conditions are sampled
 

@@ -170,6 +170,8 @@ class ViscoelasticOperator:
     inputs : dict (row, element, component, type) of the prescribed rows, the columns of G.
     border : the gauge rows of the free bodies (`gauge_border`; `mesh.domain` lists the bodies), or None.
         Their rigid motion is held at zero, so displacements of a free body are defined up to it.
+    h_rows, t_rows : the row rules of `solve` (interface rows; traction rows on slip elements), used by both the
+        elastic matrix and the traction states. Defaults as in `solve`.
     """
 
     def __new__(cls, mesh=None, *, geometry="antiplane", **kw):
@@ -179,7 +181,7 @@ class ViscoelasticOperator:
         return super().__new__(cls)
 
     def __init__(self, mesh, *, geometry="antiplane", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
-                 driven=None):
+                 driven=None, h_rows=None, t_rows="mean"):
         if geometry != "antiplane":
             raise NotImplementedError("ViscoelasticOperator: plane strain is not implemented yet "
                                       "(stages 2 and 3 of viscoelastic_theory.md)")
@@ -201,7 +203,8 @@ class ViscoelasticOperator:
                 "or close the domain.", TruncatedPlateWarning, stacklevel=2)
         _warn_clamped_force_tips(mesh, stacklevel=3)
         self.mu0 = _ba._reference_mu(mu, None)
-        kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba)
+        kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba, h_rows=h_rows,
+                  t_rows=t_rows)
         M, _, rows = _ba.assemble(mesh, _stacklevel=3, **kw)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
