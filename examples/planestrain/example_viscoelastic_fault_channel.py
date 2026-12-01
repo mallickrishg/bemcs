@@ -75,6 +75,10 @@ def graded(start, stop, h0, h_max, ratio=1.15):
 #   back-slip that turns the infinite fault into a closed dislocation loop. A cut with a uniform slip vector
 #   moves the material it encloses rigidly, so its path does not matter, and taking it through elastic rock keeps
 #   it away from the channel. The loop has no tips, so nothing far away needs to be meshed.
+# - **One element per side of the closure is enough.** A uniform slip on a straight element has an exact
+#   elastic field, and in elastic rock nothing else is sampled there. Through the viscous channel it would not
+#   be: there the operator samples fault states and pressure layers on every fault element, and a straight chord
+#   along $y = 0$ would also lie on top of the fault's flat parts.
 # - **The channel** is closed: a stadium of half-thickness $H$ whose straight part spans $|x| \le L_c$, with
 #   semicircular caps. Its boundary is an interface (`"h"`) with the Maxwell material on its $-n$ side (the inside,
 #   for a clockwise loop). The fault crosses each cap at a node shared by both chains.
@@ -104,10 +108,7 @@ def make_mesh(H=None):
     n_hat = len(pts) - 1
     if H:  # back-slip closure, clockwise: right side down, bottom right to left, left side up
         D = 2 * H
-        side = np.linspace(0.0, -D, int(round(D / h_ch)) + 1)
-        bottom = np.linspace(a, -a, int(round(2 * a / h_ch)) + 1)
-        pts = np.r_[pts, np.c_[np.full(len(side) - 1, a), side[1:]], np.c_[bottom[1:], np.full(len(bottom) - 1, -D)],
-                    np.c_[np.full(len(side) - 1, -a), side[::-1][1:]]]
+        pts = np.r_[pts, [[a, -D], [-a, -D], [-a, 0.0]]]  # one element per side
         pts[-1] = pts[0]
     fault = (pts[:-1, 0], pts[:-1, 1], pts[1:, 0], pts[1:, 1])
     if H:
@@ -329,8 +330,8 @@ plt.show()
 # - **Channel length.** For an infinite channel take $L_c \to \infty$. The caps at $|x| = L_c + H$ are far from the
 #   bend compared with its width and with $H$.
 # - **Resolution.** Twenty elements per unit width on the bend. Halving them changes the steady tractions by
-#   0.1 % for $H = 0.4$ and about 1 to 2 % for $H = 1$. Channel and closure elements are at most half the channel
-#   thickness.
+#   0.1 % for $H = 0.4$ and about 1 to 2 % for $H = 1$. Channel elements are at most half the channel thickness.
+#   The closure is three elements; refining it changes nothing (to $10^{-10}$).
 # - **Geometry is fixed.** The model is linear: the bend does not move as slip accumulates. A real bend would be
 #   carried along once the slip is comparable with its width $w$.
 # - **Closed form and matrix exponentials.** The zero eigenvalues of $\mathbf A$ (the jump states and the trapped
