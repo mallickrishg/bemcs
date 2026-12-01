@@ -2,8 +2,7 @@
 
 The formulation (equivalent interface line forces in one reference medium, the 'h' rows with
 $\kappa = \mu_s(1/\mu_- - 1/\mu_+)$) is in `tasks.md` sections 2-4 and `docs/theory/heterogeneous.md`. This file
-holds the derivations behind the force basis. (It was meant as section Q of `heterogeneous_theory.md`, which is a
-personal, git-ignored note; merge it there if wanted.)
+holds the derivations behind the force basis.
 
 ## Q. Quadratic hat forces (branch `quadratic-forces`, 2026-11-30)
 

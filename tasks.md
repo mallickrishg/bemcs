@@ -5,7 +5,21 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 
 ---
 
-## 0. OPEN PROBLEMS AND TO-DO (as of 2026-11-30): read this first
+## 0. OPEN PROBLEMS AND TO-DO (updated 2026-12-01): read this first
+
+**Still open (index; details below or in the section named).** Completed work is struck through (~~like this~~).
+
+- **Next:** `state_space` and `background_rate` for the plane-strain VE operator (below, "TODO").
+- **Refused by design until derived:** a fault on a density interface; traction cracks inside viscous material
+  (`docs/limitations.md`).
+- **Junction family (deferred by the user):** an interface ending on the open tip of a clamped wall
+  (`ClampedTipWarning`, below).
+- **VE limits found by testing:** opening slip in a closed viscous region without gravity does not converge;
+  growing modes on flagged coarse half-space meshes; the lid tank's zero eigenvalue (2e-9, watch); residual R1
+  (nu = 0, 1000:1).
+- **Later / low priority:** far-field quadrature for r/a > 100 (T2); Green's functions with non-zero boundary
+  values; spatially varying nu; triangle force sources (tests, numba); GitHub wiki tutorials (superseded by the docs
+  site).
 
 **Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
 reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.
@@ -37,7 +51,7 @@ trapezoids stable only on the coarse test mesh; ClampedTipWarning); G4 and W = 3
 better with every row a mean (h_rows/t_rows = "all": G4 +0.64 %, W = 30 0.98) than with the default (means only
 near singular points), which keeps flat free surfaces superconvergent (G1).
 
-**Done, merged to main 2026-12-01: quadratic hat forces** (branch `quadratic-forces`; user decision 2026-11-30).
+~~**Quadratic hat forces**~~ **done, merged to main 2026-12-01** (branch `quadratic-forces`; user decision 2026-11-30).
 The force basis is one quadratic hat per element, like slip. **User decision 2026-12-01:** trapezoids stay as an
 option; the tents (`basis={"force": "nodal"}`, `kink_offset`) are removed (branch `remove-tent-forces`). Theory: `quadratic_forces_theory.md` section Q.
 
@@ -46,9 +60,9 @@ option; the tents (`basis={"force": "nodal"}`, `kink_offset`) are removed (branc
 | 1. Kernels, quadratic line force, both geometries | **done.** `bemcs/force_quadratic.py` (closed-form moments shared with the pressure layer, endpoint-factored; Gauss-Legendre beyond 4 w). `tests/test_force_quadratic.py`: mpmath point-source quadrature to 1e-11 down to 1e-6 L from the nodes and on the element; linear/constant reproduce the old kernels to rounding (the old closed form loses ~1e-13 at R/w = 100, the new one does not); jump, equilibrium, reversal. An independent sympy derivation (subagent) agrees to <= 1.5e-14 everywhere, 1e-8 L from nodes included. |
 | 2. Hat basis, free-end rule | **done.** `bemcs/force_hats.py`: B-splines in arc length per chain (cut at junctions and fault crossings); interior hats = slip one-ring hats (bit-identical); free ends fold the tip B-spline in through the blossom, so the span holds every quadratic up to the end (linear on 2 elements, constant on 1). |
 | 3. Numba | **done** (default backend; numba vs numpy 1e-13 test). |
-| 4. Default everywhere | **partly.** Wired: kernels, transforms, layout, `assemble`/`solve` 'h' rows, `evaluate_fields`. Element-averaged 'h' rows (`h_rows="mean"`, default for hats). **Waiting:** the gravity rows and VE operators, until branch `fix-density-jump` (session 4c1818) is on main and this branch is rebased (agreed with session 920786c7). Mesh default, tests, examples: next. |
-| 5. Verify | **in progress**, table below. |
-| 6. VE + gravity re-measure | after the rebase. |
+| 4. Default everywhere | **done** (merged 2026-12-01). Was partly: Wired: kernels, transforms, layout, `assemble`/`solve` 'h' rows, `evaluate_fields`. Element-averaged 'h' rows (`h_rows="mean"`, default for hats). **Waiting:** the gravity rows and VE operators, until branch `fix-density-jump` (session 4c1818) is on main and this branch is rebased (agreed with session 920786c7). Mesh default, tests, examples: next. |
+| 5. Verify | **done** (verifier session, all stages reproduced). |
+| 6. VE + gravity re-measure | **done** (before/after table above). |
 
 Findings so far (lid: `_tank`, mu2 = 0.01, nu = 0.25; error of surface u_y):
 
@@ -75,7 +89,7 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
   a polygon has a log-singular stress at every kink (angle ~ h); at element midpoints these sum to an O(h) traction
   error, (1 - ln 2) h kappa_curv F per node pair, whatever the basis; the 'h' row multiplies it by the contrast. Its
   mean over the element is exact, so the interface rows are now element means (8 smoothstep-Gauss points).
-- **RESOLVED (2026-12-01, 224b0cb): the interface-wall (roller) junction.** Full table (testing session; h = 0.1 /
+- ~~**The interface-wall (roller) junction.**~~ **Resolved 2026-12-01 (224b0cb).** Full table (testing session; h = 0.1 /
   0.05 / 0.025): mu2 = 0.01: nu = 0 -0.05/-0.03/-0.01 %, 0.25 +0.13/+0.03/+0.01 %, 0.45 +0.21/+0.05/+0.01 %;
   mu2 = 1e-3: nu = 0 -0.21/-0.10/-0.04 %, 0.25 +0.23/+0.05/+0.01 %, 0.45 +0.42/+0.10/+0.02 % (trapezoids at
   mu2 = 1e-3, nu = 0.25: 45/24/13 %). What stays open in the junction family: a force chain ending on a clamped
@@ -89,7 +103,7 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
   samples next to the 90-degree corner and the interface kink, where the slip layer's kink log terms sum to an
   O(h) error (the same mechanism as Q.3). G4 slow pole +0.64 / +0.29 / +0.13 % (trapezoids +23.7 / +19.5 /
   +15.6); W = 30 tank relaxed n = 2 about 2744 vs 2808 (trapezoids 577). The history below is kept.
-- **(history) OPEN: interface-wall junction (user decision 2026-11-30: deferred, slip stays C1).** The remaining lid error is
+- ~~**(history) OPEN: interface-wall junction (user decision 2026-11-30: deferred, slip stays C1).**~~ Resolved by element-mean rows (above). The remaining lid error is
   first order and contrast-amplified, global along the interface (F error 7.9 / 4.3 / 2.5 % both next to the wall and
   mid-span), not the force basis. The force layer ends at the wall with F != 0; in the reference medium that end
   radiates a log-singular stress the wall slip must cancel, so the wall DD carries a singular (y log y-type) term,
@@ -117,7 +131,7 @@ Lid junction experiments (mu2 = 0.01, h = 0.1 / 0.05 / 0.025; surface u_y error)
 - Free-end rule: every force chain end is free. Tapering clamped walls and truncations (as trapezoids did) was tried
   and reverted: no effect on the clamped-plate mode (0.216 vs 0.189 free) or on the truncated plate (identical).
 
-**Why (diagnosis in `viscoelastic_theory.md` §3.5b "Open").** At a stiff/soft interface the error is O(h) times the
+~~**Why (diagnosis in `viscoelastic_theory.md` §3.5b "Open").**~~ Resolved by the force hats with element-mean rows; kept for history. At a stiff/soft interface the error is O(h) times the
 contrast, from two sources:
 - The trapezoid basis cannot represent a linear F, which gives a shear-traction bias of about
   0.56 (1-2ν)/(2(1-ν)) h F_n′ that the 'h' row multiplies by κ.
@@ -126,7 +140,7 @@ contrast, from two sources:
 At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
 
 **Other open items**
-- **VE gravity at internal density jumps: verified, and a bug fixed (2026-11-30, branch `fix-density-jump`).**
+- ~~**VE gravity at internal density jumps: verified, and a bug fixed (2026-11-30, branch `fix-density-jump`).**~~ Done.
   - **Bug.** σ'·n jumps across a density interface by J = −[ρ](g u_g + φ₁) n. The plane-strain VE operator used
     the one sampled traction for both sides, so a viscous side other than the sampled one relaxed under the wrong
     traction.
@@ -151,10 +165,10 @@ At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
       exposes the stiff-ring error.
   - `GravityInstabilityWarning` is reworded to "potentially unstable ... unless an elastic layer above holds the
     step". A dense elastic lid over Maxwell in a closed tank has no growing mode.
-- **Baseline for the quadratic-forces comparison**: `BASELINE.md` in side-session notes
+- ~~**Baseline for the quadratic-forces comparison**~~ (done): `BASELINE.md` in side-session notes
   `local_1c438518…/baseline_main_0ee4a24/` (trapezoids on 0ee4a24: bias, inclusion, elastic lid × μ2 × ν × h,
   G4 pole, W = 30 tank, density cases), with `run_baseline.sh` to produce the "after" column.
-- **Interface–wall junctions**: see "OPEN: interface-wall junction" above (measurements, the failed uncoupled
+- ~~**Interface–wall junctions**~~ (resolved): see "OPEN: interface-wall junction" above (measurements, the failed uncoupled
   fixes, and the coupled mixed one-ring junction as the candidate remedy).
 - No gravity, L = 1000 / HMAX = 2: the growth goes away only with elements graded down at +-L (the warning fires
   otherwise). Mesh guidance, not a bug.
@@ -171,9 +185,17 @@ At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
   pressure-layer and density-jump contributions to the outputs) need packaging. Checks: agreement with `relax` /
   `displacement_change` on a fault tank; a small example with a rate-strengthening fault law. Also open from stage 5:
   `background_rate` in plane strain.
-- Speed-ups: the plan is in `speed_audit.md`. Do them on their own branch after VE+gravity is verified. Item 1
-  (`assemble`'s per-point `M[rows] @ T`) is 80–87 % of a large build.
-- Closed: the half-space 1.7 % at t/τ = 0.1 was the reference's k grid.
+- ~~Speed-ups~~: done (3ba55f7, merged 2026-12-01; tests `tests/test_speedups.py` keep each replaced formula as the
+  reference). Results match the old code to 1e-13. Measured: 17 elastic and VE cases 167 s -> 35 s; VE time series
+  8-13x; builds at 4x density 1.8x. A build now costs: `eig` about 45 %, pressure-layer kernels 20 %, `lstsq` in
+  `dtn_two_point` 14 %.
+  - **Not done:** `gelsy` in `dtn_two_point` (changes A by 5e-11); Robin kernels on Robin rows only; hat construction
+    and gauge-transform reuse; a near/far split of the element-mean rows (changes results at O(h^2)); sparse storage
+    of the transforms (force hats are 384 MB dense at 2000 elements); caching `_element_intersections` (O(n^2)).
+  - **Found while comparing (not speed):** the forced modal response is reproducible only to about 1e-9 on the
+    gravity tank (cond(T) 3e7-9e8); cond(T) sits at the 1e8 modal/fallback limit there, so rounding can flip the
+    integration path between builds (results agree to 1e-13, run time does not).
+- ~~Closed: the half-space 1.7 % at t/τ = 0.1 was the reference's k grid.~~
 
 ---
 
@@ -467,24 +489,24 @@ Updated 2026-11-16. Details are in T1/T2 and the issue list (section 4).
 ## 5. Task list
 
 ### T0. Environment
-- [x] Use the `bemcs` conda env (numpy 2.3.4, numba 0.62.1; `import bemcs` works). Do not use the base env (broken numpy).
+- [x] ~~Use the `bemcs` conda env (numpy 2.3.4, numba 0.62.1; `import bemcs` works). Do not use the base env (broken numpy).~~
 
 ### TA. Code audit and API consolidation (do before T1)
-- [x] Add a `pytest` suite skeleton (`tests/`, `pytest.ini`); run with
+- [x] ~~Add a `pytest` suite skeleton (`tests/`, `pytest.ini`); run with~~
   `/Users/mallickrishg/miniconda3/envs/bemcs/bin/python -m pytest`. Current status (after stage 3): 270 passed and 28 skipped by
   default, ~5 s; with `--numba` 298 passed in ~12 s from a cold cache.
   **Numba tests are opt-in.** They are marked `@pytest.mark.numba` and run only with `pytest --numba`. While developing,
   never trigger JIT; test through the numpy path. Pay the compile once, when the code is functional. (The numba cache
   is invalidated by any edit to `bemAssembly.py`; we keep the kernels in that module anyway.)
-- [x] Static API checks (`tests/test_api.py`): `__init__` exports resolve, no function defined twice in a module,
+- [x] ~~Static API checks (`tests/test_api.py`): `__init__` exports resolve, no function defined twice in a module,~~
   no undefined global names, list of duplicates across modules, list of unexported functions.
-- [x] Numerical equivalence of duplicated pairs (`tests/test_duplicates_consistent.py`).
-- [x] Plane-strain force kernels vs an independent Kelvin reference (`tests/test_force_kernels_reference.py`),
+- [x] ~~Numerical equivalence of duplicated pairs (`tests/test_duplicates_consistent.py`).~~
+- [x] ~~Plane-strain force kernels vs an independent Kelvin reference (`tests/test_force_kernels_reference.py`),~~
   at 0, 90, 30 and -40 degrees.
-- [x] Agree on the package layout and the unified kernel API (see section 7).
-- [x] Stage 1: `bemcs.get_kernels` + `KernelInfo` in `bemAssembly.py`, tested in `tests/test_get_kernels.py`
+- [x] ~~Agree on the package layout and the unified kernel API (see section 7).~~
+- [x] ~~Stage 1: `bemcs.get_kernels` + `KernelInfo` in `bemAssembly.py`, tested in `tests/test_get_kernels.py`~~
   (argument errors, shapes/info, mixed labels, numpy vs numba, old vs new) and against the Kelvin reference.
-- [x] Stage 1b: three levels in `bemAssembly.py`:
+- [x] ~~Stage 1b: three levels in `bemAssembly.py`:~~
   - level 1: `Mesh`, `get_kernels(x, y, mesh, geometry=, mu=, nu=)`;
   - level 2: `get_slip_kernels`, `get_force_kernels`;
   - level 3: `element_kernels_slip/force`, `basis_transform`, `hat_coefficients`, `trapezoid_coefficients`.
@@ -503,7 +525,7 @@ Updated 2026-11-16. Details are in T1/T2 and the issue list (section 4).
   - mesh validation, ordering and global connectivity.
 
   Note: `hat` still takes a user-supplied 3-element `connectivity`; the one-ring hats of section 7.4 replace it in T2.
-- [x] Stage 2 (2026-11-16):
+- [x] ~~Stage 2 (2026-11-16):~~
   - **Level-3 operators**, all in interleaved columns:
     - `slip_node_matrices`, `force_node_matrix`;
     - `continuity_rows`, with clamped open slip nodes (slip and gradient, section 7.4);
@@ -528,7 +550,7 @@ Updated 2026-11-16. Details are in T1/T2 and the issue list (section 4).
     `A T = 0` for hats and trapezoids, and the equation count `pe (N - N_tip) + rows = 3 pe N`.
   - **Not done here (T2):** one-ring hats; rejecting all-in/all-out junctions (issue 17). Force collocation count:
     issue 19.
-- [x] Stage 3 (2026-11-16): deleted the old functions.
+- [x] ~~Stage 3 (2026-11-16): deleted the old functions.~~
   - **From `bemcs.py`:**
     - the 4 `els`-based kernels, including the buggy plane-strain force kernel;
     - `get_matrices_slip_slip_gradient*` and `construct_smoothoperator*`;
@@ -547,10 +569,10 @@ Updated 2026-11-16. Details are in T1/T2 and the issue list (section 4).
   - **Examples:** all 8 give the same results as before the deletions.
   - **Note:** quadratic slip coefficients are slip values at s = -2w/3, 0, +2w/3, not at the element ends (documented
     in `KernelInfo`). The free-surface example had used them as end-node slip; fixed.
-- [x] Fix issue 9 (numpy plane-strain force kernel): deleted in stage 3.
-- [x] Add `cache=True` to every `@njit` (issue 10, first half).
-- [x] Make numba an optional dependency (issue 10, second half; stage 3).
-- [x] Rewrite the plane-strain force kernel and add a plane-strain slip numba kernel (2026-11-16):
+- [x] ~~Fix issue 9 (numpy plane-strain force kernel): deleted in stage 3.~~
+- [x] ~~Add `cache=True` to every `@njit` (issue 10, first half).~~
+- [x] ~~Make numba an optional dependency (issue 10, second half; stage 3).~~
+- [x] ~~Rewrite the plane-strain force kernel and add a plane-strain slip numba kernel (2026-11-16):~~
   - **Formulas:** `_quadratic_slip_f` and `_linear_force_g` are scalar formulas generated with sympy from the old closed
     forms (common subexpressions only, plus factored `R`; see issue 16). They are shared by numba drivers
     (`_slip_planestrain_numba`, `_force_planestrain_numba`: `prange` over observation points, scalar maths,
@@ -593,7 +615,7 @@ Updated 2026-11-16. Details are in T1/T2 and the issue list (section 4).
       - **Sign convention pinned:** slip = u(+n side) − u(−n side). The Lagrange-node test checked only |jump|.
     - the triangle-force kernels, antiplane and plane strain: **open, lowest priority**. Tracked in T4
       ("Triangle force sources").
-- [x] Near-field tests of the singularity-free patch bases (`tests/test_near_field.py`, 2026-11-16):
+- [x] ~~Near-field tests of the singularity-free patch bases (`tests/test_near_field.py`, 2026-11-16):~~
   - **Setup:**
     - hat slip and trapezoid force, in plane strain and antiplane, on a straight and a 30-degree kinked fault;
     - approach every node of the patch support from 4 directions (one grazing the line, 0.1 degree off), down to
@@ -613,14 +635,14 @@ Updated 2026-11-16. Details are in T1/T2 and the issue list (section 4).
     - The antiplane force formula was extracted unchanged into `_antiplane_force_point` with numpy/numba drivers.
       It was already accurate near endpoints.
     - Antiplane drivers compile in about 1 s; numba vs numpy 2e-16; examples unchanged (<= 3e-11).
-- [x] Fix near-endpoint precision of the quadratic slip kernel (issue 16): endpoint rewrite, see issue 16. Remaining,
+- [x] ~~Fix near-endpoint precision of the quadratic slip kernel (issue 16): endpoint rewrite, see issue 16. Remaining,~~
   optional: the curvature form (section 8.4) to go below the ~1e-16 L/d float64 floor, and a check of the slip formula
   itself against quadrature of the point-dislocation solution. Previous status: mostly done: factored `R` gives
   ~1e-7 to 1e-5 relative error at 1e-5 L, and `tests/test_kernel_precision.py` sweeps 1e-1 ... 1e-5 L against 50-digit mpmath.
   Remaining: below ~1e-6 L (section 8.4, curvature form), and checking the formula itself against quadrature of the
   point-dislocation solution.
-- [x] Resolve `KNOWN_UNEXPORTED` and `KNOWN_DUPLICATES` until both are empty (stage 3); the xfail marker is removed.
-- [x] Remove `examples/antiplane/GF.py` (issue 12). It was removed with the antiplane examples that used it.
+- [x] ~~Resolve `KNOWN_UNEXPORTED` and `KNOWN_DUPLICATES` until both are empty (stage 3); the xfail marker is removed.~~
+- [x] ~~Remove `examples/antiplane/GF.py` (issue 12). It was removed with the antiplane examples that used it.~~
 
 ### P. Readiness for plane-strain heterogeneous elasticity (reviewed 2026-11-16)
 
@@ -674,7 +696,7 @@ checked by:
       element, and the odd error f'(x - c) there gives O(h). The same density linearly interpolated gives O(h^2)
       (traction error 1.25e-2 -> 5.8e-3 vs 3.8e-3 -> 9.6e-4). Antiplane has no such coupling along the line,
       hence h^2 there.
-- [x] **P1d. Plane-strain force basis: option 1 chosen (user, 2026-11-16) and implemented: `basis={"force": "nodal"}`. Removed 2026-12-01 (superseded by the force hats; user).**
+- [x] ~~**P1d. Plane-strain force basis: option 1 chosen (user, 2026-11-16) and implemented: `basis={"force": "nodal"}`. Removed 2026-12-01 (superseded by the force hats; user).**~~
   - **Basis:** continuous piecewise-linear force, one unknown (a global force vector) per node, collocated at the node
     with normal = the average of the two element normals (`nodal_force_layout`, `nodal_force_coefficients`,
     `Mesh.nodal_layout`). Trapezoids remain available for comparison.
@@ -709,7 +731,7 @@ checked by:
       geometric bend it is log-singular (measured: 0.50 at all distances when straight, but 0.49 -> 1.05 from
       d = 1e-1 to 1e-9 when bent 20 degrees), hence `kink_offset`.
     - **Side independence:** the tent solution does not depend on the sampled side (1e-9).
-- [x] **Open force ends only at the free surface (user, 2026-11-16).** `force_open_ends(els, labels, bc_type)`: a force
+- [x] ~~**Open force ends only at the free surface (user, 2026-11-16).**~~ `force_open_ends(els, labels, bc_type)`: a force
   chain tip is open (free force value) only if a slip element with a traction condition ("t", "t_local") touches it.
   The cases are told apart:
 
@@ -825,7 +847,7 @@ checked by:
     in either geometry.
   - **Plan:** test against a high-contrast limit or by convergence, then decide whether to warn
     (warn-don't-fix rule).
-- [x] **P4. Rebuilt (2026-11-16) on the Dundurs setup:**
+- [x] ~~**P4. Rebuilt (2026-11-16) on the Dundurs setup:**~~
   - **Setup:** a buried 40-degree fault with tapered shear and opening slip in material 1, below a bonded interface
     with material 2 (mu2/mu1 = 4).
   - **Script:** self-contained, with its own exact dislocation-integral solution (continuity residual 5e-15).
@@ -904,7 +926,7 @@ checked by:
       one node). The solver never calls it on the whole mesh.
   - **Options if the overlap formulation stays awkward:** a combined "bimaterial fault" element (slip with
     mu_minus != mu_plus that also carries the interface condition), instead of two coincident meshes.
-- [x] **Subduction-zone example (plane strain)** (2026-11-17): `examples/planestrain/ConstructMesh_subduction.py`
+- [x] ~~**Subduction-zone example (plane strain)**~~ (2026-11-17): `examples/planestrain/ConstructMesh_subduction.py`
   (mesh and connectivity files) and `example_subduction_bimaterial.py` (solve).
   - **Setup:** curved megathrust, 10 to 20 deg over 30 km depth, with Gaussian thrust slip. It is meshed as
     slip and coincident force elements on a slab contact: slab mu 3, upper plate and mantle mu 1.
@@ -916,38 +938,38 @@ checked by:
   - **Known limitation, not a task:** checked once (2026-11-17), the true traction on the coincident fault jumps
     by ~1e-3 between its two sides, about 9% of the local normal-traction change, with a sawtooth on the slab
     side. It converges at first order with refinement (1.3e-3, 5.4e-4, 2.4e-4 for 2, 1, 0.5 km elements).
-- [ ] **P5. Documentation of the heterogeneous formulation as implemented** (T3). Can follow P1-P4.
+- [x] ~~**P5. Documentation of the heterogeneous formulation as implemented**~~ (T3). Done 2026-12-01: `docs/theory/heterogeneous.md`, `docs/user_guide/heterogeneous.md` (GitHub Pages).
 
 **Not blockers:** triangle force sources (lowest priority), far-field kernel expansion (only for very long meshes),
 spatially varying nu (T4), wiki updates.
 
 ### T1. Correctness of plane-strain heterogeneous solver
-- [x] Fix issue 4.1 (compliance) and re-run `testing_HeterogeneousMaterialsPlanestrain.py` (runs; same solution, see issue 1).
-- [x] Resolve 4.2 and 4.3: exact kappa from (mu_minus, mu_plus) and the sampled side, `bemcs.interface_kappa` (see issue 2).
-- [x] Fix 4.5 so the test script runs end to end.
-- [x] Validate (`tests/test_solve.py`, `tests/test_validation.py`, 2026-11-16):
-  - [x] (a) no contrast gives no interface force.
-  - [x] (b) limits, interpreted as the high-contrast limits in both geometries (say if (b) meant something else).
+- [x] ~~Fix issue 4.1 (compliance) and re-run `testing_HeterogeneousMaterialsPlanestrain.py` (runs; same solution, see issue 1).~~
+- [x] ~~Resolve 4.2 and 4.3: exact kappa from (mu_minus, mu_plus) and the sampled side, `bemcs.interface_kappa` (see issue 2).~~
+- [x] ~~Fix 4.5 so the test script runs end to end.~~
+- [x] ~~Validate (`tests/test_solve.py`, `tests/test_validation.py`, 2026-11-16):~~
+  - [x] ~~(a) no contrast gives no interface force.~~
+  - [x] ~~(b) limits, interpreted as the high-contrast limits in both geometries (say if (b) meant something else).~~
     mu+/mu- = 1e4 matches a rigid boundary (homogeneous BEM with u = 0 on the line), and 1e-4 matches a free surface
     (t = 0); compared by stresses, because displacements also reflect the different mesh truncations. Measured from
     h = 0.1 to 0.05 (first order, the rate of the default trapezoids):
     - plane strain: rigid 5.0e-3 -> 2.5e-3, free 7.3e-2 -> 3.1e-2;
     - antiplane: about 1e-3 (rigid) and 4e-3 (free).
-  - [x] (c) analytic layered case: antiplane bimaterial image solution (h^2 convergence, both sides). Plane strain
+  - [x] ~~(c) analytic layered case: antiplane bimaterial image solution (h^2 convergence, both sides). Plane strain~~
     relies on (b) and (e); a Dundurs bimaterial dislocation solution would be a further check.
-  - [x] (d) symmetry:
+  - [x] ~~(d) symmetry:~~
     - reversing the interface elements (n -> -n) while swapping mu- <-> mu+ gives identical fields (1e-10);
     - the bimaterial mirrored about the interface gives mirrored fields. For plane strain the mirrored fault takes
       the opposite local shear slip, because t' = -R t.
-  - [x] (e) plane-strain traction continuity across the interface: exact at collocation points, first order between
+  - [x] ~~(e) plane-strain traction continuity across the interface: exact at collocation points, first order between~~
     them.
-- [x] `'t'` rows now prescribe the true traction (mu_side / mu0) S.n; prescribed projected strain is no longer a BC type.
-- [x] Verify the trapezoidal-force kernels in isolation (issue 4.6; see the issue for the tests).
+- [x] ~~`'t'` rows now prescribe the true traction (mu_side / mu0) S.n; prescribed projected strain is no longer a BC type.~~
+- [x] ~~Verify the trapezoidal-force kernels in isolation (issue 4.6; see the issue for the tests).~~
 
 ### T2. Package integration
-- [x] Move `solve_planestrain_heterogeneous` into `bemcs/bemAssembly.py` (mirroring `solveAntiplaneBEM`). It uses the new
+- [x] ~~Move `solve_planestrain_heterogeneous` into `bemcs/bemAssembly.py` (mirroring `solveAntiplaneBEM`). It uses the new~~
   kernel API, has exact `'s'` rows, and prints the condition number only when `verbose=True`.
-- [x] Mesh/connectivity interface: `Mesh.from_csv` reads `x1, z1, x2, z2, mu_minus, mu_plus` and the BCs as
+- [x] ~~Mesh/connectivity interface: `Mesh.from_csv` reads `x1, z1, x2, z2, mu_minus, mu_plus` and the BCs as~~
   `BC_type, value` (antiplane), `BC_type_1, value_1, BC_type_2, value_2` (plane strain, one type per component;
   x/y for global types, t/n for local ones, `h` on both), or the shorthand `BC_type, value[, value2]`
   (`length_scale=`). Patches default from the topology:
@@ -959,7 +981,7 @@ spatially varying nu (T4), wiki updates.
   share two. A connectivity in which two trapezoids share two or more elements raises `ValueError` (tested).
   Every-element trapezoids have an alternating near-null mode that centre collocation cannot see. It blew up to +-49
   where a fault crosses an interface; the default layout removes it, and the condition number drops from 1.6e5 to 2.7e3.
-- [x] Unified solver `bemcs.solve(mesh, geometry=, mu=, nu=)` (and `bemcs.assemble`), 2026-11-16:
+- [x] ~~Unified solver `bemcs.solve(mesh, geometry=, mu=, nu=)` (and `bemcs.assemble`), 2026-11-16:~~
   - **Formulation from the mesh basis:** general (quadratic slip + continuity rows) or reduced (one-ring hats);
     trapezoids for force.
   - **BC types:** `s, u, t, t_local, h`, per element or per component.
@@ -1018,7 +1040,7 @@ spatially varying nu (T4), wiki updates.
     - both faults match with the symmetric layout;
     - the lopsided default layout produces the spurious symmetric part;
     - traction is continuous at the collocation points.
-- [x] **Force trapezoids at fault crossings: warn, and suggest a fix** (2026-11-16).
+- [x] ~~**Force trapezoids at fault crossings: warn, and suggest a fix**~~ (2026-11-16).
   - **Principle (user's decision):** the user provides the mesh file and the connectivity file. bemcs does not
     silently repair a poorly designed mesh. It points out what the user can fix, as with
     `CollocationProximityWarning`.
@@ -1054,21 +1076,21 @@ spatially varying nu (T4), wiki updates.
     O(1) off on those two elements. In the symmetric example the error stays local, but without the symmetry the
     local error carries a net force.
   - **Option:** split the chain at the crossing with a non-tapering end basis (a half-trapezoid) on each side.
-- [x] **Displacement BCs in local and global frames** (2026-11-17, `tests/test_displacement_bc.py`).
+- [x] ~~**Displacement BCs in local and global frames**~~ (2026-11-17, `tests/test_displacement_bc.py`).
   - `"u_local"` (local shear, normal displacement) added next to `"u"`; `"u_global"` and `"t_global"` are accepted
     aliases of `"u"` and `"t"` (stored under the plain names). Mixed components work, e.g. a roller
     ["t_local", "u_local"] = (0, 0).
   - Checked: global and local forms give the same solution (1e-10), with and without a background; a line
     prescribed with the fault's own displacement gets no slip; the roller holds between collocation points
     (normal displacement 4e-5, shear traction 1.2e-3 of the fault's field).
-- [x] **Sample rows on the element unless the sampled quantity jumps** (user, 2026-11-17; `_needs_side`).
+- [x] ~~**Sample rows on the element unless the sampled quantity jumps**~~ (user, 2026-11-17; `_needs_side`).
   - Force kernels: displacement continuous, traction jumps. Slip kernels: displacement jumps; traction continuous on
     the element's own plane, but the stress tensor jumps, so traction on another plane jumps too.
   - So the `dr` shift to `side` is applied only to: displacement rows on slip elements; traction/"h" rows on force
     elements (own or coincident) or on a slip element at an angle (a crack through another crack's collocation
     point). Free surfaces ("t" on slip) and displacement rows on force elements are sampled on the element.
   - Before, every row moved by dr = 1e-9 L; the solutions agree to ~1e-7 (the dr error itself).
-- [x] **Layered medium with a lateral contrast across the fault (antiplane)** (2026-11-17,
+- [x] ~~**Layered medium with a lateral contrast across the fault (antiplane)**~~ (2026-11-17,
   `examples/antiplane/example_layered_medium.py`, `tests/test_force_junctions.py`).
   - The Rybicki examples are renamed `example_Rybicki_layered.py` and `example_Rybicki_bimaterial.py`.
   - **Force junctions** (three or more force elements at a node, e.g. a layer interface meeting a vertical
@@ -1112,7 +1134,7 @@ spatially varying nu (T4), wiki updates.
     free surface and the interface only H apart (the proximity warning fired). Capping elements at ~5 H, as the
     examples do, avoids it. (A capped run out to 1e5 is too large for a dense solve, so the half-space test above
     was used to separate the two causes.)
-- [x] One-ring hats (section 7.4), 2026-11-16:
+- [x] ~~One-ring hats (section 7.4), 2026-11-16:~~
   - **API:** `basis="hat"` *without* connectivity builds one hat per non-tip element from the mesh topology
     (`one_ring_hat_coefficients`, `hat_elements`), at level 2 and in `Mesh`. An explicit 3-element connectivity still
     works, and equals the one-ring hat of the middle element on a straight run.
@@ -1123,13 +1145,13 @@ spatially varying nu (T4), wiki updates.
     - unit slip at their own centre;
     - the reduced solve equals the general solve;
     - a splay hat spans both main-fault elements at J.
-- [x] Remove the duplicated functions (issue 4.7) and decide on the public API in `__init__.py` (stage 3).
-- [x] Reject unsupported triple-junction orientations (issue 17) in `label_nodes` (and so in
+- [x] ~~Remove the duplicated functions (issue 4.7) and decide on the public API in `__init__.py` (stage 3).~~
+- [x] ~~Reject unsupported triple-junction orientations (issue 17) in `label_nodes` (and so in~~
   `mesh.continuity_operator()`). If all 3 elements at a junction start there or all 3 end there, raise a `ValueError`
   that names the junction coordinates and the 3 element indices, with their orientation (start/end at J). It should say
   that one branch must be reversed, and that its BC values change sign with it. Add a test for both bad cases, and
   check that 1-in/2-out and 2-in/1-out still pass.
-- [x] **Triple junctions in connectivity files, and boundary conditions on connectivity rows** (2026-11-17).
+- [x] ~~**Triple junctions in connectivity files, and boundary conditions on connectivity rows**~~ (2026-11-17).
   A 3-element chain cannot describe the hat of an element next to a triple junction (a fault breaking the free
   surface): every variant was wrong by up to 7e-2 in displacement, or singular.
   - **Rows:** columns `e1, e2, e3[, e4, ...]`, centre `e2`. `e4` is the third branch at a junction (-1 elsewhere);
@@ -1147,7 +1169,7 @@ spatially varying nu (T4), wiki updates.
     1e-12 in both geometries. Examples: `planestrain/example_freesurface_fault.py`, and
     `antiplane/ConstructMesh.py` with `example_Rybicki_layered.py` (now slip hats, three files per mesh;
     same results as the per-element version to 1e-14).
-- [x] **`mu` is optional (default 1); moduli are mesh data** (2026-11-17). Every element has `mu_minus`/`mu_plus`, and
+- [x] ~~**`mu` is optional (default 1); moduli are mesh data**~~ (2026-11-17). Every element has `mu_minus`/`mu_plus`, and
   the reference modulus of the kernels cancels from the solution.
   - `solve`, `assemble`, `evaluate_fields`, `plot_fields`, and `get_kernels` (with a Mesh) take `mu=None` or 1. The
     reference is then 1, or the modulus a `uniform_background` records (`bg.mu`). An explicit `mu` that differs from
@@ -1190,9 +1212,9 @@ spatially varying nu (T4), wiki updates.
     Option: return that particular solution as a background term.
 
 ### T3. Tests and docs
-- [x] Extend `tests/` with the T1 validation cases (`tests/test_validation.py`). Optional: a plane-strain Dundurs
+- [x] ~~Extend `tests/` with the T1 validation cases (`tests/test_validation.py`). Optional: a plane-strain Dundurs~~
   bimaterial dislocation solution.
-- [x] Crossing cracks without remeshing (`tests/test_crossing_cracks.py`):
+- [x] ~~Crossing cracks without remeshing (`tests/test_crossing_cracks.py`):~~
   - **Stable tangles:** random tangles with a tree-shaped crossing graph are stable (condition number 20 to 690),
     give hat == general, and have bounded stress at the crossings.
   - **Enclosed blocks:** tangles whose cracks cut out closed blocks (traction-free all round) slip about 20x the
@@ -1219,7 +1241,7 @@ spatially varying nu (T4), wiki updates.
       answer is erratic (changes up to ~5x) and the condition number climbs from ~50 to 1e4. Exactly on A, where
       the collocation points of A and B coincide at P, it reaches 4e10. The band width in element lengths does not
       shrink with refinement.
-- [x] **Warn when a collocation point lies on or close to another crack** (from the remesh test above).
+- [x] ~~**Warn when a collocation point lies on or close to another crack**~~ (from the remesh test above).
   - **Function:** `bemcs.close_collocation_points(els, elements=None, tol=0.1)`. It returns the close pairs (`element`,
     `other`, `distance` in lengths of `element`), sorted by distance. The point-segment distances run vectorized
     in chunks: 0.4 s for 4000 elements, so no prefilter is needed yet.
@@ -1236,7 +1258,7 @@ spatially varying nu (T4), wiki updates.
   - **Tests:** `test_proximity_check_*` in `tests/test_crossing_cracks.py`.
   - **Remedies still open:** move the collocation point along its element (needs a per-element collocation
     parameter in the assembly), or put a node at the crossing (turns it into a junction).
-- [ ] Document heterogeneous elasticity (sections 2.1 and 2.2) in the README or wiki, plus a plane-strain tutorial.
+- [x] ~~Document heterogeneous elasticity (sections 2.1 and 2.2) in the README or wiki, plus a plane-strain tutorial. Done 2026-12-01 on the docs site (theory, user guide, examples).~~
 - [ ] (Low priority) Update the GitHub wiki pages and tutorials for the revamped API. The existing tutorials use
   removed functions. Cover:
   - **Mesh CSV format:** `x1, z1, x2, z2, mu_minus, mu_plus`, plus BC columns. Plane strain:
@@ -1261,10 +1283,10 @@ spatially varying nu (T4), wiki updates.
     singularity); crack tangles that enclose blocks; collocation points on or near another crack (and nodes on
     another crack's collocation point); first-order
     accuracy of the trapezoid interface condition between collocation points.
-- [x] Tidy up: `environment.yml` gains `mpmath` (the tests evaluate 50-digit references with it), `pkg_resources`
+- [x] ~~Tidy up: `environment.yml` gains `mpmath` (the tests evaluate 50-digit references with it), `pkg_resources`~~
   is replaced, and library debug prints are removed.
 
-- [x] **Speed (2026-11-16): numba by default, LU solve, cached transforms.**
+- [x] ~~**Speed (2026-11-16): numba by default, LU solve, cached transforms.**~~
   - **numba:** `use_numba=None` (the default everywhere) means numba when it is installed. `BEMCS_NUMBA=0` turns it
     off globally; `use_numba=False` still forces numpy per call. Cold compile of all four drivers is about 7 s,
     then they load from the on-disk cache in 0.14 s.
@@ -1282,7 +1304,7 @@ spatially varying nu (T4), wiki updates.
 
 ### T4. Possible extensions (later)
 - [ ] Spatially varying `nu` (currently assumed uniform).
-- [ ] Heterogeneous domains with topography/free surface, combining with existing non-planar fault tools.
+- [x] ~~Heterogeneous domains with topography/free surface, combining with existing non-planar fault tools. Done (P3, the layered tanks, the subduction example).~~
 - [ ] Numba acceleration for the kernels that do not have it yet: ~~plane-strain slip~~ (done, generated kernels);
   triangle forces remain (see below).
 - [ ] **Triangle force sources (lowest priority).** Constant-force triangles, the area sources
