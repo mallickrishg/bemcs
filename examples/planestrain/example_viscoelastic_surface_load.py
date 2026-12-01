@@ -39,7 +39,7 @@ plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.rig
 R, H, width = 1.0, 0.05, 0.15
 mu, nu, eta = 1.0, 0.25, 1.0
 rho_s, rho_m, g = 1.0, 1.2, 1.0
-h = H / 4  # element length near the load: four elements per layer thickness
+h = H / 2  # element length near the load: two elements per layer thickness
 geometry = "planestrain"
 
 
@@ -100,7 +100,7 @@ def circle(radius, n):
     return x, y, np.roll(x, -1), np.roll(y, -1)  # the last node is the first: closed exactly
 
 
-def cylinder_mesh(n=512):
+def cylinder_mesh(n=256):
     n_base = 2 * round(n * (R - H) / R / 2)
     parts = [circle(R, n), circle(R - H, n_base)]
     kind = np.array(["surface"] * n + ["base"] * n_base)
@@ -341,7 +341,7 @@ plt.show()
 #   displacement levels off near 640 times the peak load.
 #
 # ## Notes
-# - **Resolution.** Four elements per layer thickness near the load; elements are never longer than the layer is
+# - **Resolution.** Two elements per layer thickness near the load; elements are never longer than the layer is
 #   thick, as `ThinLayerResolutionWarning` asks.
 # - **Truncation.** The cylinder needs none. The half-space box of half-width $L = 12$ (240 layer thicknesses)
 #   differs from the true half-space by about 1 % of the elastic response at $t = 0$, and less later; a wider box
