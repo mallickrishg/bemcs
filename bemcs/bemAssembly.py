@@ -5844,6 +5844,7 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
         - "reference": the stresses of the reference medium (mu), unscaled.
 
     background : the field passed to `solve`, added to give total fields.
+
     gravity : the gravity passed to `solve` (plane strain). The stresses are then the physical
         incremental stresses tau = sigma' + rho (g u_e + phi_1) I, with rho from `mesh.density_at`, u_e
         the vertical (radial) displacement and phi_1 the self-gravity potential.
