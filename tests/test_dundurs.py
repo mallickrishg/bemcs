@@ -13,7 +13,7 @@ Cause (tested below): in plane strain a tangential force on a straight line prod
 traction through a 1/x kernel (and vice versa). The trapezoids hold the force constant over
 each collocated element, so the odd error f'(x - c) there contributes O(h) to the traction at
 the collocation point. Linear interpolation of the same density is O(h^2). Antiplane has no
-such coupling along the line, which is why it converges at h^2 there (tasks.md P1b).
+such coupling along the line, which is why it converges at h^2 there (notes/tasks.md P1b).
 """
 
 import numpy as np

@@ -1,4 +1,4 @@
-"""The speed-ups (tasks.md section 0, 3ba55f7) give the same numbers as the plain formulas they replace.
+"""The speed-ups (notes/tasks.md section 0, 3ba55f7) give the same numbers as the plain formulas they replace.
 
 Each test keeps the slow reference (the code before the speed-up) and compares:
 

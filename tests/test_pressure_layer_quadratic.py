@@ -1,4 +1,4 @@
-"""Pressure-layer kernels on quadratic elements and the two-point Dirichlet-to-Neumann map (viscoelastic_theory.md
+"""Pressure-layer kernels on quadratic elements and the two-point Dirichlet-to-Neumann map (notes/viscoelastic_theory.md
 sections 3.3, 3.5b and 3.7), checked independently of the operator:
 
 - the closed-form element moments against high-precision quadrature, on the element, next to a node and in the

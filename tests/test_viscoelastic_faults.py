@@ -1,4 +1,4 @@
-"""Faults inside viscous regions in plane strain (viscoelastic_theory.md section 3.6, stage 7).
+"""Faults inside viscous regions in plane strain (notes/viscoelastic_theory.md section 3.6, stage 7).
 
 A fault in a viscous region carries the pressure layer on both faces ([P] = P_+ - P_-, and [dP/dn] from a DtN map
 whose zone boundary includes both faces), and its face tractions relax. Gravity acts on density surfaces only (no

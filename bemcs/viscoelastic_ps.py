@@ -1,4 +1,4 @@
-"""Plane-strain viscoelastic operator (viscoelastic_theory.md sections 3.1 to 3.5, stage 5).
+"""Plane-strain viscoelastic operator (notes/viscoelastic_theory.md sections 3.1 to 3.5, stage 5).
 
 The elastic response keeps its bulk modulus (nu < 1/2); the Maxwell and Kelvin elements carry deviatoric
 strain only, so the viscous flow is incompressible. Its equivalent body force in a uniform region is the

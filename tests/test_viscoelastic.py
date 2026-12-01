@@ -1,4 +1,4 @@
-"""`ViscoelasticOperator`: antiplane Maxwell and Burgers in rate form (viscoelastic_theory.md).
+"""`ViscoelasticOperator`: antiplane Maxwell and Burgers in rate form (notes/viscoelastic_theory.md).
 
 - mesh rheology input and errors;
 - circular inclusion: eigenvalues of A and the relaxation of the interior stress, Maxwell against the

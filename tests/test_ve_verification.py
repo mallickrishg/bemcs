@@ -1,5 +1,5 @@
 """Independent verification of the viscoelastic operator, gravity and the pressure layer (review of
-viscoelastic_theory.md sections 1 to 4). Every reference here is built in this file from first principles, not
+notes/viscoelastic_theory.md sections 1 to 4). Every reference here is built in this file from first principles, not
 from the other test modules' reference helpers.
 
 - Correspondence principle at real s, antiplane: the Laplace transform of the operator's step response, taken

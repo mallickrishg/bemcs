@@ -6,7 +6,7 @@
 - quadratic force hats with element-mean rows: "mean" (the default, means within MEAN_REACH of a singular node and
   centre rows on straight runs) or "all" (every row a mean).
 
-Stiff inclusion mu_i / mu_m = 100 (quadratic_forces_theory.md Q.3, review M1): hats with point rows are first order and
+Stiff inclusion mu_i / mu_m = 100 (notes/quadratic_forces_theory.md Q.3, review M1): hats with point rows are first order and
 contrast-amplified; mean rows are second order.
 """
 

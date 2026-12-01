@@ -1,4 +1,4 @@
-"""Tests for the three-level kernel API (tasks.md section 7):
+"""Tests for the three-level kernel API (notes/tasks.md section 7):
 
 level 3  element_kernels_slip/force, basis_transform, hat/trapezoid coefficients
 level 2  get_slip_kernels, get_force_kernels
@@ -512,7 +512,7 @@ def _traps(conn):
 def test_trapezoids_restart_at_a_break_symmetrically():
     """8 elements on [0, 8], break at x = 4: collocation (middle) elements 2 and 5, 1.5
     elements from the break on both sides; the two trapezoids there share nothing. A half-hat
-    on each side ([3, 3, 3], [4, 4, 4]) gives the force a free value at the break (tasks.md P2)."""
+    on each side ([3, 3, 3], [4, 4, 4]) gives the force a free value at the break (notes/tasks.md P2)."""
     els = _line_els(_straight(8))
     conn = GF.trapezoid_connectivity(els, breaks=[[4.0, 0.0]])
     np.testing.assert_array_equal(conn, [[3, 3, 3], [1, 2, 3], [4, 4, 4], [4, 5, 6]])

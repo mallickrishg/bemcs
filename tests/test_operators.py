@@ -1,5 +1,5 @@
 """Node operators, continuity rows, tractions and values along elements
-(tasks.md 7.4), in the interleaved column convention of the kernels.
+(notes/tasks.md 7.4), in the interleaved column convention of the kernels.
 
 The continuity rows are checked against the frozen pre-revamp operators in
 tests/reference_operators.py (block column order [s0 s1 s2 n0 n1 n2] per
@@ -93,7 +93,7 @@ def test_force_node_matrix_is_ramp_values(els_curved, geometry):
 
 def _old_with_clamped_tips(els, geometry):
     """construct_smoothoperator rows, with a slip-gradient row added after the slip
-    rows of every open node (clamped tips, tasks.md 7.4)."""
+    rows of every open node (clamped tips, notes/tasks.md 7.4)."""
     labels = core.label_nodes(els, verbose=False)
     pe = 1 if geometry == "antiplane" else 2
     if geometry == "planestrain":
@@ -283,7 +283,7 @@ def test_mesh_values_through_patch_basis(els_curved, geometry):
 
 
 # ----------------------------------------------------------------------------
-# triple-junction orientation (tasks.md issue 17)
+# triple-junction orientation (notes/tasks.md issue 17)
 # ----------------------------------------------------------------------------
 
 

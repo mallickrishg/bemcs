@@ -1,4 +1,4 @@
-"""Pressure-layer kernels (viscoelastic_theory.md 3.3, 3.7): the displacement of the body force mu0 grad P of
+"""Pressure-layer kernels (notes/viscoelastic_theory.md 3.3, 3.7): the displacement of the body force mu0 grad P of
 an incompressible viscous flow, as layers of [P] and [dP/dn] on the surfaces where P jumps.
 
 - one element against direct quadrature of the kernels, displacement and gradient;

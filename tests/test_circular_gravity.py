@@ -1,4 +1,4 @@
-"""Circular (radial) gravity and self-gravity in plane strain (viscoelastic_theory.md 4.4, stage 8; tests G5 to G9).
+"""Circular (radial) gravity and self-gravity in plane strain (notes/viscoelastic_theory.md 4.4, stage 8; tests G5 to G9).
 
 Gravity points to a centre, g = g(r) (a number, a profile, or "self": 2 G m(r) / r of the mesh densities), and the
 vertical displacement of the flat case becomes the radial one, u_e = u . r_hat. Self-gravity adds the potential

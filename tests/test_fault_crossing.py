@@ -1,4 +1,4 @@
-"""Plane strain: a fault crossing a bonded bimaterial interface (tasks.md P2).
+"""Plane strain: a fault crossing a bonded bimaterial interface (notes/tasks.md P2).
 
 Reference: the Dundurs (1969) edge dislocation near the interface, integrated over the
 fault's slip profile. A dislocation above the interface is the mirror image of one below

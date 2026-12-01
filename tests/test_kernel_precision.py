@@ -1,5 +1,5 @@
 """Floating-point precision of the plane-strain kernels near element endpoints
-(tasks.md issue 16).
+(notes/tasks.md issue 16).
 
 Each formula (`_quadratic_slip_f`, `_linear_force_g`) is evaluated twice: in
 float64, and with 50-digit mpmath numbers by executing the *same source* with

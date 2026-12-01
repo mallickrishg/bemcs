@@ -3,7 +3,7 @@ elastic lid of thickness H over a Maxwell (or Burgers) layer, roller walls, clam
 fault (35 degrees, cos^2 slip taper, optionally with opening) either inside the lid (placement A) or inside the
 viscous layer (placement B) or crossing the lid base (placement C: its junction with the interface makes a 35 degree
 wedge, where the pressure samples must stay inside their zone). With or without gravity, A must have no growing
-eigenvalue (viscoelastic_theory.md 3.5a)."""
+eigenvalue (notes/viscoelastic_theory.md 3.5a)."""
 import warnings
 
 import numpy as np

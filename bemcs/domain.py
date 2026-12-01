@@ -1,5 +1,5 @@
 """Domain analysis of a mesh: connected pieces, regions, bodies and their rigid-body null modes
-(viscoelastic_theory.md section 6.2).
+(notes/viscoelastic_theory.md section 6.2).
 
 The kernels are full-space kernels for every geometry, so a "domain type" is not an input: it is
 read from the mesh. The element segments form a planar graph (split where an element passes
@@ -449,7 +449,7 @@ def _material(mesh, el, sd, side):
 
 
 # ----------------------------------------------------------------------------
-# property checks (viscoelastic_theory.md section 6.1): messages, never rewrites
+# property checks (notes/viscoelastic_theory.md section 6.1): messages, never rewrites
 # ----------------------------------------------------------------------------
 
 _RHEOLOGY_PROPS = ("eta", "mu_K", "eta_K")
@@ -624,7 +624,7 @@ def _covered_by_force(els, e, f_idx, tol=1e-9):
 def viscous_tips(mesh, domain, include_boundaries=False):
     """Ends of viscous interfaces at a truncation: force elements with a viscous side whose end node is
     shared by no other element. A plate over the viscous region transmits its in-plane force without decay
-    once relaxed (viscoelastic_theory.md 5.7), so such an end acts as a boundary condition. Returns a list
+    once relaxed (notes/viscoelastic_theory.md 5.7), so such an end acts as a boundary condition. Returns a list
     of (element, (x, y))."""
     if mesh.rheology is None:
         return []

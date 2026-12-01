@@ -1,5 +1,5 @@
 """Companion property files of a mesh: rheology (element, side, model, eta_M, mu_K, eta_K) and density
-(element, side, rho), long format keyed to mesh rows (viscoelastic_theory.md section 6.1).
+(element, side, rho), long format keyed to mesh rows (notes/viscoelastic_theory.md section 6.1).
 
 - every validation error, in memory and from a file;
 - the long format expands to the same per-element arrays as the per-element dict;

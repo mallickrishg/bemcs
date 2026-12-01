@@ -1,4 +1,4 @@
-"""Plane-strain viscoelastic operator (viscoelastic_theory.md section 3, stage 5): compressible elastic part,
+"""Plane-strain viscoelastic operator (notes/viscoelastic_theory.md section 3, stage 5): compressible elastic part,
 incompressible viscous flow, pressure states and the pressure layer.
 
 - circular Maxwell and Burgers inclusions under remote stress: the uniform interior stress against the

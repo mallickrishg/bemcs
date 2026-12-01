@@ -10,7 +10,7 @@
 #   `DIP_TOP` = 10 deg at the trench to `DIP_BOT` = 20 deg at `FAULT_DEPTH` = 30 km below the trench. This part
 #   is the fault: prescribed slip (`s`, a Gaussian in down-dip distance; thrust) **and** a material interface
 #   (`h`, slab below, upper plate above). It is meshed twice, with slip and force elements on the same nodes
-#   (tasks.md P6).
+#   (notes/tasks.md P6).
 # - **Slab top below the fault**: a straight line at `DIP_BOT`, a material interface (`h`) only.
 # - **Slab bottom** (`h`): the slab top offset by `SLAB_T` = 40 km, oceanward under the sea floor as well.
 #   Oceanward of the trench the slab is the oceanic plate, with the sea floor as its top.

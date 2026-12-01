@@ -1,4 +1,4 @@
-"""Domains inferred from the mesh (viscoelastic_theory.md section 6.2, tests D1 to D4).
+"""Domains inferred from the mesh (notes/viscoelastic_theory.md section 6.2, tests D1 to D4).
 
 - D1: `mesh.domain()` classifies pieces, regions, bodies and rigid-body null modes;
 - D2: gauge rows for free bodies: a well-conditioned bordered system whose solution equals the

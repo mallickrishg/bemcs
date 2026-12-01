@@ -1,4 +1,4 @@
-"""Quadratic hat basis for line forces: one hat per force element (quadratic_forces_theory.md section Q.2).
+"""Quadratic hat basis for line forces: one hat per force element (notes/quadratic_forces_theory.md section Q.2).
 
 Along every chain of force elements (`bemAssembly._chains`, split at junctions of three or more force elements and
 at the `breaks`, e.g. fault crossings) the force density is a C1 piecewise-quadratic spline in arc length, with
@@ -21,7 +21,7 @@ B-splines of the chain:
   basis function near an end is its hat plus its share of the tip B-spline; the span then contains every quadratic
   along the chain (p = 2 when the segment has 3 or more elements; linear for 2, constant for 1), so the force basis
   keeps second-order accuracy up to the end. The trapezoids could not represent a linear F anywhere (first order,
-  contrast-amplified at a stiff/soft interface; viscoelastic_theory.md section 3.5b).
+  contrast-amplified at a stiff/soft interface; notes/viscoelastic_theory.md section 3.5b).
 
 Normalization: unit value at the centre of the hat's own element, along that element's local t or n (plane strain),
 as for slip hats. The element coefficients are nodal values at (x1, midpoint, x2), the convention of

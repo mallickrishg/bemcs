@@ -1,4 +1,4 @@
-"""Flat gravity in plane strain, elastic (viscoelastic_theory.md section 4, stage 4; test G1).
+"""Flat gravity in plane strain, elastic (notes/viscoelastic_theory.md section 4, stage 4; test G1).
 
 The solve is for the modified stress sigma' = tau - rho g u_y I, which obeys the ordinary equations; the rows
 apply the physical traction:
@@ -173,7 +173,7 @@ def _quiet_except(f, *a, **k):
 @pytest.mark.parametrize("rho1, rho2, mu1, mu2", [(0.3, 1.0, 1.0, 1.0), (0.3, 1.0, 1.0, 2.0), (2.0, 1.0, 1.0, 1.0)])
 def test_density_interface_in_a_closed_tank(rho1, rho2, mu1, mu2):
     """A layer of density rho1 over rho2: first order in h (the error sits where the interface meets the walls,
-    tasks.md section 0): force hats 4.5e-3, 3.0e-3, 1.9e-3 (h = 0.1, 0.05, 0.025) for a light layer, 5.1e-3,
+    notes/tasks.md section 0): force hats 4.5e-3, 3.0e-3, 1.9e-3 (h = 0.1, 0.05, 0.025) for a light layer, 5.1e-3,
     3.2e-3, 2.0e-3 with a modulus contrast as well (trapezoids 3.4e-2, 1.7e-2). A heavy layer on top warns
     (GravityInstabilityWarning); its error is far smaller (1.4e-5, 1.6e-4, 2.0e-4: no trend at that level)."""
     e1, e2 = (_tank_error(0.5, rho1, rho2, mu1, mu2, h) for h in (0.1, 0.05))

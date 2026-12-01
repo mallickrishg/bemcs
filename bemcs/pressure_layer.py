@@ -1,4 +1,4 @@
-"""Pressure-layer kernels (viscoelastic_theory.md sections 3.3, 3.5b and 3.7), plane strain.
+"""Pressure-layer kernels (notes/viscoelastic_theory.md sections 3.3, 3.5b and 3.7), plane strain.
 
 In a viscous region the incompressible viscous flow acts on the reference medium as the body force
 mu0 grad P, with P the harmonic pressure-relaxation field. Green's identity turns its displacement into

@@ -1,4 +1,4 @@
-"""Quadratic line-force kernels (`bemcs.force_quadratic`, quadratic_forces_theory.md section Q), checked independently:
+"""Quadratic line-force kernels (`bemcs.force_quadratic`, notes/quadratic_forces_theory.md section Q), checked independently:
 
 - the linear and constant force densities reproduce the existing linear-force kernels (`element_kernels_force`)
   to rounding near the element (the closed forms of the old kernels lose digits in the far field, where the new

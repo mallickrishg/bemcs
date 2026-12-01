@@ -41,7 +41,7 @@ except ImportError:  # numba is optional; only use_numba=True needs it
 # _quadratic_slip_f is in addition expanded about the element endpoint nearest
 # the observation point (x = s a + xi), so the small quantities near a node
 # (xi, y) are never formed as differences of large numbers: it is accurate to
-# ~1e-15 relative down to at least 1e-8 a from a node (tasks.md issue 16).
+# ~1e-15 relative down to at least 1e-8 a from a node (notes/tasks.md issue 16).
 # The force formulas were already well conditioned near endpoints and are kept
 # in their original variables. Both work on scalars (numba drivers) and on
 # numpy arrays (numpy drivers, through .py_func).
@@ -1068,7 +1068,7 @@ def _force_antiplane_numpy(x_obs, y_obs, x_centers, y_centers, half_lengths, rot
 
 
 # =============================================================================
-# Kernel API in three levels (see tasks.md section 7)
+# Kernel API in three levels (see notes/tasks.md section 7)
 #   level 1  Mesh + get_kernels              (what users work with)
 #   level 2  get_slip_kernels, get_force_kernels
 #   level 3  element_kernels_slip/force x basis_transform
@@ -1458,7 +1458,7 @@ def _ring_hat(els, support, e, geometry):
 
 
 def one_ring_hat_coefficients(els, *, geometry):
-    """One-ring hats (tasks.md 7.4): one hat per non-tip element of the mesh.
+    """One-ring hats (notes/tasks.md 7.4): one hat per non-tip element of the mesh.
 
     Support: the element plus every element sharing one of its end nodes (two
     neighbours at a triple junction). Inside the support: the continuity rows of
@@ -1631,12 +1631,12 @@ def trapezoid_connectivity(els, breaks=None, tol=1e-9):
         zero at the break node). Each side also gets a half-hat [e, e, e] on the element
         next to the break (collocated at its centre), so the force takes a free value
         there on either side: the force density jumps at a fault crossing, and tapering
-        it to zero cost a factor 10-20 in accuracy in plane strain (tasks.md P2,
+        it to zero cost a factor 10-20 in accuracy in plane strain (notes/tasks.md P2,
         tests/test_fault_crossing.py). A one-element segment between two breaks gets no
         half-hat. Without the restart, a stride that runs through a
         crossing has a collocation point on one side of it only: the interface then
         carries a spurious net force whose far field (log r in antiplane) pollutes
-        the whole solution (tasks.md; examples/antiplane/example_Rybicki_layered.py).
+        the whole solution (notes/tasks.md; examples/antiplane/example_Rybicki_layered.py).
         A segment between two breaks (or a closed loop with one break) with an even
         number of elements can be flanked at 1.5 elements at one end only; the other
         end gets 2.5. A break at a chain tip (an open force end, `Mesh.force_open_ends`)
@@ -2018,7 +2018,7 @@ def trapezoid_coefficients(els, connectivity=None, *, geometry, breaks=None, tol
 
 
 def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=None, taper_tips=False):
-    """Transform T from element-basis DOFs to the requested basis (see tasks.md 7.2). Force hats act on the
+    """Transform T from element-basis DOFs to the requested basis (see notes/tasks.md 7.2). Force hats act on the
     quadratic-force element DOFs (`force_hats.force_hat_coefficients`, breaks: where a chain is cut, e.g. fault
     crossings); the other force bases on the linear ramps."""
     n_els = len(els.x_centers)
@@ -2251,7 +2251,7 @@ def continuity_rows(els, *, kind, geometry):
 def tip_elements(els):
     """Indices of elements with an open end node (fault tips).
 
-    With clamped tips (slip and slip gradient = 0 at open nodes, tasks.md 7.4) a
+    With clamped tips (slip and slip gradient = 0 at open nodes, notes/tasks.md 7.4) a
     tip element is a taper element: it gets no boundary-condition row. An element
     with both end nodes open cannot be represented and raises ValueError.
     """
@@ -2893,7 +2893,7 @@ class Mesh:
         Density per element side, the same long format with columns element, side, rho.
         Sides not listed are void (density 0). Stored as `mesh.density` (DENSITY_KEYS:
         rho_minus, rho_plus); `density_table` writes it back. Used by `solve(gravity=...)` and
-        the plane-strain viscoelastic operator with gravity (viscoelastic_theory.md section 4). (A dict keyed
+        the plane-strain viscoelastic operator with gravity (notes/viscoelastic_theory.md section 4). (A dict keyed
         by DENSITY_KEYS is also accepted.)
     """
 
@@ -3419,7 +3419,7 @@ class Mesh:
 
     def tip_elements(self, kind="slip"):
         """Global indices of the tip (taper) elements of one source type: elements
-        with an open end node. They get no boundary-condition row (tasks.md 7.4)."""
+        with an open end node. They get no boundary-condition row (notes/tasks.md 7.4)."""
         sub, idx, _ = self.subset(kind)
         return idx[tip_elements(sub)]
 
@@ -3661,7 +3661,7 @@ def get_kernels(x_obs, y_obs, mesh, *, geometry, mu=1.0, nu=None, use_numba=None
 
 
 # =============================================================================
-# Plane-strain heterogeneous solver (hat slip + trapezoid force), tasks.md 2.2
+# Plane-strain heterogeneous solver (hat slip + trapezoid force), notes/tasks.md 2.2
 # =============================================================================
 
 
@@ -3750,7 +3750,7 @@ class CollocationProximityWarning(UserWarning):
     neighbour sharing a node). The boundary condition is then sampled where that
     element's stress varies sharply, or takes two values (one on each side) when the
     point is on it: accuracy and conditioning degrade, and the answer depends on the
-    mesh (tasks.md, crossing cracks). Remedies: move a nearby node, or refine."""
+    mesh (notes/tasks.md, crossing cracks). Remedies: move a nearby node, or refine."""
 
 
 def _overlapping_elements(els, rel_tol=1e-9):
@@ -4057,7 +4057,7 @@ class CrossingRefinementWarning(UserWarning):
     force elements next to it under-resolve the steep variation; the error surfaces as a
     net force on the interface: a near-rigid offset of the displacement (growing like
     log L with the mesh extent) that stresses do not show. Measured with the older
-    trapezoids (tasks.md P2, plane strain, layer over a half-space, h = fault element
+    trapezoids (notes/tasks.md P2, plane strain, layer over a half-space, h = fault element
     length = 0.025): 1e-2 to 7e-2 with uniform elements, 2e-3 to 2e-2 with force elements
     4x finer within about one fault length of the crossing. Refinement is the user's choice; the warning does not change the mesh."""
 
@@ -4101,7 +4101,7 @@ def _warn_crossing_refinement(mesh, tol=1e-9, ratio=0.5, stacklevel=3):
             "to first order, and the error shows up as a spurious net force on the interface (a near-rigid "
             "offset of the displacements, invisible in stresses). Recommended: force elements about 4x finer "
             "than the fault elements within about one fault length of each crossing (in plane strain this cut "
-            "the error 3-6x, tasks.md P2).",
+            "the error 3-6x, notes/tasks.md P2).",
             CrossingRefinementWarning,
             stacklevel=stacklevel,
         )
@@ -4196,7 +4196,7 @@ def _warn_close_collocation(mesh, rec, tol, stacklevel=3):
 
 
 # ----------------------------------------------------------------------------
-# gravity (viscoelastic_theory.md section 4): flat, plane strain
+# gravity (notes/viscoelastic_theory.md section 4): flat, plane strain
 # ----------------------------------------------------------------------------
 
 
@@ -4618,7 +4618,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     mean(F - kappa t) = 0 (`mean_rule`, H_MEAN_POINTS points); "point" at the element centre. On a polygon a
     continuous force density leaves a log-singular stress at every kink of angle theta ~ h; at a midpoint these sum
     to an O(h) traction error (2 theta (1 - ln 2) per element) that the 'h' row multiplies by the contrast, while
-    their mean over the element is exact (quadratic_forces_theory.md section Q.3). Straight interfaces are unaffected.
+    their mean over the element is exact (notes/quadratic_forces_theory.md section Q.3). Straight interfaces are unaffected.
 
     Returns (A, b, rows) with rows a dict of per-row arrays: element, component,
     type ("s", "u", "u_local", "t", "t_local", "h" or "continuity").
@@ -4742,7 +4742,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     Tg = traction_kernels(S, nx, ny)  # reference traction, global
     Tl = traction_kernels(S, nx, ny, sx, sy) if pe == 2 else Tg
     # element-averaged rows: on a polygon the stress of a continuous layer (force or slip) has a log term at every
-    # kink; its sum is O(h) at element midpoints and exact as a mean over the element (quadratic_forces_theory.md
+    # kink; its sum is O(h) at element midpoints and exact as a mean over the element (notes/quadratic_forces_theory.md
     # Q.3). Interface rows of force hats (h_rows) and traction rows of slip elements (t_rows) are imposed as means.
     # With _row_type="t" (the traction states of `ViscoelasticOperator`) the same points read the same mean.
     # "mean" (default) averages only the rows within MEAN_REACH element lengths of a singular node (a kink, junction,
@@ -5486,7 +5486,7 @@ class DrivenBorder:
 
 
 def driven_border(mesh, driven, *, geometry, rows, side=-1):
-    """Resultant rows for bodies driven by a prescribed force or torque (viscoelastic_theory.md 5.7).
+    """Resultant rows for bodies driven by a prescribed force or torque (notes/viscoelastic_theory.md 5.7).
 
     `driven` is a list of dicts, one per driven body:
 
@@ -5783,7 +5783,7 @@ def solve(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
         elements move by an unknown rigid motion, and one row per driven mode fixes its resultant.
     gravity : dict, optional (plane strain)
         Flat gravity {"g": g}, acceleration g along -y, with the densities of the mesh
-        (`Mesh(density=...)`; viscoelastic_theory.md section 4). The unknowns describe the modified
+        (`Mesh(density=...)`; notes/viscoelastic_theory.md section 4). The unknowns describe the modified
         stress sigma' = tau - rho g u_y I, which obeys the ordinary equations; the rows apply the
         physical traction: on a traction boundary between different densities (a free surface,
         an ocean floor) the condition becomes tau.n = sigma'.n + (rho_material - rho_other) g u_y n

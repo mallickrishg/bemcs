@@ -13,7 +13,7 @@ Setups (parameters as module constants, prefixed by the setup):
 - circular inclusion, plane strain (Muskhelishvili) (`inclusion_mesh`, INCLUSION_*);
 - buried fault near a bimaterial interface, plane strain (Dundurs) (`dundurs_mesh`,
   DUNDURS_*);
-- fault crossing a bimaterial interface, plane strain (tasks.md P2) (`crossing_mesh`,
+- fault crossing a bimaterial interface, plane strain (notes/tasks.md P2) (`crossing_mesh`,
   CROSSING_*);
 - fault below a straight interface (`fault_and_interface`);
 - fault breaking a free surface, plane strain (`free_surface_fault`);
@@ -192,7 +192,7 @@ def dundurs_points(case):
 
 
 # ----------------------------------------------------------------------------
-# fault crossing a bimaterial interface, plane strain (tasks.md P2)
+# fault crossing a bimaterial interface, plane strain (notes/tasks.md P2)
 # ----------------------------------------------------------------------------
 
 CROSSING_NU, CROSSING_MU1 = 0.25, 1.0

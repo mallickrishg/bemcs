@@ -1,6 +1,6 @@
 """Heterogeneous media.
 
-- Plane-strain compliance used to turn stresses into strains (tasks.md issue 1).
+- Plane-strain compliance used to turn stresses into strains (notes/tasks.md issue 1).
 - Antiplane strike-slip fault in a layered half-space against the exact image series
   (Rybicki 1971), for a fault inside the layer and one through the interface (the
   setup of examples/antiplane/example_Rybicki_layered.py).
@@ -85,7 +85,7 @@ def test_layered_half_space_matches_the_image_series(D):
     (log-spaced) and trapezoids restarting at the crossing: both ~2.5e-5."""
     err, sym, *_ = _surface_error(D, 0.05)
     # measured 2.4e-5 (in the layer) and 6.1e-5 (through the interface). The split layout has a
-    # free half-hat on each side of the crossing (needed in plane strain, tasks.md P2); here the
+    # free half-hat on each side of the crossing (needed in plane strain, notes/tasks.md P2); here the
     # force there is zero by antisymmetry, and tapering to zero gave 2.6e-5 (both -> ~2e-5 at h/2)
     assert err < (5e-5 if D < LAYERED_H else 8e-5)
     # through the interface the split layout is mirror-symmetric about the crossing; inside
@@ -144,7 +144,7 @@ def _contact_error(dist, h):
 
     mesh = contact_mesh(dist, h)
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", bemcs.TrapezoidCrossingWarning)  # d = 0: false positive (tasks.md P6)
+        warnings.simplefilter("ignore", bemcs.TrapezoidCrossingWarning)  # d = 0: false positive (notes/tasks.md P6)
         x = bemcs.solve(mesh, geometry="antiplane", mu=1.0)
     u = bemcs.evaluate_fields(mesh, x, CONTACT_SURFACE, np.full_like(CONTACT_SURFACE, -1e-9), geometry="antiplane", mu=1.0)["uz"]
     return np.abs(u - _contact_exact(CONTACT_SURFACE, dist)).max(), mesh, x

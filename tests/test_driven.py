@@ -1,5 +1,5 @@
 """Bodies driven by a prescribed force or torque, reaction sources and truncated plates
-(viscoelastic_theory.md 5.7 and 6.2; tests D6 and D8).
+(notes/viscoelastic_theory.md 5.7 and 6.2; tests D6 and D8).
 
 - resultant rows (`driven=`): the rigid motion of the driven elements is an unknown, its resultant given;
 - reaction sources: a region held only through displacement rows (the inside of a rigid core) receives
@@ -198,7 +198,7 @@ def test_clamped_plate_ends_act_at_leading_order():
     taper linearly to the clamped ends: u(L/2) / u(4) = 0.655, 0.637 and u(3L/4) / u(4) = 0.418, 0.425 for
     L = 30, 60. The end condition changes the answer at leading order at every mesh extent."""
     ratios = []
-    # OPEN (tasks.md section 0, junction family): where the interface ends at a clamped end wall over the viscous
+    # OPEN (notes/tasks.md section 0, junction family): where the interface ends at a clamped end wall over the viscous
     # half-space, force hats give a growing mode (rate 0.18-0.22, at any end refinement); trapezoids are stable on
     # this coarse mesh only (refined ends, h_max = 1 / 0.5: rates 0.023 / 0.077). Kept on trapezoids until the
     # junction is treated.
@@ -215,7 +215,7 @@ def test_clamped_plate_ends_act_at_leading_order():
 @pytest.mark.parametrize("ends, warns", [("u", True), ("t", False)])
 def test_interface_ending_on_a_clamped_tip_warns(ends, warns):
     """An interface ending exactly on the open tip of a clamped end wall (inside the Maxwell half-space): the
-    operator can grow there (force hats: 0.19 at every refinement; tasks.md section 0), so it warns."""
+    operator can grow there (force hats: 0.19 at every refinement; notes/tasks.md section 0), so it warns."""
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
         bemcs.ViscoelasticOperator(_plate(1.63, 0.1, 10.0, ends), geometry="antiplane")

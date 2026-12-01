@@ -119,6 +119,8 @@ open docs/_build/html/index.html
 The public functions are re-exported at the top level (`bemcs.Mesh`, `bemcs.solve`, ...); see the
 [API reference](https://mallickrishg.github.io/bemcs/api.html).
 
+Development notes (derivations, decisions, status and open problems) are in [`notes/`](notes/README.md).
+
 ---
 
 ## 📄 Citation

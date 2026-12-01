@@ -1,6 +1,6 @@
 """Linear Maxwell and Burgers viscoelasticity as a boundary-only state-space model.
 
-Rate form (see viscoelastic_theory.md). The states are the current true tractions at the
+Rate form (see notes/viscoelastic_theory.md). The states are the current true tractions at the
 interface and fault collocation points and, for a Kelvin element, the Kelvin-filtered
 tractions on each viscous side. They obey
 
@@ -132,7 +132,7 @@ def _rates(mu, eta, mu_K, eta_K):
 class TruncatedPlateWarning(UserWarning):
     """A viscous interface ends at a truncation of the mesh with no end condition. Once the viscous region
     relaxes, a plate above it (or a shell) transmits its in-plane force without decay, so the far ends act
-    as boundary conditions at leading order, not as a 1/L error (viscoelastic_theory.md 5.7). Close the
+    as boundary conditions at leading order, not as a 1/L error (notes/viscoelastic_theory.md 5.7). Close the
     plate ends with elements that carry a condition ('u', 't', or a driven body), or close the domain."""
 
 
@@ -141,7 +141,7 @@ class ClampedTipWarning(UserWarning):
     viscoelastic mesh. Such a tip is crack-like, which the clamped slip hats cannot represent, and the interface's
     free force end puts a log-singular traction on the same node: the operator can have a spurious growing mode
     (antiplane plate over a Maxwell half-space with clamped ends: rate 0.19 with force hats, at every refinement;
-    tasks.md section 0). End the interface one element short of the clamped boundary, or carry the boundary on
+    notes/tasks.md section 0). End the interface one element short of the clamped boundary, or carry the boundary on
     through the material."""
 
 

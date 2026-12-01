@@ -1,5 +1,5 @@
 """The quadratic slip kernels against an independent reference: quadrature of the
-point-dislocation solution (tasks.md T1, "quadratic slip formula itself").
+point-dislocation solution (notes/tasks.md T1, "quadratic slip formula itself").
 
 Reference (tests/reference_kernels.py): textbook edge (plane strain) and screw
 (antiplane) dislocations. A quadratic displacement jump s(xi) on an element equals

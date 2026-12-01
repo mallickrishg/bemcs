@@ -2,7 +2,7 @@
 
 These are not part of the package: the package derives constant bases from the
 quadratic-slip and linear-force kernels, and these references check that the
-derivation and the higher-order kernels are right (tasks.md section 7.1).
+derivation and the higher-order kernels are right (notes/tasks.md section 7.1).
 """
 
 import numpy as np

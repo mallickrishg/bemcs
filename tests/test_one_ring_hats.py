@@ -1,4 +1,4 @@
-"""One-ring hats (tasks.md 7.4, T2): one hat per non-tip element, built from the
+"""One-ring hats (notes/tasks.md 7.4, T2): one hat per non-tip element, built from the
 mesh topology, including triple junctions."""
 
 import numpy as np

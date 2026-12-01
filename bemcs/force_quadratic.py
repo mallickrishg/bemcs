@@ -1,4 +1,4 @@
-"""Line forces with a quadratic density on each straight element (quadratic_forces_theory.md section Q).
+"""Line forces with a quadratic density on each straight element (notes/quadratic_forces_theory.md section Q).
 
 The force density on element e (half-length w, local coordinate s in [-w, w]) is
 
@@ -15,7 +15,7 @@ phi in {ln r, t ln r, y ln r} and their derivatives to second order (`bemcs._pre
 `_pressure_moments_gen.py`; the same moments serve the pressure layer). Each moment is the difference of two
 primitives evaluated at the element's end points, t = x + w and t = x - w, and every primitive carries its own
 (t^2 + y^2): nothing is formed as a difference of large numbers as a point approaches a node (the lesson of the
-quadratic slip kernels, tasks.md issue 16). Beyond NEAR = 4 half-lengths the moments are 16-point Gauss-Legendre of
+quadratic slip kernels, notes/tasks.md issue 16). Beyond NEAR = 4 half-lengths the moments are 16-point Gauss-Legendre of
 the same integrands (rule error ~ (w / R)^32), where the closed forms would cancel two large primitives.
 
 Points on an element (|y_local| <= 1e-12 (w + |x_local|)) get the average of the two sides, as the linear kernels do:

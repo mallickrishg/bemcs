@@ -289,4 +289,4 @@ for name, e in conv.items():
 # interface. Without a contrast the fault alone converges very fast (about 1e-5 at h = 0.05). With a
 # contrast the trapezoids converge at first order in plane strain: they cannot represent a linear force
 # density, and on the interface a tangential force produces a normal traction through a 1/x kernel, which
-# turns that into an O(h) error (quadratic_forces_theory.md Q.0). The quadratic force hats represent it.
+# turns that into an O(h) error (notes/quadratic_forces_theory.md Q.0). The quadratic force hats represent it.
