@@ -107,7 +107,9 @@ Measured:
   $8.7, 2.4, 0.63 \times 10^{-5}$ (second order).
 - Inclusion at 100:1, inside stress: 8.9, 2.2, 0.53 % at n = 64, 128, 256 (trapezoids: 17 % at 256).
 
-The same kink argument applies to slip collocation on curved faults. That is not changed here.
+The same kink argument applies to slip collocation on curved faults. For prescribed slip it is resolved by
+the frame of the slip-gradient rows, and by element-mean fault states where needed: see
+`curved_faults_theory.md`.
 
 ### Q.4 An interface ending on a boundary (resolved by element-mean traction rows, 2026-12-01)
 

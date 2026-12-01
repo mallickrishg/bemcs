@@ -260,6 +260,7 @@ names the elements and a fix.
 | Warning | Raised at | Meaning |
 | --- | --- | --- |
 | `MeshGapWarning` | `Mesh(...)` | two end points nearly coincide but are not identical. They are treated as two open tips, which turns a closed loop into an open chain. Make the coordinates identical. |
+| `IrregularCurvedFaultWarning` | `solve`, curved prescribed-slip fault | two prescribed-slip elements meet at a kink with a length ratio above 1.25. Plain slip values on such a mesh are not the sampling of one smooth slip, and the fault tractions do not converge. Grade the element lengths smoothly, or give the values as `bemcs.chord_slip(els, values)`. |
 | `HatConnectivityWarning` | `Mesh(...)`, slip `"hat"` with explicit connectivity | a non-tip slip element is the centre of no row, a row is centred on a tip element, or a row does not hold all neighbours of its centre (for example a junction row without `e4`). `bemcs.bemAssembly.hat_connectivity_issues(els, conn)` returns the same problems as a list. |
 | `OverlapRefinementWarning` | `Mesh(...)` | a fault lies on an interface and a slip node inside the overlap is not a force node. Use an integer number of force elements per slip element. |
 | `ReorderedElementsWarning` | `Mesh.from_csv(reorder=True)` | elements were reversed; check the boundary values. |

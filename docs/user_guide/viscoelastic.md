@@ -76,6 +76,7 @@ ve = bemcs.ViscoelasticOperator(mesh, geometry="planestrain", nu=0.25, gravity={
 | `gravity` | `None` | plane strain only; the same dict as for `solve` |
 | `side`, `dr` | `-1`, `1e-9` | the sampled side and offset, as in `solve`. The result does not depend on the side. |
 | `h_rows`, `t_rows` | `None`, `"mean"` | the row rules of `solve` ({doc}`solving`), used for the elastic matrix and for the traction states |
+| `fault_states` | `"point"` | plane strain: the fault-face traction states are read just off the face at the element centre (`"point"`), or as element means near kinks, junctions, tips and crossings (`"mean"`; every element of a curved fault) or everywhere (`"all"`). Use `"mean"` when slip varies along a strongly curved fault and the normal traction matters: the centre value then has a first-order term from the polygon's kinks. |
 | `driven` | `None` | bodies driven by a prescribed force or torque, as in `solve`. Their elements must sample an elastic side. |
 | `pressure_offset` | `0.5` | plane strain: the pressure states are sampled this many element lengths into each side |
 | `check_stability` | `True` | plane strain: check the eigenvalues of $\mathbf A$ at construction (up to 3000 states; `"always"` for larger) |

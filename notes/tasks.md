@@ -17,9 +17,50 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 - **VE limits found by testing:** opening slip in a closed viscous region without gravity does not converge;
   growing modes on flagged coarse half-space meshes; the lid tank's zero eigenvalue (2e-9, watch); residual R1
   (nu = 0, 1000:1).
+- **Curved faults (branch `curved-fault-shear`, 2026-12-01, not merged):** open from it: triple-junction rows that admit a
+  rotating block; a consistent gradient condition at real corners (C.6 of `curved_faults_theory.md`).
 - **Later / low priority:** far-field quadrature for r/a > 100 (T2); Green's functions with non-zero boundary
   values; spatially varying nu; triangle force sources (tests, numba); GitHub wiki tutorials (superseded by the docs
   site).
+
+**Curved faults: before / after (branch `curved-fault-shear`; "before" = 4bf030f, global-frame slip-gradient rows;
+"after" = `slip_gradient_frame="auto"`, the new default).** Theory: `curved_faults_theory.md`. Prescribed uniform
+tangential slip unless stated; crest = x = 0; references from Richardson extrapolation of the after values.
+
+| Case | Before | After |
+|---|---|---|
+| Circle, uniform tangential slip (exact 0), max centre shear, N = 16/64/256 | 5.9e-2 / 1.4e-2 / 3.6e-3 (0.93/N) | 7e-14 / 1e-12 / 4e-11 |
+| Mexican hat (A = 0.2, w = 1), crest shear at centres, h = 0.1/0.05/0.025 | 14.2 / 7.4 / 3.8 % | 0.21 / 0.05 / 0.01 % |
+| Same, element-mean readout | 0.16 / 0.12 / 0.07 % | 0.32 / 0.09 / 0.02 % |
+| Gabor (lambda = 1, A = 0.2, r = 0.5), crest shear at centres, h = 0.05/0.025/0.0125 | 38 / 23 / 12 % | 1.9 / 0.37 / 0.09 % |
+| Same, element-mean readout | 0.25 / 0.30 / 0.16 % | 0.29 / 0.39 / 0.15 % |
+| Mexican hat in a Maxwell full space: elastic-rate fault state, crest shear, h = 0.1/0.05 | 14.2 / 7.4 % | 0.21 / 0.05 % |
+| Same, steady-state fault state | 9.0 / 4.8 % | 0.29 / 0.08 % |
+| Varying slip 1 + 0.5 exp(-x^2), flank x = 0.6, centre shear, h = 0.1/0.05/0.025 | 0.19 / 0.10 / 0.053 % | 0.15 / 0.039 / 0.011 % |
+| Same, centre normal (the O(V' kappa h) kink term, C.3) | 0.97 / 0.29 / 0.088 % | 1.18 / 0.40 / 0.14 % (worse; first order in both) |
+| Same, element-mean normal | 1.05 / 0.25 / 0.052 % | 1.04 / 0.25 / 0.052 % |
+| Same in a Maxwell full space, steady normal state, h = 0.1/0.05/0.025 | | points 1.20 / 0.41 / 0.16 %; `fault_states="mean"` 0.72 / 0.18 / 0.04 % |
+| Small slope (A = 0.005): normal vs -mu D H[f''] / 2(1 - nu), h = 0.05/0.025 | 5.29e-3 / 2.27e-3 | 5.29e-3 / 2.26e-3 |
+| VE curved fault in a full space (correspondence), h = 0.1/0.05 | 2.6e-3 / 5.9e-4 | 2.1e-3 / 2.4e-4 |
+| VE curved fault in the viscous tank, h = 0.2/0.1, no gravity / gravity | 5.6e-3 / 3.1e-3; 7.2e-3 / 3.9e-3 | 4.5e-3 / 2.7e-3; 5.7e-3 / 3.3e-3 |
+| Unchanged to 4 digits: elastic disk vs Michell (N = 64/128/256), disk surface tractions, G6, G7, VE planar and opening faults (full space, tank, clamped disk), viscous tank resolvent (with and without gravity), traction-loaded arc crack | | identical |
+| Kinked faults (10, 30, 90 degrees), fault meeting a free surface (triple junction): solution vector | | identical to 2e-15 |
+
+Not improved by the frame: the normal traction at centres under slip that varies along a curved fault (above;
+element means fix it in both frames, `fault_states="mean"` in the VE operator). Full suite: see the commit message.
+
+**Uneven and graded meshes (C.7).** Max shear error over |x| < 2 on the Gabor bend, h = 0.05 / 0.025 / 0.0125
+(before = global rows, plain values):
+
+| Mesh | Before | After, plain values | After, `chord_slip` values |
+|---|---|---|---|
+| even | 41 / 23 / 12 % | 1.6 / 0.40 / 0.11 % | 10 / 4.1 / 1.2 % |
+| smoothly graded (ratio 2.3) | 27 / 14 / 7.4 % | 0.84 / 0.20 / 0.04 % | 5.7 / 1.7 / 0.46 % |
+| jittered +-30 % h | 33 / 26 / 17 % | 12 / 17 / 15 % (no convergence; IrregularCurvedFaultWarning) | 11 / 4.0 / 1.5 % |
+| uneven circle (exact 0), N = 16 / 64 / 256 | 1.0e-1 / 2.5e-2 / 7.3e-3 | 9.5e-2 / 2.0e-2 / 6.1e-3 | 1.1e-3 / 9.7e-6 / 2.8e-7 |
+
+Solved slip (free disk) and force interfaces (circular inclusion) stay second order on jittered and graded
+meshes, before and after (C.7 table). Use plain values on smooth meshes, `chord_slip` values on irregular ones.
 
 **Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
 reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.

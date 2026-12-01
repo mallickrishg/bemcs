@@ -176,10 +176,19 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     densities of the mesh: the elastic-gravitational matrix of `solve(gravity=...)`. `pressure_offset`: the pressure states are
     sampled that many element lengths into each side (on the element the tangential stress next to a
     line-force layer is under-resolved for every h). `h_rows`, `t_rows`: the row rules of `solve`, used by the
-    elastic matrix, the traction states and the pressure-layer columns alike."""
+    elastic matrix, the traction states and the pressure-layer columns alike. `fault_states`: how the traction
+    states of a fault face (and the fault-jump states) read the field: "point" (default) just off the face at the
+    element centre; "mean" as the element mean (`bemAssembly.mean_rule`) on elements within MEAN_REACH element
+    lengths of a kink, junction, tip or crossing (every element of a curved fault), centres elsewhere; "all" as
+    the element mean everywhere. On a curved fault whose slip varies along strike the centre value of the normal
+    traction carries an O(h) term from the polygon's kinks that the mean removes (notes/curved_faults_theory.md)."""
 
     def __init__(self, mesh, *, geometry="planestrain", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
-                 driven=None, gravity=None, pressure_offset=0.5, check_stability=True, h_rows=None, t_rows="mean"):
+                 driven=None, gravity=None, pressure_offset=0.5, check_stability=True, h_rows=None, t_rows="mean",
+                 fault_states="point"):
+        if fault_states not in ("point", "mean", "all"):
+            raise ValueError(f"fault_states must be 'point', 'mean' or 'all', got {fault_states!r}")
+        self._fault_states = fault_states
         if nu is None:
             raise ValueError("plane strain needs nu (the elastic part keeps its bulk modulus: nu < 1/2)")
         if side not in (-1, 1):
@@ -319,6 +328,18 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         slot_for = lambda p, s: slot_of[(p, None)]  # noqa: E731
         n_sl = len(slots)
         f_pts = [p for p in range(n_pts) if pts[p][2] == "f"]
+        # fault_states "mean": fault faces read the element mean within MEAN_REACH of a kink, junction, tip or
+        # crossing (every element of a curved fault), "all": everywhere. On a polygon a slip that varies along a
+        # curved fault leaves log terms at the kinks whose sum is O(h) at the centres and exact as an element mean
+        # (notes/curved_faults_theory.md)
+        t_rule = self._fault_states
+        f_mean = set()
+        if f_pts and t_rule != "point":
+            fe = np.array([pts[p][1] for p in f_pts], int)
+            near = (np.ones(len(fe), bool) if t_rule == "all" else _ba._near_singular_nodes(
+                mesh.els, fe, _ba.MEAN_REACH, mesh.trapezoid_restart_points() if "force" in mesh.kinds else None))
+            f_mean = {p for p, m in zip(f_pts, near) if m}
+        self._f_mean, self._pts = f_mean, pts
         # interface points on a density jump: sigma'.n jumps there by J = -[rho] (g u_e + phi_1) n (tau.n is
         # continuous), so a viscous side other than the sampled one relaxes under t + J, not t. J is a state, as
         # at faults, with its rate from the buoyancy term of the whole field (sources and layers).
@@ -492,17 +513,8 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         Ctfl = np.zeros((2 * n_sl, 2 * n_r))
         St = np.zeros((2 * n_sl, n_y))
         face_slots = [q for q, (p, s) in enumerate(slots) if s is not None]
-        if face_slots:  # fault faces: the traction sampled just off the element on that face
-            fx, fy, fmu = [], [], []
-            for q in face_slots:
-                p, s = slots[q]
-                i, e = pts[p][0], pts[p][1]
-                off = s * dr * smp["L"][i]
-                fx.append(rows["x"][pts[p][3][0]] + off * smp["nx"][i])
-                fy.append(rows["y"][pts[p][3][0]] + off * smp["ny"][i])
-                fmu.append((mesh.mu_minus if s < 0 else mesh.mu_plus)[e])
-            Tx, Tpl, Tfl = self._face_tractions(np.array(fx), np.array(fy), np.array(fmu), [pts[slots[q][0]][0] for q in face_slots],
-                                                smp, Ddbl, Dsgl, sub_src)
+        if face_slots:  # fault faces: the traction sampled just off the element on that face (or its mean)
+            Tx, Tpl, Tfl = self._face_tractions_at([slots[q] for q in face_slots], smp, Ddbl, Dsgl, sub_src)
         for q, (p, s) in enumerate(slots):
             i, e, t, rr = pts[p]
             n_vec = np.array([smp["nx"][i], smp["ny"][i]])
@@ -597,17 +609,8 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                     A[2 * n_sl + n_r + 3 * n_K + 2 * j + c] = w * (chi_x[q] @ MR + chi_pl[q] @ Lpi
                                                                   + (0 if chi_fl is None else chi_fl[q] @ Lrho))
                     G[2 * n_sl + n_r + 3 * n_K + 2 * j + c] = w * (chi_x[q] @ self._MinvB)
-        if f_pts:  # dJ/dt: the elastic jump of the true traction across each fault point
-            fx, fy, fmu, fi = [], [], [], []
-            for p in f_pts:
-                i, e = pts[p][0], pts[p][1]
-                for s in (-1, 1):
-                    off = s * dr * smp["L"][i]
-                    fx.append(rows["x"][pts[p][3][0]] + off * smp["nx"][i])
-                    fy.append(rows["y"][pts[p][3][0]] + off * smp["ny"][i])
-                    fmu.append((mesh.mu_minus if s < 0 else mesh.mu_plus)[e])
-                    fi.append(i)
-            Tx2 = self._face_tractions(np.array(fx), np.array(fy), np.array(fmu), fi, smp, Ddbl, Dsgl, sub_src)[0]
+        if f_pts:  # dJ/dt: the elastic jump of the true traction across each fault point (same samples)
+            Tx2 = self._face_tractions_at([(p, s) for p in f_pts for s in (-1, 1)], smp, Ddbl, Dsgl, sub_src)[0]
             nf = 2 * len(f_pts)
             for j in range(len(f_pts)):  # rows 4j..4j+1: face -, 4j+2..4j+3: face +
                 CJ[2 * j:2 * j + 2] = Tx2[4 * j + 2:4 * j + 4] - Tx2[4 * j:4 * j + 2]
@@ -805,6 +808,44 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         if getattr(self, name, None) is None:
             setattr(self, name, _ba._log_gauge(kernel_u, self.mesh, self.gravity["gauge_length"], 1.0))
         return getattr(self, name)
+
+    def _face_samples(self, p, s):
+        """Points (x, y) and weights where the fault face (point p, side s) is read: just off the element at its
+        centre, or the element-mean points (`bemAssembly.mean_rule`, H_MEAN_POINTS) for the points in _f_mean."""
+        smp, pts = self.rows["_sample"], self._pts
+        i, e = pts[p][0], pts[p][1]
+        off = s * self._kw["dr"] * smp["L"][i]
+        x0 = self.rows["x"][pts[p][3][0]] + off * smp["nx"][i]
+        y0 = self.rows["y"][pts[p][3][0]] + off * smp["ny"][i]
+        if p not in self._f_mean:
+            return np.array([x0]), np.array([y0]), np.ones(1)
+        q, w = _ba.mean_rule(_ba.H_MEAN_POINTS)
+        els = self.mesh.els
+        hl = float(els.half_lengths[e]) * q
+        return x0 + hl * float(els.x_shears[e]), y0 + hl * float(els.y_shears[e]), w
+
+    def _face_tractions_at(self, faces, smp, Ddbl, Dsgl, sub_src):
+        """`_face_tractions` for fault faces [(point, side), ...], each read at its `_face_samples` and averaged
+        with their weights: rows 2 j, 2 j + 1 for face j."""
+        xs, ys, mus, idx, grp = [], [], [], [], []
+        for j, (p, s) in enumerate(faces):
+            x, y, w = self._face_samples(p, s)
+            e = self._pts[p][1]
+            xs.append(x)
+            ys.append(y)
+            mus.append(np.full(len(x), (self.mesh.mu_minus if s < 0 else self.mesh.mu_plus)[e]))
+            idx += [self._pts[p][0]] * len(x)
+            grp.append(w)
+        out = self._face_tractions(np.concatenate(xs), np.concatenate(ys), np.concatenate(mus), idx, smp, Ddbl,
+                                   Dsgl, sub_src)
+        n_pt = sum(len(w) for w in grp)
+        W = np.zeros((2 * len(faces), 2 * n_pt))  # averaging: face j <- its points, per component
+        k = 0
+        for j, w in enumerate(grp):
+            for c in range(2):
+                W[2 * j + c, 2 * (k + np.arange(len(w))) + c] = w
+            k += len(w)
+        return tuple(None if T is None else W @ T for T in out)
 
     def _face_tractions(self, x, y, mu_face, point_idx, smp, Ddbl, Dsgl, sub_src):
         """True tractions (global components) at points just off a fault face, per unknown of x, per pi_k (to be
@@ -1051,8 +1092,19 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             _, bt, _ = _ba.assemble(m, background=background, _row_type="t", _robin=False, _kernels=kc, **self._kw)
         self._bg_tail = None if self.driven is None else self.driven.W @ bt
         sp = self._slot_points()
-        f = background(sp[:, 0], sp[:, 1])
-        sxx, syy, sxy = (np.asarray(f[k], float) * np.ones(len(sp)) for k in ("sxx", "syy", "sxy"))
+        # fault faces that read element means read the mean background too
+        xs, ys, ws, own = [], [], [], []
+        for q, (p, s) in enumerate(self._slots):
+            x, y, w = (self._face_samples(p, s) if s is not None
+                       else (np.array([sp[q, 0]]), np.array([sp[q, 1]]), np.ones(1)))
+            xs.append(x)
+            ys.append(y)
+            ws.append(w)
+            own.append(np.full(len(x), q))
+        own, ws = np.concatenate(own), np.concatenate(ws)
+        f = background(np.concatenate(xs), np.concatenate(ys))
+        sxx, syy, sxy = (np.bincount(own, ws * np.asarray(f[k], float) * np.ones(len(own)), minlength=len(sp))
+                         for k in ("sxx", "syy", "sxy"))
         t_bg = np.empty(2 * len(sp))
         t_bg[0::2] = sp[:, 2] * (sxx * sp[:, 3] + sxy * sp[:, 4])
         t_bg[1::2] = sp[:, 2] * (sxy * sp[:, 3] + syy * sp[:, 4])

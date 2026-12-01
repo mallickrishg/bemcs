@@ -263,3 +263,228 @@ def test_the_frame_option():
         A, _ = GF.continuity_rows(els, kind="slip", geometry="planestrain", gradient_frame=frame)
         Tf = GF.hat_coefficients(els, geometry="planestrain", gradient_frame=frame)
         np.testing.assert_allclose(A @ Tf.reshape(Tf.shape[0] * 2, -1), 0, atol=1e-12)
+
+
+def _ve_flank(h, fault_states):
+    """Non-uniform slip V = 1 + 0.5 exp(-x^2) on the Mexican hat in a Maxwell full space: steady fault-state shear
+    and normal traction at x = 0.6 (curvature and dV/ds both non-zero there)."""
+    pts, _, nf = _bend_loop(_mexican_hat, h, 5.0, 7.0)
+    n = len(pts) - 1
+
+    def val(els):
+        v = np.zeros((len(els.x1), 2))
+        v[:nf, 0] = 1 + 0.5 * np.exp(-els.x_centers[:nf] ** 2)
+        c = slice(nf, None)
+        v[c, 0], v[c, 1] = els.x_shears[c], els.x_normals[c]
+        return v
+    mesh = _slip_mesh(pts, val, None, rheology={"eta_minus": np.ones(n), "eta_plus": np.ones(n)})
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU, fault_states=fault_states)
+    v = ve.input_vector(mesh.bc_value)
+    keep = ve.state_info["kind"] != "fault_jump"
+    y = np.zeros(ve.n_y)
+    y[keep] = np.linalg.lstsq(ve.A[np.ix_(keep, keep)], -(ve.G @ v)[keep], rcond=1e-10)[0]
+    f = ve.fault
+    el = ve.state_info["element"][f[::2] // 2]
+    x = ve.state_info["x"][f[::2] // 2]
+    on = el < nf
+    e = mesh.els
+    tx, ty = y[f[::2]], y[f[1::2]]
+    tau, sig = tx * e.x_shears[el] + ty * e.y_shears[el], tx * e.x_normals[el] + ty * e.y_normals[el]
+    o = np.argsort(x[on])
+    return np.array([np.interp(0.6, x[on][o], tau[on][o]), np.interp(0.6, x[on][o], sig[on][o])])
+
+
+def test_mean_fault_states_make_the_normal_traction_second_order_under_varying_slip():
+    """fault_states="mean": steady normal traction 0.60053, 0.60377, 0.60459 at h = 0.1, 0.05, 0.025 (differences
+    ratio 3.9); the default point states 0.59763, 0.60236, 0.60389 (ratio 3.1, an O(h) term from the kinks under
+    the varying slip). Shear agrees to 2e-5 at h = 0.025."""
+    m = np.array([_ve_flank(h, "mean") for h in (0.1, 0.05, 0.025)])
+    d = np.abs(np.diff(m[:, 1]))
+    assert d[0] > 3.6 * d[1]
+    p = _ve_flank(0.025, "point")
+    assert abs(p[0] - m[2, 0]) < 1e-3 * abs(m[2, 0])  # shear: the same to second order
+    assert abs(p[1] - m[2, 1]) > 0.5 * abs(m[2, 1] - m[1, 1])  # normal: the point states lag (first order)
+    with pytest.raises(ValueError, match="fault_states"):
+        _ve_flank(0.2, "centre")
+
+
+def test_auto_frame_is_local_only_at_smooth_prescribed_slip_nodes():
+    """slip_gradient_frame="auto" (default): a circular fault ("s") gets the local rows at every node; the same circle
+    as a free surface ("t", solved slip) and the corners of a closed box keep the global rows, so those meshes are
+    unchanged from before."""
+    pts = _circle(24)
+    els = _els(pts)
+
+    def T(bc, frame):
+        m = bemcs.Mesh(els, bc_type=np.full((24, 2), bc), bc_value=np.zeros((24, 2)), mu_minus=1.0, mu_plus=1.0,
+                       basis={"slip": "hat"}, slip_gradient_frame=frame)
+        return m.transform("slip", geometry="planestrain")
+    np.testing.assert_array_equal(T("s", "auto"), T("s", "local"))
+    np.testing.assert_array_equal(T("t", "auto"), T("t", "global"))
+    assert np.abs(T("s", "local") - T("s", "global")).max() > 1e-3
+    # a square loop of prescribed slip, 4 elements per side: the 4 corners are global, the rest straight
+    s = np.linspace(0, 1, 5)[:-1]
+    sq = np.r_[np.c_[s, 0 * s], np.c_[1 + 0 * s, s], np.c_[1 - s, 1 + 0 * s], np.c_[0 * s, 1 - s], [[0.0, 0.0]]]
+    corners = sorted(map(tuple, GF.slip_gradient_corners(_els(sq))))
+    assert corners == [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)]
+    assert len(GF.slip_gradient_corners(els)) == 0  # a regular polygon: a resolved curve
+
+
+# ----------------------------------------------------------------------------
+# backward compatibility: files, pickles and calls of the former convention
+# ----------------------------------------------------------------------------
+
+
+def test_meshes_and_files_of_the_former_convention_still_work(tmp_path):
+    """A mesh file and a connectivity file written as before (no new columns) load and solve; the explicit-
+    connectivity hats equal the one-ring hats under every frame; a Mesh pickled before the option existed (no
+    slip_gradient_frame attribute) solves with the default; slip_gradient_frame="global" reproduces the former
+    rows exactly (A and solution)."""
+    import pickle
+
+    import pandas as pd
+    pts = _circle(20)
+    els = _els(pts)
+    n = 20
+    val = _tangential(els)
+    ref = bemcs.Mesh(els, bc_type=np.full((n, 2), "s"), bc_value=val, mu_minus=1.0, mu_plus=1.0,
+                     basis={"slip": "hat"})
+    x_ref = _quiet(bemcs.solve, ref, geometry="planestrain", nu=NU)
+    # files without any new column
+    ref.connectivity_table("slip", geometry="planestrain").to_csv(tmp_path / "conn.csv", index=False)
+    pd.DataFrame({"x1": els.x1, "z1": els.y1, "x2": els.x2, "z2": els.y2, "mu_minus": 1.0, "mu_plus": 1.0,
+                  "BC_type_1": "s", "value_1": val[:, 0], "BC_type_2": "s", "value_2": val[:, 1]}
+                 ).to_csv(tmp_path / "mesh.csv", index=False)
+    m = bemcs.Mesh.from_csv(tmp_path / "mesh.csv", basis={"slip": "hat"},
+                            connectivity={"slip": tmp_path / "conn.csv"})
+    np.testing.assert_allclose(_quiet(bemcs.solve, m, geometry="planestrain", nu=NU), x_ref, atol=1e-12)
+    # a mesh pickled before 2026-12: no attribute
+    old = pickle.loads(pickle.dumps(ref))
+    del old.slip_gradient_frame
+    old._cache = {}
+    np.testing.assert_allclose(_quiet(bemcs.solve, old, geometry="planestrain", nu=NU), x_ref, atol=1e-12)
+    # the former rows, exactly
+    g = bemcs.Mesh(els, bc_type=np.full((n, 2), "s"), bc_value=val, mu_minus=1.0, mu_plus=1.0,
+                   basis={"slip": "quadratic"}, slip_gradient_frame="global")
+    A, _ = g.continuity_operator(geometry="planestrain")
+    A_old, _ = GF.continuity_rows(els, kind="slip", geometry="planestrain", gradient_frame="global")
+    np.testing.assert_array_equal(A, A_old)
+
+
+# ----------------------------------------------------------------------------
+# uneven and graded meshes (notes/curved_faults_theory.md C.7)
+# ----------------------------------------------------------------------------
+
+
+def _uneven_circle_els(N, kind, seed=1):
+    """Polygon inscribed in the unit circle: element angles even, random (neighbour ratio up to 3) or smoothly
+    graded (lengths 1 +- 0.75 cos, ratio 7 around the circle); clockwise from the top (normals out)."""
+    w = {"even": np.ones(N), "jitter": np.random.default_rng(seed).uniform(1, 3, N),
+         "graded": 1 + 0.75 * np.cos(np.linspace(0, 2 * np.pi, N, endpoint=False))}[kind]
+    th = np.pi / 2 - 2 * np.pi * np.r_[0, np.cumsum(w)] / w.sum()
+    pts = np.c_[np.cos(th), np.sin(th)]
+    pts[-1] = pts[0]
+    return _els(pts), 2 * np.pi * w / w.sum()
+
+
+def test_uneven_circle_needs_chord_values():
+    """Uniform tangential slip on an uneven circle: the plain values are not a rigid rotation of the polygon
+    (each chord needs cos(phi_e / 2)) and the shear is first order (9.5e-2, 2.0e-2 at N = 16, 64), with an
+    IrregularCurvedFaultWarning; `chord_slip` gives 1.1e-3, 9.7e-6 (its angles are exact to O(phi^3))."""
+    for N, plain_min, chord_max in ((16, 5e-2, 2e-3), (64, 1e-2, 3e-5)):
+        els, phi = _uneven_circle_els(N, "jitter")
+        np.testing.assert_allclose(GF.chord_angles(els), phi, rtol=1e-2)
+        v = np.c_[np.ones(N), np.zeros(N)]
+        for vals, check in ((v, lambda e: e > plain_min), (bemcs.chord_slip(els, v), lambda e: e < chord_max)):
+            mesh = bemcs.Mesh(els, bc_type=np.full((N, 2), "s"), bc_value=vals, mu_minus=1.0, mu_plus=1.0)
+            with pytest.warns(bemcs.IrregularCurvedFaultWarning):
+                x = bemcs.solve(mesh, geometry="planestrain", nu=NU)
+            assert check(np.abs(_tractions(mesh, x, np.arange(N))[0]).max())
+
+
+def _gabor(x):
+    return np.where(np.abs(x) > 3, 0.0, 0.2 * np.cos(2 * np.pi * x) * np.exp(-2 * x**2))
+
+
+def _gabor_shear(h, kind, chord=False, seed=2):
+    """Gabor bend (lambda = 1, A = 0.2, r = 0.5), unit tangential slip, nodes even, jittered (+-30 % of h) or
+    smoothly graded (x = 3 (0.6 u + 0.4 u^2)); shear at the centres of the bend elements."""
+    u = np.linspace(0, 1, int(round(3 / h)) + 1)
+    xr = 3 * (0.6 * u + 0.4 * u**2) if kind == "graded" else 3 * u
+    if kind == "jitter":
+        j = np.random.default_rng(seed).uniform(-0.3, 0.3, len(xr)) * h
+        j[[0, -1]] = 0
+        xr = xr + j
+    xr = np.r_[xr, np.linspace(3, 5, 9)[1:]]
+    xf = np.r_[-xr[:0:-1], xr]
+    pts = np.r_[np.c_[xf, _gabor(xf)], [[5, -2], [-5, -2], [-5, 0]]]
+    nf = len(xf) - 1
+
+    def val(els):
+        v = np.zeros((len(els.x1), 2))
+        v[:nf, 0] = 1.0
+        if chord:
+            v[:nf] = bemcs.chord_slip(els, v)[:nf]
+        c = slice(nf, None)
+        v[c, 0], v[c, 1] = els.x_shears[c], els.x_normals[c]
+        return v
+    mesh = _slip_mesh(pts, val, None)
+    sel = np.arange(nf)
+    tau, _ = _tractions(mesh, _quiet(bemcs.solve, mesh, geometry="planestrain", nu=NU), sel)
+    return mesh.els.x_centers[sel], tau
+
+
+def test_gabor_on_graded_and_jittered_meshes():
+    """Max shear error over |x| < 2 against the even h = 0.0125 solve. Smoothly graded, plain values: 0.84, 0.20 %
+    at h = 0.05, 0.025 (second order; the former global rows 27, 14 %). Jittered: plain values do not converge
+    (12, 17 %: the error scales with the jitter, not with h), `chord_slip` values do (11, 4.0 %)."""
+    xr, tr = _gabor_shear(0.0125, "even")
+    sc = np.abs(tr[np.abs(xr) < 2]).max()
+
+    def err(*a, **k):
+        x, t = _gabor_shear(*a, **k)
+        m = np.abs(x) < 2
+        return np.abs(t - np.interp(x, xr, tr))[m].max() / sc
+    g = [err(h, "graded") for h in (0.05, 0.025)]
+    assert g[1] < 4e-3 and g[0] > 3 * g[1]
+    plain = err(0.025, "jitter")
+    chord = [err(h, "jitter", chord=True) for h in (0.05, 0.025)]
+    assert plain > 0.1 and chord[1] < 0.05 and chord[0] > 2 * chord[1]
+
+
+@pytest.mark.parametrize("kind", ["jitter", "graded"])
+def test_solved_slip_and_force_interfaces_stay_second_order_on_uneven_meshes(kind):
+    """Free disk under a degree-2 load (traction rows, solved slip) against Michell, and a circular inclusion
+    mu_i = 4 (force hats, mean interface rows) against the exact solution: second order on jittered and
+    graded meshes too (N = 64 -> 128: disk 1.9e-3 -> 4.8e-4 jittered, 2.7e-3 -> 7.4e-4 graded; inclusion inside
+    stress 2.0e-3 -> 5.4e-4, 4.9e-3 -> 1.2e-3). Only prescribed slip needs consistent values."""
+    import test_circular_gravity as CG
+    from meshes import INCLUSION_A, INCLUSION_MU_M, INCLUSION_NU, INCLUSION_STRESS
+    from reference_solutions import circular_inclusion_planestrain
+    ex = float(CG._disk_ur(2, CG.MU, 0.0))
+    e_disk, e_inc = [], []
+    for N in (64, 128):
+        els, _ = _uneven_circle_els(N, kind, seed=3)
+        rev = els  # clockwise: normals out, the inside is the -n side (as test_circular_gravity._circle)
+        th_c = np.arctan2(rev.y_centers, rev.x_centers)
+        tc = np.cos(2 * th_c)
+        m = bemcs.Mesh(rev, bc_type=[["t", "t"]] * N, bc_value=np.column_stack([tc * rev.x_normals, tc * rev.y_normals]),
+                       mu_minus=CG.MU, mu_plus=CG.MU, basis={"slip": "hat"})
+        x = _quiet(bemcs.solve, m, geometry="planestrain", mu=CG.MU, nu=CG.NU)
+        xo, yo = rev.x_centers * (1 - 1e-9), rev.y_centers * (1 - 1e-9)
+        f = bemcs.evaluate_fields(m, x, xo, yo, geometry="planestrain", mu=CG.MU, nu=CG.NU)
+        B = np.column_stack([np.ones(N)] + [fn(k * th_c) for k in range(1, 7) for fn in (np.cos, np.sin)])
+        ur = (f["ux"] * np.cos(th_c) + f["uy"] * np.sin(th_c)) / np.hypot(xo, yo)
+        e_disk.append(abs(np.linalg.lstsq(B, ur, rcond=None)[0][3] - ex) / abs(ex))
+        # inclusion (the same clockwise polygon, radius INCLUSION_A = 1)
+        mi = bemcs.Mesh(rev, bc_type=["h"] * N, mu_minus=4.0, mu_plus=INCLUSION_MU_M, basis={"force": "hat"})
+        bg = bemcs.uniform_background(INCLUSION_STRESS, geometry="planestrain", mu=1.0, nu=INCLUSION_NU,
+                                      mu_medium=INCLUSION_MU_M)
+        xi = _quiet(bemcs.solve, mi, geometry="planestrain", mu=1.0, nu=INCLUSION_NU, background=bg)
+        th = np.linspace(0.1, 2 * np.pi, 13)[:-1]
+        X, Y = np.r_[0.0, 0.3 * np.cos(th), 0.6 * np.cos(th)], np.r_[0.0, 0.3 * np.sin(th), 0.6 * np.sin(th)]
+        fi = bemcs.evaluate_fields(mi, xi, X, Y, geometry="planestrain", mu=1.0, nu=INCLUSION_NU, background=bg,
+                                   mu_field=lambda a, b: np.where(np.hypot(a, b) < INCLUSION_A, 4.0, INCLUSION_MU_M))
+        ref = circular_inclusion_planestrain(X, Y, INCLUSION_A, INCLUSION_STRESS, INCLUSION_MU_M, 4.0, INCLUSION_NU)
+        e_inc.append(max(np.abs(fi[k] - ref[2 + i]).max() for i, k in enumerate(("sxx", "syy", "sxy"))))
+    assert e_disk[0] > 3.2 * e_disk[1] and e_inc[0] > 3.2 * e_inc[1]

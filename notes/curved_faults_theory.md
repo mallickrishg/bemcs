@@ -1,0 +1,226 @@
+# Curved faults: the frame of the slip-gradient rows (branch `curved-fault-shear`, 2026-12-01)
+
+A Gabor-wavelet fault sweep in a Maxwell channel found that the shear traction on curved faults with prescribed
+uniform tangential slip converged only first order in the element length $h$. The relative error was about
+$c\,h/\ell$, with $\ell$ the length over which the curvature varies, and it did not depend on the amplitude:
+7.4 % for a Mexican hat ($w = 1$) at $h = 0.05$, and 16-51 % across the Gabor grid. Normal traction, displacements
+and off-fault fields were fine. This note derives the cause and the fix: an assembly artefact, not a limit of the
+method. Code: `bemAssembly.continuity_rows` and the slip hats (`slip_gradient_frame`), and
+`viscoelastic_ps` (`fault_states`). Tests: `tests/test_curved_faults.py`.
+
+## C.1 Cause: the gradient rows exclude rigid rotations
+
+Each slip element carries a quadratic slip vector $\mathbf S(s)$. At a node shared by two elements the rows ask
+for (i) continuous slip, $\mathbf S_a = \mathbf S_b$, in global $(x, y)$ components, and (ii) a continuous slip
+gradient $d\mathbf S/ds$. Before this branch, (ii) also used global components.
+
+A rigid rotation $\mathbf S = \omega\,\hat{\mathbf z}\times(\mathbf x - \mathbf x_0)$ has
+$d\mathbf S/ds = \omega\,\hat{\mathbf n}$ along a straight element. On a polygon, $\hat{\mathbf n}$ turns by the
+kink angle $\theta$ at every node, so the global rows reject the rotation by $\omega\theta$ per node. Uniform
+tangential slip on a circle is exactly such a rotation, and its exact stress is zero. On the polygon the solve
+cannot represent it. It picks the nearest admissible field instead: a tangential dip of about $(h\kappa)^2/8$ at
+both ends of each element. The gradient of that ripple is a dislocation density of order $V\kappa^2 h$, whose
+traction at element centres is $O(\mu V h\kappa^2)$: first order. The basis does not matter ("hat" and
+"quadratic" give the same numbers). If the solved coefficients are replaced by the polygon's exact rigid
+rotation, the error drops to round-off.
+
+## C.2 The fix: gradient continuity in each element's own frame
+
+At a two-element node, ask for continuity of $(dS_t/ds,\ dS_n/ds)$, each element's own tangential and normal
+components (`slip_node_matrices(..., reference="local")`). The slip rows stay global, because the slip vector
+itself is continuous.
+
+On any straight element a rigid rotation has $S_t = \omega d_e$ (constant; $d_e$ is the distance from the
+rotation centre to the element's line) and $dS_n/ds = \pm\omega$. Both gradients are therefore the same on every
+element, whatever the polygon. A translation has zero gradient, and a uniform dilatation $\mathbf S = e\mathbf x$
+gives $(e, 0)$ on every element. So the local rows admit every rigid motion and the dilatation at any kink angle.
+The global rows admit only the translation. Measured (`test_rigid_motions_pass_the_local_frame_rows_at_kinks`):
+residuals below 1e-13 against 0.5-1.0 at 30° and 90° kinks.
+
+The two frames agree on straight runs, and they differ by $O(\theta)$ on a resolved curve, so both converge to the
+same limit. Only the local frame passes the patch test.
+
+## C.3 Why: the log terms at a kink
+
+The stress of a slip layer near a node is that of its dislocation density $\mathbf b = d\mathbf S/ds$. A straight
+element whose density is $\mathbf b$ at its end contributes $-\mathbf G(\hat{\mathbf t})\mathbf b\,\ln r$ there,
+where $\mathbf G(\hat{\mathbf t})\mathbf b$ is the $1/r$ stress of a dislocation $\mathbf b$, read along the
+element's direction. Write $\mathbf b = a\,\hat{\mathbf t} + c\,\hat{\mathbf n}$, with glide $a$ and climb $c$
+in that element's frame. For an edge dislocation (Burgers vector $\mathbf b$) read at a point along $\hat{\mathbf t}$:
+
+- climb ($\mathbf b \parallel \hat{\mathbf n}$): $\sigma = -D\,c\,\mathbf I / r$, which is **isotropic** and so
+  unchanged when the element turns;
+- glide ($\mathbf b \parallel \hat{\mathbf t}$): $\sigma = D\,a\,(\hat{\mathbf t}\hat{\mathbf n} +
+  \hat{\mathbf n}\hat{\mathbf t})/r$, a pure shear $\mathbf T$ in the element's frame, which turns with it.
+
+The log coefficient at a node between elements 1 and 2 (turned by $\theta$) is therefore
+$a_1\mathbf T_1 - c_1\mathbf I - a_2\mathbf T_2 + c_2\mathbf I$. To first order in $\theta$:
+
+| rows | log coefficient | shear part (along the fault) | normal part |
+|---|---|---|---|
+| local ($a_1 = a_2$, $c_1 = c_2$) | $a(\mathbf T_1 - \mathbf T_2)$ | 0 | $O(a\theta)$ |
+| global ($\mathbf b_1 = \mathbf b_2$) | $a(\mathbf T_1 - \mathbf T_2) - c\theta\mathbf T + a\theta\mathbf I$ | $O(c\theta)$ | $O(a\theta)$, about half the local one |
+
+On a smooth curve with tangential slip $V(s)$, the climb is $c = V\kappa$ and the glide is $a = V'$, and
+$\theta = \kappa h$. So:
+
+- The **shear** error of the global rows is $O(\mu V\kappa^2 h)$: the observed first-order term, independent of
+  amplitude in the relative sense. The local rows remove it for every slip distribution, uniform or not.
+- A **normal** term $O(\mu V'\kappa h)$ remains in both frames when the slip varies along a curved fault
+  ($V' \neq 0$). With local rows it is about twice the global one. No choice of frame removes both terms: in the
+  family $\mathbf b_2 = R(\beta\theta)\mathbf b_1$ the shear term needs $\beta = 1$ and the normal term
+  $\beta = -1$. A log-free kink needs $a_1 = a_2 = 0$ and $c_1 = c_2$, three conditions where two rows are
+  available. The term belongs to the polygon, like the force-layer kink logs of `quadratic_forces_theory.md` Q.3.
+- As in Q.3, these logs sum to an $O(h)$ error at element midpoints, and to zero error as an element mean. Means
+  are therefore second order in every component and either frame.
+
+Measured, Mexican hat with $V = 1 + 0.5e^{-x^2}$, flank $x = 0.6$, $h = 0.1, 0.05, 0.025$:
+
+- centre normal: global 0.97 / 0.29 / 0.088 %, local 1.18 / 0.40 / 0.14 %;
+- element-mean normal: 1.05 / 0.25 / 0.052 % in both frames;
+- centre shear: global 0.19 / 0.10 / 0.053 %, local 0.15 / 0.039 / 0.011 %.
+
+## C.4 Where each applies (the hybrid, `slip_gradient_frame="auto"`, the default)
+
+| node | rows | why |
+|---|---|---|
+| two-element node on a resolved curve between two prescribed-slip elements (bc "s") | **local** | the rows alone decide how the given slip is represented; local passes the rigid-motion patch test, and shear becomes second order |
+| isolated corner (`slip_gradient_corners`: kink > 5° and > 2x each neighbouring kink) | global (as before) | at a real corner $\nabla\mathbf u$ has 4 free components and the 2 gradient rows are wrong in either frame. Tank with 90° corners, elastic: local is 3-8x better at $\nu = 0.25$ and 5x worse at $\nu = 0.45$; keep the former rows |
+| node of a solved-slip element (free surface "t", crack "t_local", wall "u") | global (as before) | the boundary rows decide the slip, and the element-mean traction rows (`t_rows="mean"`) are already second order there. Elastic disk vs Michell, local: N = 64/128/256 1.42 / 1.16 / 1.07x the error (both second order); arc crack: unchanged |
+| triple junction, open node (tip) | unchanged (Jacobian rows, clamped tips) | see C.6 |
+| straight run | either (identical) | |
+
+A regular polygon has no corners (all angles equal), so a closed circular fault is local everywhere. A 30° bend
+in an otherwise straight fault is a corner. `"local"` and `"global"` force one frame everywhere. `"global"` is
+exactly the pre-2026-12 behaviour; the option is on `Mesh`, `continuity_rows`, `hat_coefficients` and
+`basis_transform`.
+
+## C.5 Reading tractions on a curved fault
+
+- Elastic `solve`: the user reads the traction where they like. With local rows the centre shear is second
+  order. Element means (8-point Gauss just off the face) are second order in both components and either frame,
+  but converge less cleanly at coarse $h$ for uniform slip: the centre is superconvergent there, as midpoint
+  collocation is on straight runs.
+- `ViscoelasticOperator` (plane strain): the fault-face traction states are point samples just off the face at
+  the centre (`fault_states="point"`, the default, unchanged). The faults carry prescribed slip, so `t_rows` never
+  reaches them. `fault_states="mean"` reads the states, the fault-jump states and their background as element
+  means near kinks, junctions, tips and crossings (every element of a curved fault, MEAN_REACH); `"all"` reads
+  them everywhere. This removes the $O(V'\kappa h)$ normal term. On the Mexican hat with varying slip, the steady
+  normal state at $h = 0.1, 0.05, 0.025$ is 1.20 / 0.41 / 0.16 % off with points and 0.72 / 0.18 / 0.04 % with
+  means. The option is not the default: with uniform slip the centre value converges faster (crest shear 0.21 %
+  against 0.32 % at $h = 0.1$), and the default fault states stay identical to before.
+
+## C.6 Not changed / open
+
+- **Triple junctions**: the Jacobian-form rows ($\sum_i \pm\, d\mathbf S_i/ds\,\hat{\mathbf t}_i^T = 0$) do not
+  admit a block rotating between two branches, in either frame (`rigid_rows` check: residual 0.78). These rows
+  predate this branch and the element-mean rows act there; deriving rotation-consistent junction rows is open.
+- **The scheme's smooth O(h^2) term** that makes plain values beat consistent ones on smooth meshes (C.7).
+- **Real kinks**: neither frame is consistent at a corner (C.4). A condition that reads $\nabla\mathbf u$ from each
+  side (one-sided, "not-a-knot") might be, but is not derived. Graded meshes remain the remedy (memory: VE corners).
+- **Force hats** are $C^1$ in global components too, but no line-force direction has an isotropic kink log (a
+  point force's $1/r$ stress along $\hat{\mathbf t}$ is not isotropic for any $\mathbf F$). A frame choice cannot
+  help there; the element-mean rows of Q.3 are the fix.
+
+## C.7 Uneven and graded meshes
+
+C.1-C.6 used even meshes. On meshes whose neighbouring elements differ in length, two further effects appear.
+Both concern **prescribed** slip only.
+
+**Why element means rescue the global rows only on even meshes.** With the global rows the solve represents
+uniform tangential slip with a ripple (C.1), a dip at both ends of each element. When the two neighbours of an
+element have the same length, the ripple is symmetric about the element's centre. Its traction, odd about the
+centre at leading order, then averages to zero over the element, which is why the element mean was second order.
+With unequal neighbours the ripple is lopsided and the mean keeps an O(h) part. Uneven circle (random lengths,
+neighbour ratio up to 3), uniform tangential slip, global rows, max shear at N = 16 / 64 / 256:
+
+- even mesh, element means: 3.6e-3 / 4.0e-4 / 9.2e-5 (second order);
+- uneven mesh, centres: 1.0e-1 / 2.5e-2 / 7.3e-3; element means: 5.6e-2 / 1.4e-2 / 4.1e-3 (first order);
+- uneven mesh with rigid-consistent values (below), element means: 1.8e-2 / 3.2e-3 / 1.0e-3 (still first order:
+  the ripple, not the data).
+
+The local rows have no ripple, so they need no symmetry.
+
+**Consistent values on chords.** A rigid rotation of the circle has, on a chord that subtends the angle
+$\phi_e$, tangential slip $\omega d_e = \omega R\cos(\phi_e/2)$: the chord's centre lies inside the curve by its
+sagitta. A uniform dilatation (uniform opening) scales the same way. More generally, moving a slip surface by $\delta$
+changes the slip by $\delta[\partial_n\mathbf u]$. Traction continuity across the fault gives
+$[\partial_n u_t] = -\,dS_n/ds - \kappa S_t$ and $[\partial_n u_n] = -\frac{\nu}{1-\nu}(dS_t/ds - \kappa S_n)$,
+so uniform tangential slip $V$ on a curve corresponds to $V(1 - \kappa^2h_e^2/8) \approx V\cos(\phi_e/2)$ at the
+chord centre. On an even mesh the factor varies smoothly along the fault, and the plain value $V$ is the
+sampling of a slightly different smooth slip: second order. On an uneven mesh the factor jumps from element to
+element by $O(\kappa^2 h^2)$, and the plain values are no longer the sampling of one smooth slip. Uneven circle,
+local rows, max shear at N = 16 / 64 / 256:
+
+| values | max shear |
+|---|---|
+| plain | 9.5e-2 / 2.0e-2 / 6.1e-3 (first order) |
+| exact $\cos(\phi_e/2)$ | 8e-14 / 3e-12 / 8e-11 |
+| `chord_slip` (angles estimated from the polygon) | 1.1e-3 / 9.7e-6 / 2.8e-7 |
+
+On a curve with varying curvature it is worse. Gabor, local rows, nodes jittered by $\pm a h$: the max shear
+error over $|x| < 2$ does not fall with $h$ but scales with $a$. At h = 0.05 / 0.025 / 0.0125:
+
+| jitter | max shear error |
+|---|---|
+| $a = 0.05$ | 2.9 / 2.6 / 2.0 % |
+| $a = 0.1$ | 4.2 / 4.9 / 4.1 % |
+| $a = 0.2$ | 8.3 / 10.5 / 8.9 % |
+| $a = 0.3$ | 12 / 17 / 15 % |
+
+With `chord_slip` values ($a = 0.3$) it converges: 11 / 4.0 / 1.5 %.
+
+`chord_slip(els, values)` multiplies the values by $\cos(\phi_e/2)$. Here $\phi_e$ is estimated from the polygon:
+the kink at each two-element end node is shared in proportion to the two lengths, and corners do not count. The
+estimate is exact to $O(\phi^3)$ on any inscribed polygon.
+
+It is a helper, not the default. On even and smoothly graded meshes the plain values have the smaller error.
+Gabor, h = 0.05 / 0.025 / 0.0125:
+
+| mesh | plain values | `chord_slip` |
+|---|---|---|
+| even | 1.6 / 0.40 / 0.11 % | 10 / 4.1 / 1.2 % |
+| graded ($x = 3(0.6u + 0.4u^2)$, ratio 2.3 along the bend) | 0.84 / 0.20 / 0.04 % | 5.7 / 1.7 / 0.46 % |
+
+With exact curve geometry instead of estimated angles, consistent data gives the same 11 / 3.4 / 0.9 % on even and
+jittered meshes alike: insensitive to the jitter, but with a larger constant. So the plain values on smooth meshes
+benefit from a cancellation of two smooth $O(h^2)$ terms, one of them the scheme's own. Identifying that term (it
+vanishes for constant curvature) is open.
+
+`solve` warns (`IrregularCurvedFaultWarning`) when two prescribed-slip elements meet at a kink above
+1e-3 rad (not a corner) with a length ratio above 1.25. The warning names the cause and both fixes: grade smoothly,
+or use `chord_slip`. The mesh and the values are not changed. It also fires when the values already come from
+`chord_slip`, because the mesh check cannot tell.
+
+**Solved slip and force interfaces are not affected.** There are no prescribed values to be consistent with, and
+the element-mean rows sum the kink logs with trapezoid-rule weights, which are second order on any spacing.
+N = 64 / 128 / 256:
+
+| case | even | jittered | graded |
+|---|---|---|---|
+| free disk, degree-2 load, vs Michell (global / local rows) | 1.6e-3 / 4.2e-4 / 1.1e-4 | 1.9e-3 / 4.8e-4 / 1.3e-4 | 2.7e-3 / 7.4e-4 / 1.9e-4 |
+| inclusion $\mu_i = 4$, stress inside | 1.7e-3 / 4.0e-4 / 9.9e-5 | 2.0e-3 / 5.4e-4 / 1.2e-4 | 4.9e-3 / 1.2e-3 / 2.9e-4 |
+| inclusion $\mu_i = 100$, stress inside | 8.4e-2 / 2.0e-2 / 5.0e-3 | 1.1e-1 / 2.4e-2 / 5.7e-3 | 2.6e-1 / 6.3e-2 / 1.5e-2 |
+
+For the free disk, local rows give about the same with a slightly larger constant. The constants follow the
+largest element (graded: $h_{max}$ is 1.75 times the even $h$).
+
+## C.8 Tests and measurements
+
+`tests/test_curved_faults.py`:
+
+- rigid motions at 30° and 90° kinks;
+- circle, uniform tangential slip: round-off at N = 16 and 64 (local) against $0.93/N$ (global);
+- the circle in a Maxwell full space does not relax;
+- small-slope fault $f = A\cos 2\pi x\,e^{-x^2/2}$, $A = 0.005$: the normal traction matches
+  $-\mu D H[f'']/(2(1-\nu))$ to 2.3e-3 relative at $h = 0.025$ (the error halves with $A$), and the shear is
+  $O(A^2)$;
+- Mexican-hat crest shear, elastic and as the elastic rate and steady fault states in a Maxwell full space;
+- `fault_states="mean"`: second-order normal traction under varying slip;
+- the auto rule (fault vs free surface on the same circle; square corners).
+- uneven meshes (C.7): uneven circle (plain first order, `chord_slip` 1e-5 at N = 64, the warning); Gabor
+  graded (second order) and jittered (plain does not converge, `chord_slip` does); free disk and circular inclusion
+  on jittered and graded meshes (second order);
+- backward compatibility: files without new columns, a Mesh pickled before the option, the global rows exactly.
+
+The before/after tables are in `tasks.md` section 0.
