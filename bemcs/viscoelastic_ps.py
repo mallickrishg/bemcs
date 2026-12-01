@@ -177,15 +177,16 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     sampled that many element lengths into each side (on the element the tangential stress next to a
     line-force layer is under-resolved for every h). `h_rows`, `t_rows`: the row rules of `solve`, used by the
     elastic matrix, the traction states and the pressure-layer columns alike. `fault_states`: how the traction
-    states of a fault face (and the fault-jump states) read the field: "point" (default) just off the face at the
-    element centre; "mean" as the element mean (`bemAssembly.mean_rule`) on elements within MEAN_REACH element
-    lengths of a kink, junction, tip or crossing (every element of a curved fault), centres elsewhere; "all" as
-    the element mean everywhere. On a curved fault whose slip varies along strike the centre value of the normal
+    states of a fault face (and the fault-jump states) read the field: "mean" (default) as the element mean
+    (`bemAssembly.mean_rule`) on elements within MEAN_REACH element lengths of a kink, junction, tip or crossing
+    (every element of a curved fault), centres elsewhere; "point" (the former default) just off the face at the
+    element centre; "all" as the element mean everywhere. The default is to be revisited after the
+    fault-in-VE-channel example. On a curved fault whose slip varies along strike the centre value of the normal
     traction carries an O(h) term from the polygon's kinks that the mean removes (notes/curved_faults_theory.md)."""
 
     def __init__(self, mesh, *, geometry="planestrain", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
                  driven=None, gravity=None, pressure_offset=0.5, check_stability=True, h_rows=None, t_rows="mean",
-                 fault_states="point"):
+                 fault_states="mean"):
         if fault_states not in ("point", "mean", "all"):
             raise ValueError(f"fault_states must be 'point', 'mean' or 'all', got {fault_states!r}")
         self._fault_states = fault_states

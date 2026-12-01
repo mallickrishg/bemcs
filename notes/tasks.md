@@ -49,7 +49,8 @@ tangential slip unless stated; crest = x = 0; references from Richardson extrapo
 | Kinked faults (10, 30, 90 degrees), fault meeting a free surface (triple junction): solution vector | | identical to 2e-15 |
 
 Not improved by the frame: the normal traction at centres under slip that varies along a curved fault (above;
-element means fix it in both frames, `fault_states="mean"` in the VE operator). Full suite: see the commit message.
+element means fix it in both frames, `fault_states="mean"` in the VE operator, the default since 2026-12-01; to be
+revisited after the fault-in-VE-channel example). Full suite: see the commit message.
 
 **Uneven and graded meshes (C.7).** Max shear error over |x| < 2 on the Gabor bend, h = 0.05 / 0.025 / 0.0125
 (before = global rows, plain values):

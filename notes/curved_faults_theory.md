@@ -104,13 +104,18 @@ exactly the pre-2026-12 behaviour; the option is on `Mesh`, `continuity_rows`, `
   but converge less cleanly at coarse $h$ for uniform slip: the centre is superconvergent there, as midpoint
   collocation is on straight runs.
 - `ViscoelasticOperator` (plane strain): the fault-face traction states are point samples just off the face at
-  the centre (`fault_states="point"`, the default, unchanged). The faults carry prescribed slip, so `t_rows` never
-  reaches them. `fault_states="mean"` reads the states, the fault-jump states and their background as element
+  the centre with `fault_states="point"` (the default until 2026-12-01). The faults carry prescribed slip, so
+  `t_rows` never reaches them. `fault_states="mean"` (the default since 2026-12-01) reads the states, the fault-jump states and their background as element
   means near kinks, junctions, tips and crossings (every element of a curved fault, MEAN_REACH); `"all"` reads
   them everywhere. This removes the $O(V'\kappa h)$ normal term. On the Mexican hat with varying slip, the steady
   normal state at $h = 0.1, 0.05, 0.025$ is 1.20 / 0.41 / 0.16 % off with points and 0.72 / 0.18 / 0.04 % with
-  means. The option is not the default: with uniform slip the centre value converges faster (crest shear 0.21 %
-  against 0.32 % at $h = 0.1$), and the default fault states stay identical to before.
+  means. It is the default since 2026-12-01 (user decision), with `"point"` kept as an option; the choice is to
+  be revisited after the fault-in-VE-channel example. Its cost: with uniform slip the centre value converges
+  slightly faster. Mexican-hat crest (local rows), elastic rate and steady state at $h = 0.2, 0.1, 0.05$: points
+  -0.03433, -0.03459, -0.03465 and -0.05132, -0.05184, -0.05195 (second order); means -0.03493, -0.03478,
+  -0.03470 and -0.05221, -0.05211, -0.05202 (pre-asymptotic, within 0.14 % of the point value at $h = 0.05$).
+  The means also rescue the global rows on this even mesh (-0.03459, -0.05175 at $h = 0.1$, against 14 % and 9 %
+  off with points).
 
 ## C.6 Not changed / open
 
@@ -452,9 +457,9 @@ What removes or reduces them without giving up rigid exactness:
   over the element when reading tractions from `evaluate_fields`;
 - **`chord_slip` values**: the verifier found the off-fault stress fourth order with them on smooth even meshes.
 
-Both are options today, not defaults. Making `fault_states="mean"` the VE default is a one-line change. Its cost is a
-slightly larger constant for the crest shear under uniform slip (0.32 % against 0.21 % at h = 0.1); it is a decision
-for the user.
+`chord_slip` is an option. `fault_states="mean"` is the VE default since 2026-12-01 (user decision; `"point"` stays
+selectable). Its cost is a slightly larger constant for the crest shear under uniform slip (0.3 % against 0.2 % at
+h = 0.1). To be revisited after the fault-in-VE-channel example.
 
 Verifier items addressed in code here:
 
@@ -474,7 +479,8 @@ Verifier items addressed in code here:
   $-\mu D H[f'']/(2(1-\nu))$ to 2.3e-3 relative at $h = 0.025$ (the error halves with $A$), and the shear is
   $O(A^2)$;
 - Mexican-hat crest shear, elastic and as the elastic rate and steady fault states in a Maxwell full space;
-- `fault_states="mean"`: second-order normal traction under varying slip;
+- `fault_states="mean"` (the VE default): second-order normal traction under varying slip; the crest test pins
+  `"point"` to isolate the frame and checks the mean value against it;
 - the auto rule (fault vs free surface on the same circle; square corners).
 - uneven meshes (C.7): uneven circle (plain first order, `chord_slip` 1e-5 at N = 64, the warning); Gabor
   graded (second order) and jittered (plain does not converge, `chord_slip` does); free disk and circular inclusion

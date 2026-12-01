@@ -208,11 +208,11 @@ def test_mexican_hat_crest_shear_converges_second_order():
     assert 1.6 < (glo[0] - ref) / (glo[1] - ref) < 2.4  # first order
 
 
-def _ve_crest(h, frame):
+def _ve_crest(h, frame, fault_states="point"):
     pts, val, nf = _bend_loop(_mexican_hat, h, 5.0, 7.0)
     n = len(pts) - 1
     mesh = _slip_mesh(pts, val, frame, rheology={"eta_minus": np.ones(n), "eta_plus": np.ones(n)})
-    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU)
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU, fault_states=fault_states)
     v = ve.input_vector(mesh.bc_value)
     keep = ve.state_info["kind"] != "fault_jump"  # steady state: A y = -G v without the fault-jump states and the
     U, s, Vt = np.linalg.svd(ve.A[np.ix_(keep, keep)])  # zero mode (the pressure trapped inside the loop)
@@ -233,15 +233,20 @@ def _ve_crest(h, frame):
 
 @pytest.mark.slow
 def test_mexican_hat_in_a_maxwell_full_space_fault_tractions_converge():
-    """Fault-traction states (elastic rate G v, steady state): local frame -0.03433, -0.03459, -0.03465 and
-    -0.05132, -0.05184, -0.05195 at h = 0.2, 0.1, 0.05 (second order); global frame at h = 0.1 -0.03959, -0.05666
-    (14 % and 9 % off)."""
+    """Fault-traction states (elastic rate G v, steady state), read at element centres (fault_states="point", so
+    the test isolates the slip-gradient frame): local frame -0.03433, -0.03459, -0.03465 and -0.05132, -0.05184,
+    -0.05195 at h = 0.2, 0.1, 0.05 (second order); global frame at h = 0.1 -0.03959, -0.05666 (14 % and 9 % off).
+    The default element-mean states (fault_states="mean"): local -0.03493, -0.03478, -0.03470 and -0.05221,
+    -0.05211, -0.05202 (pre-asymptotic, 0.08 % and 0.14 % from the point value at h = 0.05); the means also
+    rescue the global rows on this even mesh (-0.03459, -0.05175 at h = 0.1)."""
     loc = np.array([_ve_crest(h, "local") for h in (0.2, 0.1, 0.05)])
     d = np.abs(np.diff(loc, axis=0))
     assert (d[0] > 3 * d[1]).all()
     assert (np.abs(loc[1] - loc[2]) < 3e-3 * np.abs(loc[2])).all()
     glo = _ve_crest(0.1, "global")
     assert (np.abs(glo - loc[2]) > 8e-2 * np.abs(loc[2])).all()
+    mean = _ve_crest(0.05, "local", "mean")
+    assert (np.abs(mean - loc[2]) < 2e-3 * np.abs(loc[2])).all()
 
 
 # ----------------------------------------------------------------------------
