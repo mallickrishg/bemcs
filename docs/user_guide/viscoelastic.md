@@ -140,7 +140,7 @@ inputs. Driven bodies add one input per driven mode, after the prescribed rows.
 Displacements are `uz`, shape `(len(t), n_obs)`, in antiplane and `(ux, uy)`, shape `(len(t), n_obs, 2)`, in plane
 strain. The total displacement at time $t$ is `elastic_displacement + displacement_change`.
 
-Observation points exactly on an element node return `nan`, as in `evaluate_fields`. Put surface points just
+Observation points exactly on a node of a slip element return `nan`, as in `evaluate_fields`. Put surface points just
 inside the material.
 
 ## Example: postseismic relaxation below a strike-slip fault (antiplane)

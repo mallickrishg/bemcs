@@ -124,7 +124,8 @@ on the sampled side, $\kappa = \mu_{\mathrm{side}}(1/\mu_- - 1/\mu_+)$ (see {doc
 element-mean row is the mean over 8 points along the element, sampled on the same side.
 
 `evaluate_fields` does not move points: an observation point exactly on an element gets the two-sided average of
-any quantity that jumps there. A point exactly on an element node returns `nan`.
+any quantity that jumps there. A point exactly on a node of a slip element (a free-surface node, say) returns `nan`;
+move it just inside the material.
 
 ### Warnings from `solve`
 
