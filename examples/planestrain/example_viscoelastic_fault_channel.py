@@ -312,7 +312,7 @@ plt.show()
 #   restraining bend and is compressed; the falling flank is a releasing bend and is in tension. The pattern is
 #   the elastic one; its size grows as the channel thins.
 # - **Shear traction.** It has the same sign along the whole bend, the sign of the elastic back stress that
-#   resists the slip. For $H \ge 1$ it is largest on the steep flanks, where the material has to turn. In the thin
+#   resists the slip. For $H = 1$ and 2 it is largest on the steep flanks, where the material has to turn. In the thin
 #   channel it is largest at the crest, where the gap to the wall is narrowest.
 # - **The whole-space limit** is the steady flow of an incompressible viscous fluid past the bend. By the
 #   correspondence principle it equals the elastic solution with $\nu = 1/2$ and $\mu V_{pl} t_M$ in place of
@@ -329,8 +329,10 @@ plt.show()
 #   order $\eta V_{pl} L_c / (\pi H L_f)$.)
 # - **Channel length.** For an infinite channel take $L_c \to \infty$. The caps at $|x| = L_c + H$ are far from the
 #   bend compared with its width and with $H$.
-# - **Resolution.** Twenty elements per unit width on the bend. Halving them changes the steady tractions by
-#   0.1 % for $H = 0.4$ and about 1 to 2 % for $H = 1$. Channel elements are at most half the channel thickness.
+# - **Resolution.** Twenty elements per unit width on the bend. The steady tractions converge at second order in
+#   the element length; at this resolution they are within about 0.5 % of the converged values (shear 0.2 to
+#   0.35 %, normal 0.1 to 0.5 %, as a fraction of their largest value on the bend). Channel elements are at most
+#   half the channel thickness.
 #   The closure is three elements; refining it changes nothing (to $10^{-10}$).
 # - **Geometry is fixed.** The model is linear: the bend does not move as slip accumulates. A real bend would be
 #   carried along once the slip is comparable with its width $w$.
