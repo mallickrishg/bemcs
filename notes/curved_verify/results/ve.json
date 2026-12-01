@@ -1,0 +1,278 @@
+{
+ "circle16|global": {
+  "rot_du": 4.4764021026294324e-11,
+  "build_s": 3.8972445838153362,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.023882362524507626,
+  "open_A0": -0.33762061465752047,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle16|auto": {
+  "rot_du": 3.440200317148466e-14,
+  "build_s": 0.07664183294400573,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.025508040277590443,
+  "open_A0": -0.33986370249743547,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle16|local": {
+  "rot_du": 3.440200317148466e-14,
+  "build_s": 0.12530733388848603,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.025508040277590443,
+  "open_A0": -0.33986370249743547,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle_jit16|global": {
+  "rot_du": 0.0002095615785307295,
+  "build_s": 0.07204441702924669,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.03388950491804,
+  "open_A0": -0.3386760533666031,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "circle_jit16|auto": {
+  "rot_du": 4.276715907226525e-14,
+  "build_s": 0.06919304188340902,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.035147347863003206,
+  "open_A0": -0.3409251907538927,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "circle_jit16|local": {
+  "rot_du": 4.276715907226525e-14,
+  "build_s": 0.07121762516908348,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.035147347863003206,
+  "open_A0": -0.3409251907538927,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "circle32|global": {
+  "rot_du": 1.1443532815293093e-11,
+  "build_s": 0.11605491698719561,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.005402137509737151,
+  "open_A0": -0.3344045032020783,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle32|auto": {
+  "rot_du": 2.615628388066338e-13,
+  "build_s": 0.11243254109285772,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.006413148769629585,
+  "open_A0": -0.33494619079208876,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle32|local": {
+  "rot_du": 2.615628388066338e-13,
+  "build_s": 0.11645033396780491,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.006413148769629585,
+  "open_A0": -0.33494619079208876,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle_jit32|global": {
+  "rot_du": 3.9627881651611545e-05,
+  "build_s": 0.11231545801274478,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.007977561994494016,
+  "open_A0": -0.3346113431272849,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "circle_jit32|auto": {
+  "rot_du": 2.9642410679362393e-13,
+  "build_s": 0.15084779099561274,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.008687567275121579,
+  "open_A0": -0.3351581424035845,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "circle_jit32|local": {
+  "rot_du": 2.9642410679362393e-13,
+  "build_s": 0.115374666871503,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.008687567275121579,
+  "open_A0": -0.3351581424035845,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "circle64|global": {
+  "rot_du": 8.377637827789568e-13,
+  "build_s": 0.30570204206742346,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.0010285564569841557,
+  "open_A0": -0.33360107947808476,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle64|auto": {
+  "rot_du": 2.531842193796988e-12,
+  "build_s": 0.31480575003661215,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.001605607190804026,
+  "open_A0": -0.3337353321566215,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle64|local": {
+  "rot_du": 2.531842193796988e-12,
+  "build_s": 0.3875154999550432,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.001605607190804026,
+  "open_A0": -0.3337353321566215,
+  "open_maxre": 0.0,
+  "open_warn": []
+ },
+ "circle_jit64|global": {
+  "rot_du": 3.7853479784256427e-06,
+  "build_s": 0.30592720792628825,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.001634331472529359,
+  "open_A0": -0.33365462513575417,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "circle_jit64|auto": {
+  "rot_du": 6.514290321482387e-13,
+  "build_s": 0.3185688329394907,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.002158937321173063,
+  "open_A0": -0.33379153522964167,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "circle_jit64|local": {
+  "rot_du": 6.514290321482387e-13,
+  "build_s": 0.286951957968995,
+  "warn": [
+   "IrregularCurvedFaultWarning"
+  ],
+  "maxre": 0.0,
+  "minre": -1.0,
+  "open_err": 0.002158937321173063,
+  "open_A0": -0.33379153522964167,
+  "open_maxre": 0.0,
+  "open_warn": [
+   "IrregularCurvedFaultWarning"
+  ]
+ },
+ "ellipse4_16|global": {
+  "rot_du": 4.856713862655957e-05,
+  "build_s": 0.0713524161837995,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0
+ },
+ "ellipse4_16|auto": {
+  "rot_du": 0.00013965737741418062,
+  "build_s": 0.07119749998673797,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0
+ },
+ "ellipse4_16|local": {
+  "rot_du": 4.678657071971434e-14,
+  "build_s": 0.06920462497510016,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0
+ },
+ "square32|global": {
+  "rot_du": 8.745050245558912e-05,
+  "build_s": 0.13936275010928512,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0
+ },
+ "square32|auto": {
+  "rot_du": 8.745050245558912e-05,
+  "build_s": 0.11241266690194607,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0
+ },
+ "square32|local": {
+  "rot_du": 2.622304877969666e-13,
+  "build_s": 0.11623445805162191,
+  "warn": [],
+  "maxre": 0.0,
+  "minre": -1.0
+ }
+}

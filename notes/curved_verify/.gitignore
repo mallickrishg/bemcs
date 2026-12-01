@@ -1,0 +1,3 @@
+logs/
+*.npz
+__pycache__/

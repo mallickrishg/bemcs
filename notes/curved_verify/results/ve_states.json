@@ -1,0 +1,170 @@
+{
+ "point|global": [
+  {
+   "open_elastic": 0.0252894057141268,
+   "open_t1": 0.09528136060907294,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.09493275942278667,
+   "var_normal": 0.05777326103641314,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.017010521912267595,
+   "open_t1": 0.08832791981968363,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.03894829580332822,
+   "var_normal": 0.03713046680217584,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.009647658637572498,
+   "open_t1": 0.08331608948647179,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.01767234452308438,
+   "var_normal": 0.020271992816217707,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.005116828685976849,
+   "open_t1": 0.08040120376077645,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.008452845342581644,
+   "var_normal": 0.010505323259352904,
+   "var_maxre": 0.0,
+   "var_warn": []
+  }
+ ],
+ "point|auto": [
+  {
+   "open_elastic": 0.06315119401150288,
+   "open_t1": 0.10856051024224547,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.03455453748506431,
+   "var_normal": 0.14052193332678448,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.03720095538304474,
+   "open_t1": 0.0956749017954871,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.008340513229489078,
+   "var_normal": 0.07817657837929405,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.02009448342920478,
+   "open_t1": 0.08718067162559481,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.002046616633680257,
+   "var_normal": 0.04116150054914907,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.010433955991009658,
+   "open_t1": 0.08238373021610337,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.0005068328966783546,
+   "var_normal": 0.021114869051938323,
+   "var_maxre": 0.0,
+   "var_warn": []
+  }
+ ],
+ "mean|global": [
+  {
+   "open_elastic": 0.0017488804241138078,
+   "open_t1": 0.07792510601866043,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.03628917936590323,
+   "var_normal": 0.04887753125404367,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.00022435538839288283,
+   "open_t1": 0.07719090312897303,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.009243282124603834,
+   "var_normal": 0.013298907476899746,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 3.023103085231238e-05,
+   "open_t1": 0.07714451034449257,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.0023503466522319205,
+   "var_normal": 0.0034661583190624175,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 4.84077637408209e-06,
+   "open_t1": 0.07716565828079763,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.0005938073176367745,
+   "var_normal": 0.0008865350946156493,
+   "var_maxre": 0.0,
+   "var_warn": []
+  }
+ ],
+ "mean|auto": [
+  {
+   "open_elastic": 0.00478901812184046,
+   "open_t1": 0.07482475075727296,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.028038184774812992,
+   "var_normal": 0.04289393056109256,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.0013847993417692162,
+   "open_t1": 0.07651511883042034,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.006800821212846743,
+   "var_normal": 0.010656988168940864,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 0.00036908770846394434,
+   "open_t1": 0.0770194714241797,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.0016577003838971513,
+   "var_normal": 0.0026480013126887443,
+   "var_maxre": 0.0,
+   "var_warn": []
+  },
+  {
+   "open_elastic": 9.418119812748538e-05,
+   "open_t1": 0.07715597653737816,
+   "open_maxre": 0.0,
+   "open_warn": [],
+   "var_shear": 0.00040824668106720477,
+   "var_normal": 0.0006616156957150835,
+   "var_maxre": 0.0,
+   "var_warn": []
+  }
+ ]
+}

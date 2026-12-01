@@ -1,0 +1,770 @@
+{
+ "sq_diag|rigid|even|global": {
+  "err": [
+   2.2453589380041903,
+   2.0200168833618295,
+   2.1246393411871463,
+   2.124545960148698
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|rigid|even|local": {
+  "err": [
+   1.0885052483290302e-12,
+   7.32773617667081e-12,
+   4.3056149137154996e-11,
+   2.963451986626164e-10
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|rigid|even|auto": {
+  "err": [
+   0.30701968655671924,
+   0.306999991295327,
+   0.3069949289208233,
+   0.3069892931889338
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|rigid|jitter|global": {
+  "err": [
+   5.76470839921995,
+   2.0094534549422343,
+   1.5150335917785993,
+   3.7052319002856575
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|rigid|jitter|local": {
+  "err": [
+   1.5644611287100079e-12,
+   9.174524519123319e-12,
+   7.813165489298021e-11,
+   7.719999323147578e-10
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|rigid|jitter|auto": {
+  "err": [
+   0.3872472316881237,
+   0.3144814976093118,
+   0.32011302123112206,
+   0.380991662890185
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|nonrigid|even|global": {
+  "err": [
+   0.04042082294877729,
+   0.013544635180803143,
+   0.0019817102468406575,
+   0.00031964497678077476
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|nonrigid|even|local": {
+  "err": [
+   0.047704881203917825,
+   0.013688283229656498,
+   0.0018754361483680562,
+   0.00035069567547485405
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|nonrigid|even|auto": {
+  "err": [
+   0.04119093877054552,
+   0.013736070111886689,
+   0.0019722054170099334,
+   0.0003265611530892822
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|nonrigid|jitter|global": {
+  "err": [
+   0.08886317501670671,
+   0.017751184675011814,
+   0.0033785760063719163,
+   0.0006538405846612468
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|nonrigid|jitter|local": {
+  "err": [
+   0.11440971597364169,
+   0.027472886877588282,
+   0.003484520567389624,
+   0.0004243891378173013
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_diag|nonrigid|jitter|auto": {
+  "err": [
+   0.11446749598742437,
+   0.02747506839918642,
+   0.0033819498902892303,
+   0.0004056527805712354
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|rigid|even|global": {
+  "err": [
+   0.3077790478726767,
+   0.30709453404709564,
+   0.30700737376848547,
+   0.3069933180730331
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|rigid|even|local": {
+  "err": [
+   1.1488582664852062e-12,
+   7.568669422236801e-12,
+   5.335560534179517e-11,
+   3.170212548616911e-10
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|rigid|even|auto": {
+  "err": [
+   0.3071615730360654,
+   0.3070202253117492,
+   0.3069975739281197,
+   0.30698963014975644
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|rigid|jitter|global": {
+  "err": [
+   0.4336459104545824,
+   0.39074322958372165,
+   0.4062259129937217,
+   0.46721729600826895
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|rigid|jitter|local": {
+  "err": [
+   1.981865588534384e-12,
+   1.0630489006375499e-11,
+   7.578563803957867e-11,
+   6.341086445169159e-10
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|rigid|jitter|auto": {
+  "err": [
+   0.43540120938495014,
+   0.3907047832544364,
+   0.4062260206034176,
+   0.46722260279922995
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|nonrigid|even|global": {
+  "err": [
+   0.058412631951981736,
+   0.014593221465613758,
+   0.0026883511455125225,
+   0.000573999396342743
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|nonrigid|even|local": {
+  "err": [
+   0.14769436374257214,
+   0.046516352228609836,
+   0.01002256170273557,
+   0.002146145071242161
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|nonrigid|even|auto": {
+  "err": [
+   0.1475060062358273,
+   0.04651693370160937,
+   0.010023494074395416,
+   0.002146432225095781
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|nonrigid|jitter|global": {
+  "err": [
+   0.06672413998420679,
+   0.015315345019311989,
+   0.002502961189801897,
+   0.0007260239186706688
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|nonrigid|jitter|local": {
+  "err": [
+   0.12243757968058866,
+   0.051684917577275905,
+   0.006123562329694972,
+   0.0017237989535884516
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "sq_mid|nonrigid|jitter|auto": {
+  "err": [
+   0.12237346968239933,
+   0.05171875786444957,
+   0.006135451341748623,
+   0.0017266733515966652
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "circ_diam|rigid|even|global": {
+  "err": [
+   0.3261450906267451,
+   0.23005285567349293,
+   0.1879446443047375,
+   0.16997868577730946
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "circ_diam|rigid|even|local": {
+  "err": [
+   7.734051959041242e-13,
+   3.3881954735601793e-12,
+   1.714301571862045e-11,
+   1.446777553084691e-10
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "circ_diam|rigid|even|auto": {
+  "err": [
+   7.734051959041242e-13,
+   3.3881954735601793e-12,
+   1.714301571862045e-11,
+   1.446777553084691e-10
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "circ_diam|rigid|jitter|global": {
+  "err": [
+   0.36434565477694214,
+   0.29055010067012865,
+   0.3348319062438148,
+   0.14562833237363187
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "circ_diam|rigid|jitter|local": {
+  "err": [
+   9.973207484612305e-13,
+   5.509246181340786e-12,
+   3.147627379958858e-11,
+   1.8920726839249447e-10
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "circ_diam|rigid|jitter|auto": {
+  "err": [
+   9.973207484612305e-13,
+   5.509246181340786e-12,
+   3.147627379958858e-11,
+   1.8920726839249447e-10
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "circ_diam|nonrigid|even|global": {
+  "err": [
+   0.032189081769125334,
+   0.005268560907981578,
+   0.0009888266671518508,
+   0.00022968936591899445
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "circ_diam|nonrigid|even|local": {
+  "err": [
+   0.09226868176597969,
+   0.027019503679507017,
+   0.005614923872588194,
+   0.0012086550366773436
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "circ_diam|nonrigid|even|auto": {
+  "err": [
+   0.09226868176597969,
+   0.027019503679507017,
+   0.005614923872588194,
+   0.0012086550366773436
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "circ_diam|nonrigid|jitter|global": {
+  "err": [
+   0.03379494336817049,
+   0.008492239478688275,
+   0.001889740103009408,
+   0.00031013992933056505
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "circ_diam|nonrigid|jitter|local": {
+  "err": [
+   0.09191434207488249,
+   0.029206350026094917,
+   0.005166785560459188,
+   0.0013632403925607826
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "circ_diam|nonrigid|jitter|auto": {
+  "err": [
+   0.09191434207488249,
+   0.029206350026094917,
+   0.005166785560459188,
+   0.0013632403925607826
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "lens_mid|rigid|even|global": {
+  "err": [
+   1.3366026044562258,
+   1.221938368705468,
+   1.1345484934353005,
+   1.0804077260445697
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "lens_mid|rigid|even|local": {
+  "err": [
+   4.728034271306265e-13,
+   1.2501194732555747e-12,
+   5.998235828611673e-12,
+   3.933767344270935e-11
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "lens_mid|rigid|even|auto": {
+  "err": [
+   4.728034271306265e-13,
+   1.2501194732555747e-12,
+   5.998235828611673e-12,
+   3.933767344270935e-11
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "lens_mid|rigid|jitter|global": {
+  "err": [
+   1.7624237076017444,
+   1.2500581995779376,
+   1.2154284525321633,
+   1.228594411087679
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "lens_mid|rigid|jitter|local": {
+  "err": [
+   3.115114244301616e-13,
+   1.5823737152908411e-12,
+   6.8847009070167995e-12,
+   5.357912814660331e-11
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "lens_mid|rigid|jitter|auto": {
+  "err": [
+   3.115114244301616e-13,
+   1.5823737152908411e-12,
+   6.8847009070167995e-12,
+   5.357912814660331e-11
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "lens_mid|nonrigid|even|global": {
+  "err": [
+   0.060926349080343715,
+   0.014552194792544808,
+   0.0035686421523562343,
+   0.0008838505628996344
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "lens_mid|nonrigid|even|local": {
+  "err": [
+   0.10303112268568433,
+   0.022930880559047056,
+   0.005261128546191324,
+   0.0012704460272262568
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "lens_mid|nonrigid|even|auto": {
+  "err": [
+   0.10303112268568433,
+   0.022930880559047056,
+   0.005261128546191324,
+   0.0012704460272262568
+  ],
+  "warn": [
+   [],
+   [],
+   [],
+   []
+  ]
+ },
+ "lens_mid|nonrigid|jitter|global": {
+  "err": [
+   0.07556749768958781,
+   0.0158729986198655,
+   0.003939968093946329,
+   0.0011679784478933798
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "lens_mid|nonrigid|jitter|local": {
+  "err": [
+   0.10957208348057952,
+   0.03317961111231081,
+   0.005833284870013595,
+   0.001416855017653666
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ },
+ "lens_mid|nonrigid|jitter|auto": {
+  "err": [
+   0.10957208348057952,
+   0.03317961111231081,
+   0.005833284870013595,
+   0.001416855017653666
+  ],
+  "warn": [
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ],
+   [
+    "IrregularCurvedFaultWarning"
+   ]
+  ]
+ }
+}
