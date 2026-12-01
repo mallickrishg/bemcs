@@ -34,7 +34,10 @@ elements.
 - **Triple junctions:** slip is conserved (the slip vector entering the junction equals the sum leaving it) and the
   slip gradients satisfy compatibility conditions. Where three prescribed-slip branches meet, the conditions are
   that no branch stretches at the junction and the rotation jumps close, so blocks rotating rigidly are represented
-  exactly. Other junctions, such as a fault meeting a free surface, keep the former Jacobian form.
+  exactly. Where two of the branches are collinear (a splay off a straight fault), the stress may also jump along
+  the straight fault at the junction. That condition is then replaced, blending continuously over the last 10°
+  of the angle, by equal curvature of the tangential slip on the two collinear elements. Other junctions, such as a
+  fault meeting a free surface, keep the former Jacobian form.
 
 ## General and reduced forms (slip)
 

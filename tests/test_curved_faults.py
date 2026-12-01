@@ -644,3 +644,150 @@ def test_a_curve_joining_a_straight_run_does_not_warn():
         bemcs.solve(mesh(False), geometry="planestrain", nu=NU)
     with pytest.warns(bemcs.IrregularCurvedFaultWarning):
         bemcs.solve(mesh(True), geometry="planestrain", nu=NU)
+
+
+# ----------------------------------------------------------------------------
+# collinear junctions: a splay off a straight fault (notes/curved_faults_theory.md C.8)
+# ----------------------------------------------------------------------------
+
+
+def _splay_disk(m, bow=0.0, uneven=False, seed=5):
+    """Unit disk cut by a main fault from (-1, 0) to (1, 0) (straight, or bowed y = bow (1 - x^2)) and a splay from
+    its midpoint J straight down to (0, -1); 2m elements per fault, 4m per half circle. Junctions: J (main pair
+    collinear or nearly so, plus the splay) and three on the circle (circle pair nearly collinear). Blocks U (top),
+    L1 (bottom left), L2 (bottom right) rotate rigidly (OMEGA), outside fixed: prescribed slip = the jumps, exact
+    stress zero."""
+    rng = np.random.default_rng(seed)
+
+    def split(k):
+        w = rng.uniform(1, 3, k) if uneven else np.ones(k)
+        return np.r_[0, np.cumsum(w)] / w.sum()
+    x = -1 + 2 * split(2 * m)
+    x[m] = 0.0 if not uneven else x[m]
+    main = np.c_[x, bow * (1 - x**2)]
+    J = main[m].copy()
+    r = split(m)
+    splay = J + np.outer(r, np.r_[0.0, -1.0] - J)
+    up = np.pi - np.pi * split(4 * m)  # clockwise over the top: (-1, 0) -> (1, 0)
+    lo = -np.pi * split(4 * m)  # clockwise underneath: (1, 0) -> (-1, 0) through (0, -1)
+    upper, lower = np.c_[np.cos(up), np.sin(up)], np.c_[np.cos(lo), np.sin(lo)]
+    upper[0], upper[-1], lower[0], lower[-1] = main[0], main[-1], main[-1], main[0]
+    k_bottom = np.argmin(np.hypot(lower[:, 0], lower[:, 1] + 1))
+    lower[k_bottom] = splay[-1] = (0.0, -1.0)
+    polylines = [main[: m + 1], main[m:], splay, upper, lower]
+    E = np.vstack([np.c_[P[:-1], P[1:]] for P in polylines])
+    E[np.abs(E) < 1e-15] = 0.0
+    els = bemcs.initialize_els()
+    els.x1, els.y1, els.x2, els.y2 = E[:, 0], E[:, 1], E[:, 2], E[:, 3]
+    bemcs.standardize_els_geometry(els, reorder=False)
+    from matplotlib.path import Path
+    blocks = [Path(np.r_[main, upper[::-1][1:]]),  # U
+              Path(np.r_[main[: m + 1], splay[1:], lower[k_bottom:][1:]]),  # L1
+              Path(np.r_[main[m:], lower[1:k_bottom + 1], splay[::-1][1:]])]  # L2
+
+    def u(p, side):
+        for b, path in enumerate(blocks):
+            if path.contains_point(side):
+                return OMEGA[b] * np.r_[-p[1], p[0]]
+        return np.zeros(2)
+    n = len(els.x1)
+    val = np.zeros((n, 2))
+    for e in range(n):
+        c = np.r_[els.x_centers[e], els.y_centers[e]]
+        nv, tv = np.r_[els.x_normals[e], els.y_normals[e]], np.r_[els.x_shears[e], els.y_shears[e]]
+        s = u(c, c + 1e-7 * nv) - u(c, c - 1e-7 * nv)
+        val[e] = s @ tv, s @ nv
+    return els, val
+
+
+@pytest.mark.parametrize("bow, uneven", [(0.0, False), (0.15, False), (0.15, True)])
+@pytest.mark.parametrize("basis", ["quadratic", "hat"])
+def test_rigid_blocks_at_collinear_junctions(bow, uneven, basis):
+    """Rigid blocks across a splay off a straight (or bowed) fault in a disk: every junction is collinear or nearly
+    so, and the rows (strong stretch rows, the not-a-knot blend, rotation) keep rigid blocks exact: round-off."""
+    els, val = _splay_disk(6, bow, uneven)
+    n = len(els.x1)
+    mesh = bemcs.Mesh(els, bc_type=np.full((n, 2), "s"), bc_value=val, mu_minus=1.0, mu_plus=1.0,
+                      basis={"slip": basis})
+    x = _quiet(bemcs.solve, mesh, geometry="planestrain", nu=NU)
+    P = np.array([[0.0, 0.3], [-0.3, -0.3], [0.3, -0.3], [0.02, 0.0], [0.0, -0.95], [0.97, 0.02], [0.0, 1.3]])
+    f = bemcs.evaluate_fields(mesh, x, P[:, 0], P[:, 1], geometry="planestrain", nu=NU)
+    assert np.sqrt(f["sxx"]**2 + f["syy"]**2 + 2 * f["sxy"]**2).max() < 1e-9
+
+
+def test_rigid_blocks_at_collinear_junctions_in_a_maxwell_full_space_do_not_relax():
+    els, val = _splay_disk(6, 0.15)
+    n = len(els.x1)
+    mesh = bemcs.Mesh(els, bc_type=np.full((n, 2), "s"), bc_value=val, mu_minus=1.0, mu_plus=1.0, basis={"slip": "hat"},
+                      rheology={"eta_minus": np.ones(n), "eta_plus": np.ones(n)})
+    ve = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="planestrain", nu=NU)
+    y0 = ve.initial_state()
+    du = ve.displacement_change(y0, [1.0, 10.0], np.array([0.0, 0.3, -0.3]), np.array([0.3, -0.3, -0.3]))
+    assert np.abs(y0[ve.fault]).max() < 1e-9 and np.abs(du).max() < 1e-9
+
+
+def _splay_problem(n, basis, bow=0.0, delta=0.0, uneven=False, beta=np.radians(-60)):
+    """Main fault (-1, 0) -> (1, 0) through J = 0 (bowed, or kinked at J by delta), S_t = cos^2(pi s/2)(1 + s/2): a
+    non-zero along-fault gradient at J, which needs the along-fault stress jump s (the collinear free mode); splay
+    from J at angle beta, length 1, S_t = 0.7 sin^2(pi r), zero value and gradient at J. Returns the network mesh and
+    the two meshes whose sum is the same continuum problem (main alone, splay alone)."""
+    def pts(k, seed):
+        w = np.random.default_rng(seed).uniform(1, 2, k) if uneven else np.ones(k)
+        return np.r_[0, np.cumsum(w)] / w.sum()
+    s = np.r_[-pts(n, 1)[::-1], pts(n, 2)[1:]]
+    PM = np.c_[s, bow * (1 - s**2) - bow]
+    L = s < 0
+    c, sn = np.cos(delta), np.sin(delta)
+    PM[L] = np.c_[c * PM[L, 0] - sn * PM[L, 1], sn * PM[L, 0] + c * PM[L, 1]]
+    r = pts(n, 3)
+    PS = np.outer(r, [np.cos(beta), np.sin(beta)])
+    PS[0] = 0.0
+    sm, rs = 0.5 * (s[:-1] + s[1:]), 0.5 * (r[:-1] + r[1:])
+    vm = np.c_[np.cos(np.pi * sm / 2) ** 2 * (1 + 0.5 * sm), 0 * sm]
+    vs = np.c_[0.7 * np.sin(np.pi * rs) ** 2, 0 * rs]
+
+    def mesh(P_list, v):
+        E = np.vstack([np.c_[P[:-1], P[1:]] for P in P_list])
+        els = bemcs.initialize_els()
+        els.x1, els.y1, els.x2, els.y2 = E[:, 0], E[:, 1], E[:, 2], E[:, 3]
+        bemcs.standardize_els_geometry(els, reorder=False)
+        return bemcs.Mesh(els, bc_type=np.full((len(v), 2), "s"), bc_value=v, mu_minus=1.0, mu_plus=1.0,
+                          basis={"slip": basis})
+    return mesh([PM, PS], np.r_[vm, vs]), mesh([PM], vm), mesh([PS], vs)
+
+
+_SPLAY_P = np.r_[[[0.15 * np.cos(a), 0.15 * np.sin(a)] for a in np.radians([20, 70, 110, 160, 200, 230, 330])],
+                 [[0.4 * np.cos(a), 0.4 * np.sin(a)] for a in np.radians([20, 70, 110, 160, 200, 230, 330])]]
+
+
+def _stress(mesh, P=_SPLAY_P):
+    x = _quiet(bemcs.solve, mesh, geometry="planestrain", nu=NU)
+    f = bemcs.evaluate_fields(mesh, x, P[:, 0], P[:, 1], geometry="planestrain", nu=NU)
+    return np.c_[f["sxx"], f["syy"], f["sxy"]]
+
+
+@pytest.mark.parametrize("basis", ["quadratic", "hat"])
+def test_splay_needing_an_along_fault_stress_jump_matches_superposition(basis):
+    """Collinear junction with the free mode: the network equals main-alone + splay-alone (an exact continuum
+    identity). Max stress error near J relative to the n = 96 superposition, n = 8 / 16 / 32 elements per unit
+    length: 5.4e-3 / 2.2e-4 / 8.5e-6, tracking the superposition's own 3.7e-3 / 4.8e-5 / 1.6e-6. The rows of
+    25de1bf (no stretch on any branch) gave 5.2e-2 / 8.0e-3 / 1.1e-3."""
+    _, m1, m2 = _splay_problem(64, basis)
+    ref = _stress(m1) + _stress(m2)
+    e = [np.abs(_stress(_splay_problem(n, basis)[0]) - ref).max() / np.abs(ref).max() for n in (8, 16)]
+    assert e[1] < 1e-3 and e[0] > 10 * e[1]
+
+
+def test_splay_angle_sweep_is_continuous():
+    """The main fault kinked at J by delta: the stress near J varies smoothly through the blend (w = delta / 10 deg),
+    with no jump at the threshold, and the network stays near the superposition for every delta."""
+    vals, errs = [], []
+    for d in (14.0, 10.5, 10.0, 9.5, 6.0, 3.0, 1.0, 0.0):
+        net, m1, m2 = _splay_problem(16, "quadratic", delta=np.radians(d))
+        s = _stress(net)
+        vals.append(s[0, 2])
+        ref = _stress(m1) + _stress(m2)
+        errs.append(np.abs(s - ref).max() / np.abs(ref).max())
+    jumps = np.abs(np.diff(vals))
+    assert jumps[1] < 0.02 and jumps[2] < 0.02  # 10.5 -> 10 -> 9.5 deg: no step at the threshold
+    assert max(errs) < 2e-2 and errs[-1] < 1e-3

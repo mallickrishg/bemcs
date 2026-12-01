@@ -18,7 +18,8 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
   growing modes on flagged coarse half-space meshes; the lid tank's zero eigenvalue (2e-9, watch); residual R1
   (nu = 0, 1000:1).
 - **Curved faults (branch `curved-fault-shear`, 2026-12-01, not merged):** open from it: a consistent gradient condition at real
-  corners; junctions with solved slip and exactly collinear junctions; the smooth O(h^2) term behind `chord_slip`
+  corners and corner rows for prescribed slip (a rigidly rotating square block fails at its global-row corners);
+  junctions with solved slip; the smooth O(h^2) term behind `chord_slip`
   (C.6, C.7 of `curved_faults_theory.md`).
 - **Later / low priority:** far-field quadrature for r/a > 100 (T2); Green's functions with non-zero boundary
   values; spatially varying nu; triangle force sources (tests, numba); GitHub wiki tutorials (superseded by the docs
@@ -72,6 +73,16 @@ meshes, before and after (C.7 table). Use plain values on smooth meshes, `chord_
 | Fault meeting a free surface; random crossing cracks (solved slip; rows unchanged) | | identical to 3e-15 |
 | Three rigid blocks in a Maxwell full space: fault-traction states / relaxation | 0.23-0.43 / 1.7e-3 | 1e-12 / 5e-13 |
 | Condition number, quadratic m = 16 straight / curved; hats | 3.0e3 / 9.3e2; 5.0 / 2.0 | 2.1e3 / 1.4e3; 2.8 / 2.4 |
+
+**Collinear junctions (a splay off a straight fault; C.8).** Before = 4bf030f (Jacobian rows) and 25de1bf (strict rotation rows); after = the not-a-knot blend.
+
+| Case | 4bf030f | 25de1bf | After |
+|---|---|---|---|
+| Rigid blocks across a splay in a disk (exact 0), m = 3 / 6 / 12, straight / bowed / uneven, both bases | 0.75 / 0.37 / 0.40 | round-off | round-off |
+| Splay needing the along-fault stress jump, vs superposition (own error 3.7e-3 / 4.8e-5 / 1.6e-6), n = 8 / 16 / 32 | 1.7e-3 / 4.7e-5 / 2.6e-6 | 5.2e-2 / 8.0e-3 / 1.1e-3 | 5.4e-3 / 2.2e-4 / 8.5e-6 |
+| Same, bowed main / uneven elements, n = 32 | 9.3e-5 / 1.3e-5 | 1.1e-3 / 8.9e-4 | 9.2e-5 / 1.2e-5 |
+| Angle sweep 20 -> 0 deg, n = 32 | | | 4.6e-3 -> 8.5e-6, smooth through the 10 deg blend |
+| Rigid blocks across a splay, Maxwell full space | | | 1e-12, no relaxation |
 
 **Before / after table (quadratic-forces at 6f94b52; "before" = trapezoids on main 0ee4a24, BASELINE.md).** All
 reproduced by the verifier session on clean snapshots. Full suite 904 passed / 0 failed; all 12 examples run.

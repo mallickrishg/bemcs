@@ -115,9 +115,9 @@ exactly the pre-2026-12 behaviour; the option is on `Mesh`, `continuity_rows`, `
 
 - **Triple junctions with solved slip** (a fault meeting a free surface) keep the Jacobian rows; the rotation
   argument of C.8 assumes one material on all sides, which a free surface (void outside) is not.
-- **Exactly collinear junctions** (a branch off a straight fault, sharing a node): C.8's rows are still rigid-exact
-  but also forbid an along-fault stretch jump at the node, which a regular field may have there (one extra freedom;
-  four rows are needed to close the system, so one assumption is unavoidable).
+- **Collinear junctions**: resolved by the not-a-knot blend (C.8). The 4th row is a higher-order assumption, as
+  it must be. A splay needing both the stretch jump and a second-derivative jump along the main fault at the node
+  would be first order there; not measured.
 - **The scheme's smooth O(h^2) term** that makes plain values beat consistent ones on smooth meshes (C.7).
 - **Real kinks**: neither frame is consistent at a corner (C.4). A condition that reads $\nabla\mathbf u$ from each
   side (one-sided, "not-a-knot") might be, but is not derived. Graded meshes remain the remedy.
@@ -265,6 +265,70 @@ Conditioning (condition number of the solve matrix, m = 4 / 8 / 16, former | rot
 | curved | 2.5e2 / 4.8e2 / 9.3e2 \| 3.2e2 / 6.9e2 / 1.4e3 | 2.0 \| 2.3 |
 
 The same order and the same linear growth with m: the rows stay well posed.
+
+### Collinear and nearly collinear junctions (a splay off a straight fault)
+
+The derivation above used three non-collinear branches. The general form of the first-order conditions keeps
+the stretch part as a tensor: with $x_i = g_i\cdot\hat{\mathbf t}_i$ (no material constant, since
+$x_i = s_i(1-\nu)/2\mu$),
+
+$$\sum_i \pm\, x_i\,\hat{\mathbf t}_i\otimes\hat{\mathbf t}_i = 0 \quad (3\ \text{rows}), \qquad
+\sum_i \pm\, g_i\cdot\hat{\mathbf n}_i = 0 \quad (1\ \text{row}).$$
+
+For non-collinear branches the three tensors are independent and the stretch rows say $x_i = 0$. When two branches
+are collinear (a main fault through the junction and a splay) the two tensors coincide and the stretch block has
+rank 2. Its null direction is an along-fault stress jump $s$ across the main fault, equal on both of its halves.
+This is a real freedom of a regular field: the two blocks beside the splay share a stress (the splay carries no
+jump), and the block across the main fault may differ from them by $s\,\hat{\mathbf t}\otimes\hat{\mathbf t}$. The
+remaining first-order conditions are the splay's $x_3 = 0$, stretch continuity along the main fault, and the
+rotation sum: three rows. The fourth row cannot come from first order. Every alternative tried (nodal at the
+junction) removes either a rigid block rotation or $s$. It is taken from second order: the not-a-knot condition,
+equal second derivative $d^2S_t/ds^2$ of the tangential slip on the two collinear elements (times their mean length).
+It holds for rigid blocks and for the $s$-mode (both linear in slip), and on smooth data it errs only at
+$O(h^2)$ in slip.
+
+Continuity in the angle: the 3-by-3 stretch matrix is split by SVD. The two strong directions are always kept, and
+the weak one is blended with the not-a-knot row by $w = \min(1, \text{deviation}/10°)$, with the deviation taken
+for the most nearly collinear pair. A plain sum $w\,a + (1-w)\,b$ of two rows vanishes, at some $w$, on any mode where
+they have opposite signs; that was measured, a singular system near 6°. So both rows are scaled to +1 on the
+junction's own free mode: the three junction elements, their far ends clamped, every other junction row imposed,
+which leaves exactly one mode. At $w = 1$ the row space is the strict rows of the non-collinear case, so generic
+junctions are unchanged.
+
+Slip hats: a one-ring hat that touches one element of the pair cannot see the other, but the not-a-knot row reads
+whole elements. Such a hat's support is extended by the missing junction elements, with zero slip at the added pair
+element's centre to keep the system square. Pinning the splay element instead makes it vanish and its stretch row
+trivial, which gives a singular hat. With this, hats again span exactly the null space of the rows, and the reduced
+and general solves agree (`tests/test_one_ring_hats.py`).
+
+**Measured.**
+
+- Rigid blocks across a splay in a disk, with the main fault straight or bowed and elements even or uneven:
+  - 4bf030f (Jacobian rows): 0.75 / 0.37 / 0.40 at m = 3 / 6 / 12, no convergence;
+  - 25de1bf and now: round-off.
+- The $s$-mode: main fault with $S_t = \cos^2(\pi x/2)(1 + x/2)$, a non-zero gradient at J; splay with a slip that
+  vanishes with its gradient at J. The continuum solution is exactly main-alone plus splay-alone. Max stress error
+  near J against that superposition at n = 96, n = 8 / 16 / 32 elements per unit length:
+
+| case | superposition itself | 4bf030f | 25de1bf | now |
+|---|---|---|---|---|
+| straight | 3.7e-3 / 4.8e-5 / 1.6e-6 | 1.7e-3 / 4.7e-5 / 2.6e-6 | 5.2e-2 / 8.0e-3 / 1.1e-3 | 5.4e-3 / 2.2e-4 / 8.5e-6 |
+| bowed main | 3.4e-3 / 4.3e-4 / 9.5e-5 | 2.1e-3 / 4.3e-4 / 9.3e-5 | 4.8e-2 / 7.5e-3 / 1.1e-3 | 1.3e-2 / 1.0e-3 / 9.2e-5 |
+| uneven elements | 4.2e-3 / 3.3e-4 / 1.2e-5 | 4.1e-3 / 3.2e-4 / 1.3e-5 | 4.9e-2 / 5.0e-3 / 8.9e-4 | 7.8e-3 / 3.1e-4 / 1.2e-5 |
+
+Hat and quadratic bases are identical. The old Jacobian rows happen to be exact for this data: the splay has zero
+gradient at J, and the main fault is C1 there. They fail the rigid blocks, though. 25de1bf passed the rigid blocks
+and broke this. Only the new rows do both.
+
+- Angle sweep, main fault kinked at J by $\delta$, n = 32: network error vs superposition
+  - $\delta$ = 20 / 12 / 10.5 / 10 / 9.5 / 8 / 5 / 2 / 1 / 0.5 / 0°;
+  - network: 4.6e-3 / 1.8e-3 / 1.6e-3 / 1.5e-3 / 1.4e-3 / 1.3e-3 / 1.1e-3 / 5.3e-4 / 2.9e-4 / 1.5e-4 / 8.5e-6;
+  - superposition's own error: 3.1e-3 ... 1.6e-6.
+  - The probe stress varies smoothly through the threshold (no step at 10°). Before the mode scaling the error
+    peaked at 4.0e-1 (n = 8) near 6°, with the condition number up 5x.
+- Unchanged: every earlier validation (0.0 relative change), and the fault-meets-free-surface and crossing-crack
+  solutions (3e-15 against the base commit).
+- VE: rigid blocks across the splay in a Maxwell full space do not relax (1e-12).
 
 ## C.9 Tests and measurements
 

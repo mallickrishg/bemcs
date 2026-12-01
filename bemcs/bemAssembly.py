@@ -1579,17 +1579,32 @@ def one_ring_support(els, e, at_point=None):
     return [start[0], e, end[0]] + start[1:] + end[1:]
 
 
-def _ring_hat(els, support, e, geometry, gradient_frame=None, global_points=None):
+def _ring_hat(els, support, e, geometry, gradient_frame=None, global_points=None, blended=()):
     """Hat of element e on `support` (element indices): unit slip at e's centre, the
     `continuity_rows` of the sub-mesh (overlaps, triple junctions; slip and gradient zero
-    at open nodes). (len(support), 3, pe, pe) element coefficients."""
+    at open nodes). (len(support), 3, pe, pe) element coefficients.
+
+    `blended` (`_blended_junctions`): a support that holds one element of a near-collinear junction pair but not
+    the whole junction is extended by the missing junction elements (the not-a-knot row reads whole elements),
+    with zero slip at the added pair element's centre to keep the system square. Returns (support, coefficients) then."""
     pe = 1 if geometry == "antiplane" else 2
+    support = list(support)
+    zero_at = []
+    for i, j, k in blended:
+        S = set(support)
+        if (i in S or j in S) and not {i, j, k} <= S:
+            added = sorted({i, j, k} - S)
+            support += added
+            # pin the added partner of the pair (zero slip at its centre): pinning the third branch instead would
+            # make it vanish and its stretch row trivial (a singular hat)
+            zero_at += [q for q in added if q in (i, j) and q != e]
     sub = _subset_els(els, support)
-    le = list(support).index(e)
+    le = support.index(e)
     A_sub, _ = continuity_rows(sub, kind="slip", geometry=geometry, gradient_frame=gradient_frame,
                                global_points=global_points)
     m_local, _ = slip_node_matrices(sub, geometry=geometry, reference="local")
-    M = np.vstack((m_local[pe * (3 * le + 1) : pe * (3 * le + 1) + pe], A_sub))
+    M = np.vstack([m_local[pe * (3 * le + 1) : pe * (3 * le + 1) + pe], A_sub]
+                  + [m_local[pe * (3 * support.index(k) + 1) : pe * (3 * support.index(k) + 1) + pe] for k in zero_at])
     n_unknowns = 3 * pe * len(support)
     if M.shape != (n_unknowns, n_unknowns):
         raise ValueError(
@@ -1598,7 +1613,8 @@ def _ring_hat(els, support, e, geometry, gradient_frame=None, global_points=None
         )
     rhs = np.zeros((n_unknowns, pe))
     rhs[:pe, :] = np.eye(pe)
-    return np.linalg.solve(M, rhs).reshape(len(support), 3, pe, pe)
+    coefs = np.linalg.solve(M, rhs).reshape(len(support), 3, pe, pe)
+    return (support, coefs) if blended else coefs
 
 
 def one_ring_hat_coefficients(els, *, geometry, gradient_frame=None, global_points=None):
@@ -1621,10 +1637,14 @@ def one_ring_hat_coefficients(els, *, geometry, gradient_frame=None, global_poin
     at_point = _nodes_to_elements(els)
     if _check_gradient_frame(gradient_frame) == "auto" and global_points is None:
         global_points = slip_gradient_corners(els)  # of the whole mesh: the sub-meshes below cannot see them
+    blended = _blended_junctions(els, gradient_frame, global_points) if pe == 2 else []
     T = np.zeros((n_els * 3, pe, len(centres), pe))
     for p, e in enumerate(centres):
         support = sorted(one_ring_support(els, e, at_point))
-        coefs = _ring_hat(els, support, e, geometry, gradient_frame, global_points)
+        if blended:
+            support, coefs = _ring_hat(els, support, e, geometry, gradient_frame, global_points, blended)
+        else:
+            coefs = _ring_hat(els, support, e, geometry, gradient_frame, global_points)
         for k, g in enumerate(support):
             T[3 * g : 3 * g + 3, :, p, :] = coefs[k]
     return T[:, 0, :, 0] if geometry == "antiplane" else T
@@ -2306,7 +2326,96 @@ def force_node_matrix(els, *, geometry, reference="global"):
     return _node_matrix(els, lambda e: _FORCE_AT_NODES, geometry, reference)
 
 
-def continuity_rows(els, *, kind, geometry, gradient_frame=None, global_points=None):
+COLLINEAR_ANGLE = np.deg2rad(10.0)  # junction rows: below this deviation from straight, a pair of branches blends in
+# the not-a-knot row (notes/curved_faults_theory.md C.8)
+
+
+def _junction_pair(els, nodes):
+    """The most nearly collinear pair (i, j) of a junction's three elements (indices into `nodes`) and the weight
+    w = min(1, deviation from straight / COLLINEAR_ANGLE) of the strict stretch row against the not-a-knot row."""
+    t = np.array([[els.x_shears[n // 3], els.y_shears[n // 3]] for n in nodes])
+    i, j = max(((0, 1), (0, 2), (1, 2)), key=lambda p: abs(t[p[0]] @ t[p[1]]))
+    dev = np.arccos(min(1.0, abs(float(t[i] @ t[j]))))  # 0 when collinear
+    return i, j, min(1.0, dev / COLLINEAR_ANGLE)
+
+
+def _blended_junctions(els, gradient_frame, global_points):
+    """Junctions whose rows use the not-a-knot blend (w < 1): list of (i, j, k) element indices, (i, j) the
+    collinear pair and k the third branch (plane strain)."""
+    out = []
+    for ids in _core.label_nodes(els, verbose=False)[2]:
+        nodes = np.abs(np.asarray(ids))
+        if not _local_gradient_nodes(els, [nodes[0]], gradient_frame, global_points)[0]:
+            continue
+        i, j, w = _junction_pair(els, nodes)
+        if w < 1.0:
+            k = ({0, 1, 2} - {i, j}).pop()
+            out.append((int(nodes[i]) // 3, int(nodes[j]) // 3, int(nodes[k]) // 3))
+    return out
+
+
+def _junction_rows(els, nodes, signs, M_val_local, M_grad_local, row, blend=True, M_val_global=None):
+    """The 4 slip-gradient rows of a junction of three prescribed-slip branches (notes/curved_faults_theory.md C.8).
+
+    A regular field near the junction has a gradient jump D_i = g_i (x) t_i + a_i (x) n_i on each branch, a stress
+    jump s_i t_i (x) t_i (traction continuity) and sum_i sg_i D_i = 0 (the jumps close). With g_i the slip gradient
+    in branch i's frame: g_i . n_i = d_omega_i and g_i . t_i = s_i (1 - nu) / 2 mu, so
+    - rotation (1 row): sum_i sg_i g_i . n_i = 0;
+    - stretch (3 rows, no material constant): sum_i sg_i (g_i . t_i) t_i (x) t_i = 0.
+    For three non-collinear branches the stretch rows say g_i . t_i = 0 on every branch. When two branches are
+    collinear (a splay off a straight fault) they have rank 2: the free direction is an along-fault stress jump
+    s across the straight fault, which a regular field may have. The two strong directions (SVD) are kept; the
+    weak one is blended with the not-a-knot row of the straight pair (equal second derivative of the tangential
+    slip, times the mean length) by w = min(1, deviation / COLLINEAR_ANGLE): continuous in the angle, the former
+    rows' solution set for w = 1, rigid blocks and the s-mode exact at every w. blend=False keeps w = 1 (the strict rows). The not-a-knot row reads whole elements, so a slip hat
+    that touches one element of the pair is built on a support extended to the whole junction (`_ring_hat`)."""
+    t = np.array([[els.x_shears[n // 3], els.y_shears[n // 3]] for n in nodes])
+    m = np.array([sg * np.array([tx * tx, ty * ty, np.sqrt(2) * tx * ty]) for sg, (tx, ty) in zip(signs, t)]).T
+    _, sv, vt = np.linalg.svd(m)
+    stretch = [row(M_grad_local, n, 0) for n in nodes]  # g_i . t_i
+    out = [sum(vt[k, i] * stretch[i] for i in range(3)) for k in range(2)]
+    i, j, w = _junction_pair(els, nodes)
+    w = w if blend else 1.0
+    # v3 has no sign of its own (SVD), and label_nodes may flip every sg between a mesh and a hat's sub-mesh,
+    # which leaves v3 as a vector unchanged: fix its sign by the pair, so the blend is the same row everywhere
+    v3 = vt[2] * (1.0 if (vt[2, i] if abs(vt[2, i]) > 1e-12 else vt[2, j]) >= 0 else -1.0)
+    weak = sum(v3[k] * stretch[k] for k in range(3))
+    if w < 1.0:
+        hl = np.asarray(els.half_lengths, float)
+
+        def second(n):  # d2 S_t / ds2 on the element of node n (quadratic: from its three node values)
+            e = n // 3
+            return (row(M_val_local, 3 * e, 0) - 2 * row(M_val_local, 3 * e + 1, 0)
+                    + row(M_val_local, 3 * e + 2, 0)) / hl[e] ** 2
+        h = hl[nodes[i] // 3] + hl[nodes[j] // 3]  # mean length of the pair
+        knot = h * (second(nodes[i]) - second(nodes[j]))
+        rotation = sum(sg * row(M_grad_local, n, 1) for sg, n in zip(signs, nodes))
+        # a plain sum w a + (1 - w) b of two rows vanishes, at some w, on any mode where a and b have opposite signs
+        # (a singular system: measured near 6 degrees). The mode that matters is the junction's own free mode: the
+        # three junction elements with their far ends clamped and every other junction row imposed (1-dimensional).
+        # Both rows are scaled to +1 on it, so the blend is 1 there for every w.
+        els_j = [n // 3 for n in nodes]
+        cols = np.concatenate([np.arange(6 * e, 6 * e + 6) for e in els_j])
+        far = [3 * (n // 3) + (2 - n % 3) for n in nodes]  # the other end node of each junction element
+        local_rows = ([row(M_val_local, f, c) for f in far for c in range(2)]
+                      + [row(M_grad_local, f, c) for f in far for c in range(2)]
+                      + [sum(sg * row(M_val_global, n, c) for sg, n in zip(signs, nodes)) for c in range(2)]
+                      + out + [rotation])
+        q = np.linalg.svd(np.array(local_rows)[:, cols])[2][-1]
+        a, b = float(weak[cols] @ q), float(knot[cols] @ q)
+        if abs(a) > 1e-12 and abs(b) > 1e-12:
+            weak = w * weak / a + (1.0 - w) * knot / b
+        else:  # one of them does not see the mode: no cancellation is possible
+            weak = w * weak + (1.0 - w) * knot
+        out.append(weak)
+        out.append(rotation)
+        return out
+    out.append(weak)
+    out.append(sum(sg * row(M_grad_local, n, 1) for sg, n in zip(signs, nodes)))  # rotation
+    return out
+
+
+def continuity_rows(els, *, kind, geometry, gradient_frame=None, global_points=None, junction_blend=True):
     """Continuity rows A (A c = 0) for element-basis coefficients of one source type.
 
     kind="slip" (quadratic): open nodes (fault tips) are clamped: slip = 0 and
@@ -2334,8 +2443,8 @@ def continuity_rows(els, *, kind, geometry, gradient_frame=None, global_points=N
     if kind == "slip":
         M_val, M_grad = slip_node_matrices(els, geometry=geometry)
         _check_gradient_frame(gradient_frame)
-        M_grad_local = (slip_node_matrices(els, geometry=geometry, reference="local")[1]
-                        if geometry != "antiplane" else M_grad)
+        M_val_local, M_grad_local = (slip_node_matrices(els, geometry=geometry, reference="local")
+                                     if geometry != "antiplane" else (M_val, M_grad))
 
         def row(M, node3, c):  # node3 = 3 e + k in label_nodes numbering
             return M[pe * node3 + c]
@@ -2390,12 +2499,8 @@ def continuity_rows(els, *, kind, geometry, gradient_frame=None, global_points=N
         for c in range(pe):
             add(sum(sg * row(M_val, n, c) for sg, n in zip(signs, nodes)), "triple", "slip", nodes[0])
         if pe == 2 and _local_gradient_nodes(els, [nodes[0]], gradient_frame, global_points)[0]:
-            # rotation rows (notes/curved_faults_theory.md C.8): at a junction of three non-collinear branches in one
-            # material a regular field has the same strain in the three blocks, so the gradient jumps are pure
-            # rotations: dS_i/ds = d_omega_i n_i, i.e. no stretch along any branch and rotation jumps that close
-            for n in nodes:
-                add(row(M_grad_local, n, 0), "triple", "gradient", nodes[0])
-            add(sum(sg * row(M_grad_local, n, 1) for sg, n in zip(signs, nodes)), "triple", "gradient", nodes[0])
+            for r_ in _junction_rows(els, nodes, signs, M_val_local, M_grad_local, row, junction_blend, M_val):
+                add(r_, "triple", "gradient", nodes[0])
             continue
         # slip gradient along each element, projected on the x and y axes (Jacobian form)
         shear = np.array([[els.x_shears[n // 3], els.y_shears[n // 3]] for n in nodes])

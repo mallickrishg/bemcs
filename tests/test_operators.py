@@ -154,13 +154,23 @@ def test_local_frame_rows_are_jumps_of_the_local_slip_gradient(els_curved, els_t
     jumps = np.concatenate([g[abs(a)] - g[abs(b)] for a, b in overlap])
     got = A_l[swapped] @ c
     np.testing.assert_allclose(np.abs(got), np.abs(jumps), atol=1e-12)
+    # junction rows: in the span of the stretches g_i . t_i, the rotation sum and (near-collinear pairs, C.8) the
+    # second derivatives of the tangential slip on the junction elements
     _, _, triple = core.label_nodes(els, verbose=False)
-    want = []
+    val_loc, _ = refops.get_matrices_slip_slip_gradient(els, reference="local")
+    val_loc = val_loc[:, _old_to_new_columns(n)]
+    span = []
     for ids in triple:
         ids = np.asarray(ids)
         nodes, sg = np.abs(ids), np.where(ids < 0, -1.0, 1.0)
-        want += [g[n, 0] for n in nodes] + [sum(s_ * g[n, 1] for s_, n in zip(sg, nodes))]
-    np.testing.assert_allclose(A_l[junction] @ c, want, atol=1e-12)
+        span += [grad_loc[2 * nd] for nd in nodes] + [sum(s_ * grad_loc[2 * nd + 1] for s_, nd in zip(sg, nodes))]
+        span += [val_loc[2 * (3 * (nd // 3))] - 2 * val_loc[2 * (3 * (nd // 3) + 1)] + val_loc[2 * (3 * (nd // 3) + 2)]
+                 for nd in nodes]
+    if not triple:
+        return
+    span = np.array(span)
+    assert np.linalg.matrix_rank(np.vstack([span, A_l[junction]]), tol=1e-9) == np.linalg.matrix_rank(span, tol=1e-9)
+    assert np.linalg.matrix_rank(A_l[junction], tol=1e-9) == 4 * len(triple)
     assert np.abs(A_l[swapped] - A_g[swapped]).max() > 1e-3  # a curved chain: the frames differ
 
 
