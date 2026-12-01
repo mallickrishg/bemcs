@@ -489,3 +489,30 @@ Verifier items addressed in code here:
 - triple junctions (C.8): three rigid blocks, straight and curved branches, even and uneven elements, both bases.
 
 The before/after tables are in `tasks.md` section 0.
+
+## C.11 Merge check against the examples (2026-12-01)
+
+Before 89039ae went to main, every script in `examples/` was run on old main (4bf030f) and on 89039ae, and every
+numeric array the scripts leave behind compared.
+
+- **Bit-identical or rounding only (1e-13):** antiplane101, both Rybicki examples, the layered medium, Green's
+  functions, topographic loading, crossing cracks, free-surface fault, non-planar plotting, split box, and the VE
+  surface load (no faults, so `fault_states` does not enter).
+- **Dundurs validation:** convergence table against the exact solution unchanged; one grid point moved, the one
+  exactly on the fault centre, and it moved closer to the exact value.
+- **Subduction (curved megathrust, Gaussian slip, dip 10° to 20°):** the non-rigid trade-off of C.10. Refinement
+  study at $h_0$ = 4, 2, 1, 0.5 km against the extrapolated limit (both codes converge to it, agreeing to 1e-4):
+
+  | max error at $h_0 = 2$ (the example) | old | new |
+  |---|---|---|
+  | shear traction on the fault | 0.41 % | 0.41 % |
+  | normal traction, bimaterial | 0.69 % | 0.78 % |
+  | normal traction, homogeneous fault | 0.68 % | 0.86 % |
+  | surface displacement | same | same |
+
+  Observed order about 1.5 in both codes, for shear and normal (cause not established: candidates are the small
+  slip jump at the tips, 0.002 of the peak, and the interpolated comparison). The user accepted the trade-off.
+- **Backward compatibility:** `slip_gradient_frame="global"` on 89039ae reproduces old main bit-for-bit on the
+  subduction refinement study.
+- **Fault-in-channel example:** shear first order with the old rows, second order now; see
+  `fault_channel_experiments.md` section 7.
