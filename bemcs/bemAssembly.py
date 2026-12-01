@@ -1136,7 +1136,7 @@ def slip_gradient_corners(els, ratio=None, min_angle=None):
             continue
         nb = [angle.get(r, 0.0) for e in at[q]
               for r in ((float(x1[e]), float(y1[e])), (float(x2[e]), float(y2[e]))) if r != q]
-        if th > CORNER_MAX_CURVE_ANGLE or th > ratio * max(nb + [0.0]):
+        if th > CORNER_MAX_CURVE_ANGLE + 1e-9 or th > ratio * max(nb + [0.0]):  # tolerance: a regular octagon
             corners.append(q)
     return np.array(corners, float).reshape(-1, 2)
 
@@ -1212,6 +1212,16 @@ def chord_slip(els, values):
     return v * (f[:, None] if v.ndim == 2 else f)
 
 
+def _as_point_set(points):
+    """A frozenset of (x, y) node points from None, a (k, 2) array or a set; callers convert once per mesh, so the
+    per-node lookups stay O(1) (a per-node conversion made the hats O(N^2))."""
+    if isinstance(points, frozenset):
+        return points
+    if points is None:
+        return frozenset()
+    return frozenset((float(x), float(y)) for x, y in np.asarray(points, float).reshape(-1, 2))
+
+
 def _local_gradient_nodes(els, nodes3, gradient_frame, global_points=None):
     """Per label_nodes index (3 e + k) in `nodes3`: True where the slip-gradient row is in the local frame.
     global_points (auto): the nodes that keep the global rows (default: none)."""
@@ -1219,10 +1229,9 @@ def _local_gradient_nodes(els, nodes3, gradient_frame, global_points=None):
     nodes3 = np.asarray(nodes3, int).ravel()
     if frame != "auto":
         return np.full(len(nodes3), frame == "local")
-    gp = np.zeros((0, 2)) if global_points is None else np.asarray(global_points, float).reshape(-1, 2)
-    if not len(gp):
+    cs = _as_point_set(global_points)
+    if not cs:
         return np.ones(len(nodes3), bool)
-    cs = {(float(x), float(y)) for x, y in gp}
     e, k = nodes3 // 3, nodes3 % 3
     px = np.where(k == 0, np.asarray(els.x1, float)[e], np.asarray(els.x2, float)[e])
     py = np.where(k == 0, np.asarray(els.y1, float)[e], np.asarray(els.y2, float)[e])
@@ -1635,6 +1644,7 @@ def one_ring_hat_coefficients(els, *, geometry, gradient_frame=None, global_poin
     pe = 1 if geometry == "antiplane" else 2
     centres = hat_elements(els)
     at_point = _nodes_to_elements(els)
+    global_points = _as_point_set(global_points)
     blended = _blended_junctions(els, gradient_frame, global_points) if pe == 2 else []
     T = np.zeros((n_els * 3, pe, len(centres), pe))
     for p, e in enumerate(centres):
@@ -1685,6 +1695,7 @@ def hat_coefficients(els, connectivity=None, *, geometry, gradient_frame=None, g
     pe = 1 if geometry == "antiplane" else 2
     n_unknowns = 9 * pe
     T = np.zeros((n_els * 3, pe, n_p, pe))
+    global_points = _as_point_set(global_points)
     for p in range(n_p):
         if conn.shape[1] > 3 and (conn[p, 3:] >= 0).any():  # triple-junction hat
             support = [int(g) for g in conn[p] if g >= 0]
@@ -2435,6 +2446,7 @@ def continuity_rows(els, *, kind, geometry, gradient_frame=None, global_points=N
     """
     index_open, index_overlap, index_triple = _core.label_nodes(els, verbose=False)
     pe = 1 if geometry == "antiplane" else 2  # components per node
+    global_points = _as_point_set(global_points)
     if kind == "slip":
         M_val, M_grad = slip_node_matrices(els, geometry=geometry)
         _check_gradient_frame(gradient_frame)

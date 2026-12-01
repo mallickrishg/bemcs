@@ -436,6 +436,7 @@ def _gabor_shear(h, kind, chord=False, seed=2):
     return mesh.els.x_centers[sel], tau
 
 
+@pytest.mark.slow
 def test_gabor_on_graded_and_jittered_meshes():
     """Max shear error over |x| < 2 against the even h = 0.0125 solve. Smoothly graded, plain values: 0.84, 0.20 %
     at h = 0.05, 0.025 (second order; the former global rows 27, 14 %). Jittered: plain values do not converge

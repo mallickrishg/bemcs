@@ -401,6 +401,68 @@ and broke this. Only the new rows do both.
   solutions (3e-15 against the base commit).
 - VE: rigid blocks across the splay in a Maxwell full space do not relax (1e-12).
 
+## C.10 Force elements, and the non-rigid trade-off (2026-12-01)
+
+**Force hats: frame.** The force hats are C1 quadratic B-splines times a constant global vector, the analogue of
+the former global slip rows. Line forces, though, are solved unknowns, like solved slip. Their kink logs are
+handled by the element-mean `h` rows (Q.3) in either frame, and no prescribed data has to be represented, so
+the frame can only move the constant. Measured with an internal switch, `force_hats.FORCE_HAT_FRAME = "local"`
+(carry the hat's local components):
+
+| case | global hats (the basis) | local hats |
+|---|---|---|
+| inclusion $\mu_i$ = 4, N = 64 / 128 / 256, even / jittered / graded | 1.7e-3 / 4.0e-4 / 9.9e-5; 2.0e-3 / 5.4e-4 / 1.2e-4; 4.9e-3 / 1.2e-3 / 2.9e-4 | 2.4e-3 / 5.9e-4 / 1.5e-4; 3.0e-3 / 7.6e-4 / 1.9e-4; 6.6e-3 / 1.6e-3 / 4.0e-4 |
+| inclusion $\mu_i$ = 100, even / jittered / graded, N = 256 | 5.0e-3 / 5.7e-3 / 1.5e-2 | 6.9e-3 / 8.8e-3 / 1.9e-2 |
+| G7 ring over a Maxwell core (VE, self-gravity), N = 64 / 128 | 2.3e-3 / 5.3e-4 | 1.2e-3 / 3.7e-4 |
+
+Second order everywhere, 1.2-1.9x either way. The two mechanisms are separate. The kink logs set the order: point
+`h` rows are first order in both frames, mean rows second order in both. The frame sets only the constant. The basis
+stays global and the switch stays internal.
+
+**Force junctions.** A line force is a traction jump $[\sigma]n$ on its own interface. Where three materials meet,
+the three blocks' stresses have 9 components and the three branches' force densities 6 values. Equilibrium of a
+vanishing disk around the point is automatic for bounded stresses. Displacement continuity is carried by the
+integral equation itself (one displacement field, no slip). So no linear relation ties the branches' force
+densities at the point: each branch ends free. That is the existing cut-chain rule (`force_junctions`, free-end
+B-splines, Q.2). The same holds where an interface meets a fault (the force jumps there, `trapezoid_restart_points`)
+or a free surface (`force_open_ends`). Nothing to add; the force junction and crossing validations
+(`test_force_junctions.py`, `test_fault_crossing.py`, the E-matrix junction cases) are second order or limited
+elsewhere.
+
+**The non-rigid trade-off (verifier, `claude/curved-fault-verify-76e006`, sections 0, 10a, 11).** With slip
+prescribed, every row set that makes rigid motions exact has the same null space at the node: at a smooth
+two-element node the local frame, at a non-collinear junction the rotation rows, at a corner rotation plus one
+mode. No choice of rows is then also the best for every non-rigid slip. Measured costs, all at the same order:
+
+- normal traction at element centres under glide density ($V' - \kappa S_n$, including uniform opening): 2x,
+  first order in both frames;
+- off-fault stress for smooth non-rigid slip on curves: 1.3-2x;
+- non-rigid block fields at junctions, against main, at 64 elements per unit length (rechecked at 11e0064 with the
+  verifier's `study_junction.py`):
+  - square + midline (collinear): 1.6x (3.7x at 25de1bf; the not-a-knot row helped);
+  - square + diagonal: 1.1x;
+  - lens: 1.5x;
+  - circle + diameter: 5.2x, mostly the circle's own rows;
+- uniform slip around a bend: 1.5-2x (C.6).
+
+What removes or reduces them without giving up rigid exactness:
+
+- **element-mean readouts**: `fault_states="mean"` for the VE fault states, which makes the normal traction second
+  order (verifier: 4.8e-3 / 1.4e-3 / 3.7e-4 / 9.4e-5 vs point 6.3e-2 ... 1.0e-2 on an opening circle), or means
+  over the element when reading tractions from `evaluate_fields`;
+- **`chord_slip` values**: the verifier found the off-fault stress fourth order with them on smooth even meshes.
+
+Both are options today, not defaults. Making `fault_states="mean"` the VE default is a one-line change. Its cost is a
+slightly larger constant for the crest shear under uniform slip (0.32 % against 0.21 % at h = 0.1); it is a decision
+for the user.
+
+Verifier items addressed in code here:
+
+- `_local_gradient_nodes` was O(N^2) (a set built per node): now built once per mesh. A 2000-element free-surface
+  circle's hats take 1.44 s instead of 3.72 s.
+- A regular octagon's exactly-45° kinks were tagged by round-off: the test now has a 1e-9 tolerance.
+- Corners with prescribed slip use the local rows (C.6), so the rotating square networks are exact.
+
 ## C.9 Tests and measurements
 
 `tests/test_curved_faults.py`:
