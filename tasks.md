@@ -163,6 +163,14 @@ At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
 - The lid tank's zero eigenvalue is 2e-9 (was 1e-13).
 - Faults A/C with gravity at late times are truncation-limited at L = 60; L = 120 halves the error. This is user
   guidance, not a defect.
+- **TODO (after the speed-up branch is merged; user, 2026-12-01): `state_space` for the plane-strain VE operator.**
+  `PlaneStrainViscoelasticOperator.state_space` raises NotImplementedError. Users who want fault laws (friction,
+  creep, the stand-in for traction cracks inside viscous material, which the operator refuses) need the LTI system
+  dy/dt = A y + B u with fault slip rates as inputs, fault face tractions as states, and surface velocity outputs
+  C y + D u, as the antiplane `ViscoelasticOperator.state_space` gives. A and G exist; B, C, D (including the
+  pressure-layer and density-jump contributions to the outputs) need packaging. Checks: agreement with `relax` /
+  `displacement_change` on a fault tank; a small example with a rate-strengthening fault law. Also open from stage 5:
+  `background_rate` in plane strain.
 - Speed-ups: the plan is in `speed_audit.md`. Do them on their own branch after VE+gravity is verified. Item 1
   (`assemble`'s per-point `M[rows] @ T`) is 80–87 % of a large build.
 - Closed: the half-space 1.7 % at t/τ = 0.1 was the reference's k grid.
