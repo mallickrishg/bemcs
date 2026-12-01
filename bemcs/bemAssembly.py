@@ -5140,8 +5140,10 @@ def _resolve_h_rows(mesh, h_rows):
 
 
 def _warn_irregular_curved_faults(mesh, stacklevel=3):
-    """IrregularCurvedFaultWarning: nodes between two prescribed-slip elements (bc "s" on both components), not
-    corners, with a kink above IRREGULAR_MIN_ANGLE and a length ratio above IRREGULAR_RATIO."""
+    """IrregularCurvedFaultWarning: nodes between two curved prescribed-slip elements (bc "s" on both components;
+    curved: kinked at every two-element non-corner end node, so straight elements and the join of a curve with a
+    straight run never count), not corners, with a kink above IRREGULAR_MIN_ANGLE and a length ratio above
+    IRREGULAR_RATIO: there the chord factor cos(phi_e / 2) jumps with the lengths, not with the curvature."""
     if "slip" not in mesh.kinds or mesh.bc_type is None:
         return
     sub, idx, _ = mesh.subset("slip")
@@ -5150,9 +5152,19 @@ def _warn_irregular_curved_faults(mesh, stacklevel=3):
         return
     h = np.asarray(sub.lengths, float)
     corners = {tuple(q) for q in slip_gradient_corners(sub)}
+    kinks = _kink_table(sub)
+    # an element is curved when every two-element node at its ends (corners aside) is kinked: a straight element,
+    # e.g. a straight run joining a curve, has chord factor 1 whatever its length
+    ends = {}
+    for q, (a, b, th) in kinks.items():
+        if q not in corners:
+            for e in (a, b):
+                ends.setdefault(e, []).append(th)
+    curved = {e: min(ths) > IRREGULAR_MIN_ANGLE for e, ths in ends.items()}
     bad = []
-    for q, (a, b, th) in _kink_table(sub).items():
-        if q in corners or not (prescribed[a] and prescribed[b]) or th <= IRREGULAR_MIN_ANGLE:
+    for q, (a, b, th) in kinks.items():
+        if (q in corners or not (prescribed[a] and prescribed[b]) or th <= IRREGULAR_MIN_ANGLE
+                or not (curved.get(a) and curved.get(b))):
             continue
         r = max(h[a], h[b]) / min(h[a], h[b])
         if r > IRREGULAR_RATIO:

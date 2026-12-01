@@ -625,3 +625,22 @@ def test_rigid_blocks_in_a_maxwell_full_space_do_not_relax(curved):
     y0 = ve.initial_state()
     du = ve.displacement_change(y0, [1.0, 10.0], np.array([0.0, 0.03, 0.0]), np.array([0.3, 0.05, 1.3]))
     assert np.abs(y0[ve.fault]).max() < 1e-9 and np.abs(du).max() < 1e-9
+
+
+def test_a_curve_joining_a_straight_run_does_not_warn():
+    """An arc tangent to a straight run, with a length jump at the join: the straight elements have chord factor 1
+    whatever their length, so the join is a change of curvature, not mesh irregularity: no warning. An arc with
+    alternating element lengths warns."""
+    def mesh(alternate):
+        th = np.linspace(0, np.pi / 2, 21)
+        if alternate:
+            th[1:-1:2] += 0.25 * (th[1] - th[0])
+        arc = np.c_[np.sin(th), 1 - np.cos(th)]  # from (0, 0), tangent to the x axis there
+        line = np.c_[np.linspace(-3, 0, 4)[:-1], np.zeros(3)]  # elements 1 long, the arc's 0.08
+        pts = np.r_[line, arc]
+        return _slip_mesh(pts, _tangential, None, basis="hat")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", bemcs.IrregularCurvedFaultWarning)
+        bemcs.solve(mesh(False), geometry="planestrain", nu=NU)
+    with pytest.warns(bemcs.IrregularCurvedFaultWarning):
+        bemcs.solve(mesh(True), geometry="planestrain", nu=NU)

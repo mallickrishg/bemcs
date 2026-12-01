@@ -198,7 +198,10 @@ closure: a Gabor bend closed by one element per side, where a 0.05 element meets
 Two adjacent 90° corners hid each other in the neighbour test (neither is twice the other), so they were
 treated as curve nodes. Every kink above 45° is now a corner (a curve resolved with 8 or fewer elements per turn
 is not resolved). The loop does not warn, its corners keep the global rows, and every measurement in this note
-is unchanged to 5e-11 (the closure carries a uniform translation, exact in both frames).
+is unchanged to 5e-11 (the closure carries a uniform translation, exact in both frames). The warning also counts only
+nodes between two curved elements (kinked at every non-corner end): a straight element's chord factor is 1 whatever
+its length, so a curve joining a straight run with a length jump is a change of curvature, not irregularity, and
+does not warn (test with an arc tangent to a coarse straight run).
 
 **Solved slip and force interfaces are not affected.** There are no prescribed values to be consistent with, and
 the element-mean rows sum the kink logs with trapezoid-rule weights, which are second order on any spacing.
