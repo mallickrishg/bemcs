@@ -1,5 +1,13 @@
 # Known limitations
 
+What bemcs cannot do, or does less accurately, and how each case shows up:
+
+- **Refused:** `solve` or the operator raises an error.
+- **Warned:** a named warning says what is wrong and how to change the mesh.
+- **Silent:** nothing warns. Check these by refining the mesh.
+
+## Geometry and the elastic solution
+
 **Singularities at kinks and junctions.** Singular stresses cancel exactly only where neighbouring elements are
 co-planar. At kinks and triple junctions a weak logarithmic singularity remains, set by the angle between the
 elements. A stress that grows as you approach such a node is this geometric singularity, not numerical noise.
@@ -23,8 +31,78 @@ freely and slips are very large. That is the geometry, not the numerics.
 have a near-null mode in which the thin wedge between them slides as a block. With opening (normal slip) allowed,
 the system is then poorly conditioned whatever the basis.
 
-**Interface accuracy.** The heterogeneous-material condition is exact at collocation points and first order in
-element size between them.
+**Interface accuracy depends on the force basis and the row rule** (see {doc}`user_guide/solving`).
+- **Default (quadratic force hats with element-mean rows):** second order, including on curved interfaces and
+  where an interface meets a roller wall.
+- **Trapezoids, or hats with point rows:** first order at kinks and junctions, and the interface condition
+  multiplies that error by the stiffness contrast. A stiff inclusion at 100:1 has a 9 % stress error at 256
+  elements, against 0.5 % with the default. Hats with point rows raise `PointRowsWarning`.
+
+**Extreme contrast with Poisson's ratio near zero.** At 1000:1 and $\nu = 0$, the error where an interface meets a
+wall converges more slowly than second order (0.04 % at element length 0.025 of the layer thickness). Silent.
 
 **Material model.** Piecewise-uniform shear modulus with a uniform Poisson's ratio. Spatially varying Poisson's
 ratio is not supported.
+
+## Viscoelasticity and gravity
+
+### Refused
+
+- **A fault on a density interface** (a prescribed-slip element with different densities on its two sides). Where
+  the densities are equal, the gravity terms on the two faces cancel. Where they differ, they leave a jump in the
+  gravity-corrected traction that depends on the slip. That condition has not been derived. Keep faults off
+  density interfaces.
+- **Traction cracks inside viscous material** (a traction element with viscous material and density on both
+  sides). The physics is that of a fault. The obstacle is the state-space form: an unknown crack slip makes the
+  pressure-layer input depend on the state rates. Instead, prescribe slip on the fault mesh and close the loop
+  with your own friction or creep law through `ViscoelasticOperator.state_space` (antiplane).
+- **Plane-strain `state_space` and `background_rate`** are not implemented yet, so coupling plane-strain faults to
+  a fault law means working with the operator's matrices directly.
+- **A driven body whose elements sample a viscous side.** Drive the body through an elastic part, such as an
+  elastic shell around the viscous region.
+- **Plane-strain viscoelasticity needs $\nu < 1/2$.** The elastic part stays compressible, and only the viscous
+  flow is incompressible.
+
+### Warned
+
+- **`ClampedTipWarning`:** an interface ends exactly on the open tip of a clamped (`'u'`) boundary that stops
+  inside continuous material. This gives a spurious growing mode at every refinement. Stop the interface one
+  element short of the wall, or give the wall's ends a traction condition.
+- **`TruncatedPlateWarning`:** a viscous region, or a plate over one, ends at a truncation. A relaxed plate then
+  carries its force to the end without decay, so the end condition acts at leading order. The pressure layer of an
+  open region also drops its far boundary. That is harmless only when the viscous pressure decays faster than
+  $1/r$, so sources with a net volume (opening slip) or a net load drift. Close the region where you can;
+  otherwise extend the mesh far from the sources and grade it down toward the truncation.
+- **`GravityGeometryWarning`:** flat gravity assumes a hydrostatic background, which needs level density
+  boundaries. It fires for density interfaces steeper than 30 degrees and for density interfaces that end at a
+  bare tip.
+- **`GravityInstabilityWarning`:** a denser layer over a lighter one can be Rayleigh–Taylor unstable, and growth
+  is then physical. An elastic layer above can hold it.
+- **`ThinLayerResolutionWarning`, `SpuriousGrowthWarning`:** elements longer than the gap to a facing surface,
+  or coarse elements at open chain ends, give spurious growing modes. Refine to element length at most the gap,
+  and grade open ends to about a fifth of it.
+
+### Silent: check by refinement
+
+- **Opening slip in a closed viscous region without gravity does not converge.** Its net volume makes the
+  confined pressure large at the region's corners, where the pressure-gradient term has a first-order error. With
+  gravity, or in a smooth region such as a clamped disk, it converges.
+- **Corners and dip changes of viscous regions** are first order. Grade the mesh toward them.
+- **Modes whose exact relaxation rate is zero** can carry a small first-order error of either sign, which shows as
+  a slow spurious growth in long runs under a constant load. Example: the uniform interface traction of a shell
+  driven over a Maxwell annulus, +0.023 and +0.011 with 32 and 64 elements. It shrinks with refinement.
+- **Very coarse truncated half-spaces** (meshes that already warn) can keep small spurious growing modes, at rates
+  around $10^{-4}$.
+- **The pressure layer** (the viscous pressure gradient carried across faults and boundaries) is checked to
+  first order against exact solutions for a uniform Maxwell medium.
+
+### Model scope
+
+- **Linear rheologies only:** Maxwell and Burgers. Power-law bulk rheology breaks the boundary-only reduction.
+  A localized power-law shear zone can be meshed as a fault with your own law.
+- **One Poisson's ratio for the elastic response and the relaxed fluid.** Problems whose exact relaxed state needs
+  two different values cannot be modelled exactly. Example: an elastic lid over a viscous half-space.
+- **Gravity:** uniform flat $g$, or radial gravity and self-gravity in circular domains.
+- **Changes only:** prescribed tractions and displacements are changes from a hydrostatic background. Terms that
+  need an absolute prestress are dropped.
+- **Oceans:** a density outside the free surface is a static load. A meshed fluid layer is not supported.

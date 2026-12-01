@@ -7,6 +7,9 @@
 - {doc}`greens_functions`: displacements, stresses and fault tractions for unit slip on each part of a fault, for
   inversions and earthquake-cycle models.
 
+Before trusting a result, read {doc}`../limitations`: what bemcs refuses, what it warns about, and what only mesh
+refinement reveals, for elastic, viscoelastic and gravity problems.
+
 ```{toctree}
 :maxdepth: 2
 :hidden:
