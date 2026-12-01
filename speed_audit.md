@@ -1,8 +1,8 @@
 # bemcs speed audit (2026-11-30)
 
-**Status: plan only, nothing to implement yet.** The user's decision: the speed-ups go on a new feature branch, started
-after the VE+gravity work is finished and its checks pass. Until then, sessions only add findings here, in the
-"Additions" section at the end, with file:line, the measurement, and the risk. Nobody edits code for speed.
+**Status (2026-12-01): implemented on branch `speedups`, uncommitted.** Items 1, 2, 3, 4, 5, 6 (shared kernels),
+7 (in `assemble` only), 8 and 11 (chunking) are done; see "Implementation" at the end for what was built, what was
+left out and the measured ratios. The text below is the original audit.
 
 This is an audit only: no speed-ups are applied except the `_layer_kernels` contraction (item 9). Two sessions split
 the work. The elastic core (`bemAssembly.py`, `bemcs.py`) was audited by the numba session; the VE and pressure-layer
@@ -67,3 +67,47 @@ Item notes (scripts, raw numbers) are in the side-session notes: `speed_audit_co
 - 2026-12-01, quadratic-forces: `bemAssembly._element_intersections` (called by `_near_singular_nodes` in every
   `assemble` with mean rows) is an O(n^2) pair test in chunks of 256 rows; cheap at a few thousand elements but it
   should be cached on the Mesh (geometry only) or use a sweep. Risk: none (pure geometry).
+
+## Implementation (2026-12-01, branch `speedups`)
+
+Checked against `main` (bb8efbd) three ways: the full test suite (925 passed; `main`: 902 passed, 1 skipped), 22 new
+tests in `tests/test_speedups.py` that keep each replaced formula as the reference, and a harness that ran 17 elastic
+and VE cases (64-640 elements) on both trees and compared every output array.
+
+| Item | What was built | Agreement with `main` |
+|---|---|---|
+| 5 | `_expm_integral`: one exponential of size n + 2 per time, B = [[A, f, y0], [0, 0, 1], [0, 0, 0]], instead of size 3 n | 1e-11 |
+| 4 | `_eig` shared by `check_stability` and `modes`; `_cond_below` decides cond(T) < 1e8 from 1-norm and power-iteration bounds, SVD only within 10 % below the limit | same decision as `np.linalg.cond` for a given T |
+| 2, 11 | `evaluate_fields(..., _stack=True)` evaluates all time steps with one kernel build; observation points in chunks of `_FIELD_CHUNK_BYTES` (256 MB) | 1e-14 |
+| 1, 7 | `assemble` reads slip / force density from the owner element's block (`_node_blocks`); no dense node matrix | 1e-16 |
+| 3 | `Mesh._transform_sparse`, applied in `_apply_transform` when the transform is under 5 % full | 1e-16 |
+| 6 | `assemble(_kernels=dict)`: the two assemblies of a VE build (and of `_background_b`) share kernels | identical |
+| 8 | `standardize_els_geometry` vectorized | bit-identical |
+| other | `Mesh.n_src` and the patch layout cached; pressure-layer and fault-layer stress contractions skipped where only displacement is read (`stress=False`); remaining `einsum` through BLAS | 1e-15 |
+
+Measured back to back on a quiet machine (seconds, `main` -> `speedups`):
+
+- all 17 cases at 2x density (64-623 elements), build plus time series: 167 -> 35 (4.8x);
+- VE time series, fallback path in both (tank with a fault, n_y = 1020): relax 17.2 -> 1.3, displacement series
+  17.3 -> 1.4 (13x);
+- VE displacement series, modal path (layered antiplane): 1.2-1.3 -> 0.15 (8x);
+- builds at 4x density (128-960 elements): 104 -> 58 (1.8x); VE builds 1.5-2.2x, elastic assembly 1.3-2.6x.
+
+Not done, and why:
+
+- **12 (`gelsy`)**: tried; it changes the VE matrix A by 5e-11 (the other changes leave it at 1e-15) for about 3 % of
+  a build. Reverted.
+- **6, Robin kernels on Robin rows only**; **10** (hat construction, gauge reuse); the near/far split of the
+  element-mean rows (it changes results at O(h^2)); sparse storage of the transforms; caching
+  `_element_intersections`. None is a large share now.
+
+What a build costs now (2x density tank, profile): `eig` about 45 %, pressure-layer kernels 20 %, `lstsq` in
+`dtn_two_point` 14 %, the rest under 10 % each.
+
+Two things the comparison showed that are not speed:
+
+- The forced modal response (`relax` / `displacement_change` with rates v) is reproducible only to about 1e-9 on the
+  tank: a 1e-16 relative change of A moves it by that much on `main` too (cond(T) is 3e7-9e8 there).
+- cond(T) sits at the 1e8 limit for the gravity tank and depends on rounding in A: at 360 elements `main` gets 9.3e8
+  (fallback) and `speedups` 6.2e7 (modal). The two paths agree to 1e-13 on the unforced response, so results do not
+  change, but the path, and with it the run time, can flip between builds.

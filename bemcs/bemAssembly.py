@@ -2042,8 +2042,34 @@ def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=Non
     return trapezoid_coefficients(els, connectivity, geometry=geometry, breaks=breaks)
 
 
-def _apply_transform(U, S, T, geometry):
-    """Contract the source axis (and direction) of U, S with T (via BLAS)."""
+_SPARSE_TRANSFORM_DENSITY = 0.05  # below this fill a basis transform is applied as a sparse matrix
+
+
+def _sparse_transform(T, geometry):
+    """T as a scipy CSC matrix (element coefficients x basis coefficients, directions interleaved in plane
+    strain), or None when it is too full for a sparse product to pay (hats and trapezoids are 0.3-1 % full)."""
+    T2 = T if geometry == "antiplane" else T.reshape(T.shape[0] * T.shape[1], -1)
+    if T2.size == 0 or np.count_nonzero(T2) > _SPARSE_TRANSFORM_DENSITY * T2.size:
+        return None
+    from scipy import sparse
+    return sparse.csr_matrix(T2)
+
+
+def _apply_transform(U, S, T, geometry, Ts=None):
+    """Contract the source axis (and direction) of U, S with T (via BLAS), or with its sparse copy Ts
+    (`_sparse_transform`) when given: the same sums over the nonzero entries only."""
+    if Ts is not None:
+        out = []
+        for K in (U, S):
+            if geometry == "antiplane":  # osc,sb->obc
+                o, s_, c = K.shape
+                K2 = np.ascontiguousarray(K.transpose(0, 2, 1)).reshape(o * c, s_)
+                out.append(np.asarray(Ts.T @ K2.T).T.reshape(o, c, -1).transpose(0, 2, 1))
+            else:  # oscl,slbm->obcm
+                o, s_, c, l_ = K.shape
+                K2 = np.ascontiguousarray(K.transpose(0, 2, 1, 3)).reshape(o * c, s_ * l_)
+                out.append(np.asarray(Ts.T @ K2.T).T.reshape(o, c, -1, T.shape[3]).transpose(0, 2, 1, 3))
+        return tuple(out)
     if geometry == "antiplane":  # osc,sb->obc
         return tuple(np.tensordot(K, T, axes=([1], [0])).transpose(0, 2, 1) for K in (U, S))
     # oscl,slbm->obcm
@@ -2058,6 +2084,8 @@ def _apply_transform(U, S, T, geometry):
 # and the flattened column is 2 j + l (interleaved [t0, n0, t1, n1, ...]).
 # ----------------------------------------------------------------------------
 
+_FIELD_CHUNK_BYTES = 256e6  # kernel memory per chunk of observation points in `evaluate_fields`
+
 _FORCE_AT_NODES = np.array([[0.0, 1.0], [1.0, 0.0]])  # rows: start, end node; cols: ramp 0, 1
 
 
@@ -2068,23 +2096,36 @@ def _unit_vectors(els, e):
     )
 
 
-def _node_matrix(els, per_element, geometry, reference):
-    """Assemble block-diagonal node matrices from per-element (rows=nodes, cols=basis) blocks."""
+def _node_blocks(els, per_element, geometry, reference):
+    """Per-element node blocks (n_els, rows, cols) from per-element (rows=nodes, cols=basis) blocks; in plane
+    strain each is the Kronecker product with the element's unit vectors (reference="global") or the identity
+    ("local"). The node matrix is block diagonal with these blocks (`_node_matrix`)."""
     n_els = len(els.x_centers)
     blocks = [per_element(e) for e in range(n_els)]
-    n_rows, n_cols = blocks[0].shape
     if geometry == "antiplane":
-        M = np.zeros((n_els * n_rows, n_els * n_cols))
-        for e, B in enumerate(blocks):
-            M[e * n_rows : (e + 1) * n_rows, e * n_cols : (e + 1) * n_cols] = B
-        return M
+        return np.array(blocks, float)
     if reference not in ("global", "local"):
         raise ValueError(f"reference must be 'global' or 'local', got {reference!r}")
-    M = np.zeros((2 * n_els * n_rows, 2 * n_els * n_cols))
-    for e, B in enumerate(blocks):
-        Uv = _unit_vectors(els, e) if reference == "global" else np.eye(2)
-        M[2 * e * n_rows : 2 * (e + 1) * n_rows, 2 * e * n_cols : 2 * (e + 1) * n_cols] = np.kron(B, Uv)
+    eye = np.eye(2)
+    return np.array([np.kron(B, _unit_vectors(els, e) if reference == "global" else eye)
+                     for e, B in enumerate(blocks)], float)
+
+
+def _node_matrix(els, per_element, geometry, reference):
+    """Assemble block-diagonal node matrices from per-element (rows=nodes, cols=basis) blocks."""
+    Bk = _node_blocks(els, per_element, geometry, reference)
+    n_els, n_rows, n_cols = Bk.shape
+    M = np.zeros((n_els * n_rows, n_els * n_cols))
+    for e in range(n_els):
+        M[e * n_rows : (e + 1) * n_rows, e * n_cols : (e + 1) * n_cols] = Bk[e]
     return M
+
+
+def _slip_at_nodes(els, e, grad=False):
+    """Slip (or its gradient d/ds) at the 3 nodes s = -w, 0, w of element e per quadratic coefficient."""
+    w = els.half_lengths[e]
+    f = _core.slipgradient_functions if grad else _core.slip_functions
+    return f(np.array([-w, 0.0, w]), w)
 
 
 def slip_node_matrices(els, *, geometry, reference="global"):
@@ -2095,21 +2136,9 @@ def slip_node_matrices(els, *, geometry, reference="global"):
     Columns: quadratic-slip coefficients in the kernel convention (interleaved in
     plane strain).
     """
-    def nodes(e):
-        w = els.half_lengths[e]
-        return np.array([-w, 0.0, w]), w
-
-    def slip(e):
-        x, w = nodes(e)
-        return _core.slip_functions(x, w)
-
-    def grad(e):
-        x, w = nodes(e)
-        return _core.slipgradient_functions(x, w)
-
     return (
-        _node_matrix(els, slip, geometry, reference),
-        _node_matrix(els, grad, geometry, reference),
+        _node_matrix(els, lambda e: _slip_at_nodes(els, e), geometry, reference),
+        _node_matrix(els, lambda e: _slip_at_nodes(els, e, grad=True), geometry, reference),
     )
 
 
@@ -2312,7 +2341,7 @@ def values_on_elements(els, coefs, *, kind, geometry, n_eval=10, frame="global")
 
 
 def _source_kernels(kind, x_obs, y_obs, els, geometry, mu, nu, basis, connectivity, use_numba,
-                    transform=None, index=None):
+                    transform=None, index=None, transform_sparse=None):
     _check_material(geometry, mu, nu)
     if basis not in _BASES[kind]:
         raise ValueError(f"basis {basis!r} is not available for {kind}; choose from {_BASES[kind]}")
@@ -2338,7 +2367,7 @@ def _source_kernels(kind, x_obs, y_obs, els, geometry, mu, nu, basis, connectivi
         T = transform if transform is not None else basis_transform(
             els, kind=kind, basis=basis, geometry=geometry, connectivity=connectivity
         )
-        U, S = _apply_transform(U, S, T, geometry)
+        U, S = _apply_transform(U, S, T, geometry, transform_sparse if transform is not None else None)
 
     n_nodes = _element_nodes(kind, basis)
     if _is_element_basis(kind, basis):
@@ -3277,6 +3306,14 @@ class Mesh:
                                                connectivity=conn, breaks=breaks)
         return self._cache[key]
 
+    def _transform_sparse(self, kind, *, geometry):
+        """Sparse copy of `transform` (None for the element basis or a transform that is not sparse). Cached."""
+        key = ("transform_sparse", kind, geometry)
+        if key not in self._cache:
+            self._cache[key] = (None if _is_element_basis(kind, self.basis[kind])
+                                else _sparse_transform(self.transform(kind, geometry=geometry), geometry))
+        return self._cache[key]
+
     def _subset(self, kind):
         idx = self.elements(kind)
         sub = self.els if len(idx) == self.n_els else _subset_els(self.els, idx)
@@ -3298,8 +3335,11 @@ class Mesh:
         b = self.basis[kind]
         n = len(self.elements(kind))
         if b in _PATCH_BASES and self.connectivity[kind] is None:  # default patches
-            sub, _, _ = self.subset(kind)
-            return len(patch_elements(sub, b, kind=kind))
+            key = ("n_src", kind)
+            if key not in self._cache:
+                sub, _, _ = self.subset(kind)
+                self._cache[key] = len(patch_elements(sub, b, kind=kind))
+            return self._cache[key]
         if b in _PATCH_BASES:
             return len(self.connectivity[kind])
         return n if b == "constant" else n * _element_nodes(kind, b)
@@ -3589,9 +3629,17 @@ def get_kernels(x_obs, y_obs, mesh, *, geometry, mu=1.0, nu=None, use_numba=None
     U_blocks, S_blocks, infos = [], [], []
     for k in mesh.kinds:
         sub, idx, conn = mesh.subset(k)
+        index = None
+        if mesh.basis[k] in _PATCH_BASES:  # the patch layout is topology only: found once per mesh
+            key = ("patch_index", k)
+            if key not in mesh._cache:
+                pi = patch_elements(sub, mesh.basis[k], conn, kind=k)
+                mesh._cache[key] = np.arange(len(pi)) if conn is not None else pi
+            index = mesh._cache[key]
         U, S, info = _source_kernels(
             k, x_obs, y_obs, sub, geometry, mu, nu, mesh.basis[k], conn, use_numba,
             transform=mesh.transform(k, geometry=geometry),
+            transform_sparse=mesh._transform_sparse(k, geometry=geometry), index=index,
         )
         if mesh.basis[k] not in _PATCH_BASES or conn is None:
             info.src_index = idx[info.src_index]  # subset -> global element index
@@ -4553,7 +4601,7 @@ def _gravity_roles(mesh):
 
 def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
              proximity_tol=0.1, background=None, _stacklevel=3, _row_type=None, gravity=None,
-             _robin=True, h_rows=None, t_rows="mean"):
+             _robin=True, h_rows=None, t_rows="mean", _kernels=None):
     """Linear system A x = b for a mesh with boundary conditions (see `solve`).
 
     `t_rows`: the same for traction rows ("t", "t_local") on slip elements (the kink log terms of a slip layer on a
@@ -4575,10 +4623,24 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
 
     `gravity` (plane strain, `solve`): flat {"g": g} along -y, or circular {"center": ..., "g": ...,
     "self_gravity": ...} (`_check_gravity`), with the densities of the mesh.
+
+    `_kernels` (internal): a dict shared by calls on the same mesh and material (the two assemblies of a
+    viscoelastic operator sample the same points), so each set of points is evaluated once. The caller drops it.
     """
     use_numba = _check_numba(use_numba)
     mu = _reference_mu(mu, background)
     _check_material(geometry, mu, nu)
+
+    def kernels(px_, py_):
+        """(U, S) of `get_kernels` at the points, through the shared cache when one is given (read-only)."""
+        if _kernels is None:
+            return get_kernels(px_, py_, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)[:2]
+        px_, py_ = np.ascontiguousarray(px_, float), np.ascontiguousarray(py_, float)
+        key = (id(mesh), geometry, float(mu), nu, use_numba, px_.shape, px_.tobytes(), py_.tobytes())
+        if key not in _kernels:
+            _kernels[key] = get_kernels(px_, py_, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)[:2]
+        return _kernels[key]
+
     if mesh.bc_type is None:
         raise ValueError("mesh has no bc_type")
     if mesh.mu_minus is None or mesh.mu_plus is None:
@@ -4613,20 +4675,24 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             sub, idx, conn = mesh.subset(k)
             T = mesh.transform(k, geometry=geometry)
             T = T if geometry == "antiplane" else T.reshape(T.shape[0] * 2, -1)
+            # the node matrix is block diagonal: only the owner element's block (and its rows of T) enter
             if k == "slip":
-                M, _ = slip_node_matrices(sub, geometry=geometry, reference="local")
+                Bk = _node_blocks(sub, lambda e, sub=sub: _slip_at_nodes(sub, e), geometry, "local")
             elif mesh.basis[k] in _QUADRATIC_FORCE:
-                from .force_hats import force_node_matrix_quadratic
-                M = force_node_matrix_quadratic(sub, geometry=geometry, reference="local")
+                Bk = None  # the identity in the local frame: the element's own node values
             else:
-                M = force_node_matrix(sub, geometry=geometry, reference="local")
-            cache[k] = (sub, T, M, mesh.columns(k, geometry=geometry))
-        sub, T, M, cols = cache[k]
+                Bk = _node_blocks(sub, lambda e: _FORCE_AT_NODES, geometry, "local")
+            cache[k] = (sub, T, Bk, mesh.columns(k, geometry=geometry))
+        sub, T, Bk, cols = cache[k]
         op = np.zeros((pe, n_cols))
-        if k == "slip" or mesh.basis[k] in _QUADRATIC_FORCE:  # centre node (3 per element), local frame
-            op[:, cols] = M[pe * (3 * le + 1) : pe * (3 * le + 2)] @ T
+        if Bk is None:  # quadratic force: centre node (3 per element), local frame
+            op[:, cols] = T[pe * (3 * le + 1) : pe * (3 * le + 2)]
+        elif k == "slip":  # centre node (3 per element), local frame
+            nb = Bk.shape[2]
+            op[:, cols] = Bk[le, pe : 2 * pe] @ T[nb * le : nb * (le + 1)]
         else:  # trapezoids: force density at the element centre, local frame
-            op[:, cols] = 0.5 * (M[pe * 2 * le : pe * (2 * le + 1)] + M[pe * (2 * le + 1) : pe * (2 * le + 2)]) @ T
+            nb = Bk.shape[2]
+            op[:, cols] = (0.5 * (Bk[le, :pe] + Bk[le, pe : 2 * pe])) @ T[nb * le : nb * (le + 1)]
         ops.append(op)
 
     # kernels at the collocation points, offset to the sampled side
@@ -4636,7 +4702,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
     off = dr * L * _needs_side(mesh, rec, colloc)
     xo = (rec["x"] + side * off * nx) if len(colloc) else np.zeros(0)
     yo = (rec["y"] + side * off * ny) if len(colloc) else np.zeros(0)
-    U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+    U, S = kernels(xo, yo)
     gravity = _check_gravity(gravity, geometry, mesh)
     gshift = _gauged_kernels(mesh, gravity, geometry, mu, nu, use_numba)
     if gshift is not None:
@@ -4647,15 +4713,13 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
         rs = robin_side[colloc] if len(colloc) else np.zeros(0, int)
         roff = np.where(rs != 0, dr * L, 0.0) if len(colloc) else np.zeros(0)
         rx, ry = (rec["x"] + rs * roff * nx, rec["y"] + rs * roff * ny) if len(colloc) else (xo, yo)
-        Ur, _, _ = get_kernels(rx, ry, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
-        Ur = Ur - gshift[None]
+        Ur = kernels(rx, ry)[0] - gshift[None]
         sg = _self_gravity_setup(mesh, gravity, dr)
         phi_h = phi_r = sigma = None
         if sg is not None:  # the surface mass of every source column, from the displacement on both faces
             Uc = []
             for px_, py_ in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"])):
-                Uk, _, _ = get_kernels(px_, py_, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
-                Uc.append(Uk - gshift[None])
+                Uc.append(kernels(px_, py_)[0] - gshift[None])
             sigma = _surface_mass(sg, *Uc)
             phi_h, phi_r = sg["phi"](xo, yo), sg["phi"](rx, ry)
         field_h, field_r = _gravity_field(gravity, xo, yo), _gravity_field(gravity, rx, ry)
@@ -4685,7 +4749,7 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             raise ValueError(f"{name} must be 'mean', 'all' or 'point', got {val!r}")
     if _row_type is None:
         _warn_point_rows(mesh, rec, colloc, h_rows, t_rows, stacklevel=_stacklevel)
-    kq = dict(geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+    kq = kernels
     if (h_rows != "point" and _row_type in (None, "t") and "force" in mesh.kinds
             and mesh.basis["force"] in _QUADRATIC_FORCE and len(colloc)):
         ih = np.flatnonzero((rec["kind"] == "force") & (mesh.bc_type[colloc] == "h").all(axis=1))
@@ -4697,14 +4761,12 @@ def assemble(mesh, *, geometry, mu=None, nu=None, side=-1, dr=1e-9, use_numba=No
             ks, idx_f, _ = mesh.subset("force")
             Tf = mesh.transform("force", geometry=geometry)
             Tf = Tf if geometry == "antiplane" else Tf.reshape(Tf.shape[0] * 2, -1)
-            from .force_hats import force_node_matrix_quadratic
-            Mf = force_node_matrix_quadratic(ks, geometry=geometry, reference="local")
             cols_f = mesh.columns("force", geometry=geometry)
-            for i in ih:
+            for i in ih:  # the node matrix is the identity in the local frame: the element's own node values
                 le = int(rec["local"][i])
                 op = np.zeros((pe, n_cols))
-                op[:, cols_f] = sum(_QUAD_FORCE_MEAN[j] * Mf[pe * (3 * le + j): pe * (3 * le + j + 1)]
-                                    for j in range(3)) @ Tf
+                op[:, cols_f] = sum(_QUAD_FORCE_MEAN[j] * Tf[pe * (3 * le + j): pe * (3 * le + j + 1)]
+                                    for j in range(3))
                 ops[i] = op
     if t_rows != "point" and _row_type in (None, "t") and "slip" in mesh.kinds and len(colloc):
         # any traction component (a roller's t_local too; its u_local row reads U, which is unchanged)
@@ -4955,9 +5017,9 @@ def _element_mean_points(rec, sel, els, colloc, offset, nx, ny):
 
 def _apply_mean_tractions(mesh, mm, Tg, Tl, nx, ny, sx, sy, pe, kq):
     """Tg, Tl (global, local traction kernels at the collocation points) with the rows of `mm` replaced by their
-    element means."""
+    element means. kq(x, y) gives the (U, S) kernels of the mesh at points."""
     r, n_q = mm["rows"], len(mm["w"])
-    _, Sq, _ = get_kernels(mm["x"].ravel(), mm["y"].ravel(), mesh, **kq)
+    Sq = kq(mm["x"].ravel(), mm["y"].ravel())[1]
 
     def rp(a):
         return np.repeat(a[r], n_q)
@@ -5823,7 +5885,7 @@ def _split_reactions(mesh, x, geometry):
 
 
 def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_field=None, use_numba=None,
-                    background=None, completion=True, gravity=None):
+                    background=None, completion=True, gravity=None, _stack=False):
     """Displacement and stress components at observation points from a solution x.
 
     Returns a dict: antiplane "uz", "sxz", "syz"; plane strain "ux", "uy", "sxx",
@@ -5851,11 +5913,10 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
     shape = np.shape(x_obs)
     xo, yo = _obs(x_obs, y_obs)
     mu = _reference_mu(mu, background)
-    U, S, _ = get_kernels(xo, yo, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
     gravity = _check_gravity(gravity, geometry, mesh)
+    gshift = sg = None
     if gravity is not None:  # the gauge of `assemble` (absolute displacements under gravity)
         gshift = _gauged_kernels(mesh, gravity, geometry, mu, nu, use_numba)
-        U = U - gshift[None]
         sg = _self_gravity_setup(mesh, gravity)
         if sg is not None:
             Uc = []
@@ -5863,12 +5924,14 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
                 Uk, _, _ = get_kernels(px_, py_, mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
                 Uc.append(Uk - gshift[None])
             sigma_rows = _surface_mass(sg, *Uc)
-    x = np.asarray(x, dtype=float).ravel()
-    x, reactions = _split_reactions(mesh, x, geometry)
-    if reactions:
-        background = _with_sources(background, reactions, geometry, mu, nu)
+    # _stack (internal, the time series of `ViscoelasticOperator`): x holds one solution per row, and every
+    # field gets a leading axis; the kernels are built once for all of them
+    X = np.asarray(x, dtype=float)
+    X = X.reshape(len(X), -1) if _stack else X.reshape(1, -1)
+    n_t = len(X)
+    split = [_split_reactions(mesh, xk, geometry) for xk in X]
+    X = np.array([xk for xk, _ in split]).reshape(n_t, -1)
     names_u, names_s, _ = _COMPONENTS[geometry]
-    names_s = tuple(n if geometry == "planestrain" else n for n in names_s)
     if isinstance(mu_field, str):
         if mu_field != "reference":
             raise ValueError(f'mu_field must be None, a callable, a number or "reference", got {mu_field!r}')
@@ -5880,30 +5943,55 @@ def evaluate_fields(mesh, x, x_obs, y_obs, *, geometry, mu=None, nu=None, mu_fie
         scale = np.asarray(mu_field(xo, yo), dtype=float) / mu
     else:
         scale = np.broadcast_to(np.asarray(mu_field, dtype=float), xo.shape) / mu
-    if completion and mesh.bc_type is not None and mesh.mu_minus is not None:
-        background = _with_sources(background, completion_sources(mesh, geometry=geometry, mu=mu, nu=nu),
-                                   geometry, mu, nu)
-    bg = background(xo, yo) if background is not None else None
+    # the background of each solution: the given field, its reaction sources (they differ between solutions)
+    # and the completion sources
+    comp = (completion_sources(mesh, geometry=geometry, mu=mu, nu=nu)
+            if completion and mesh.bc_type is not None and mesh.mu_minus is not None else [])
+    shared = not any(len(r) for _, r in split)
+    bgs, bg_vals = [], []
+    for _, reactions in (split[:1] if shared else split):
+        f = _with_sources(background, reactions, geometry, mu, nu) if reactions else background
+        f = _with_sources(f, comp, geometry, mu, nu)
+        bgs.append(f)
+        bg_vals.append(f(xo, yo) if f is not None else None)
+    if shared:
+        bgs, bg_vals = bgs * n_t, bg_vals * n_t
+    # kernels in chunks of observation points (they hold n_obs x n_columns x 5 numbers and more while built)
+    n_cols = max(X.shape[1], 1)
+    chunk = max(256, int(_FIELD_CHUNK_BYTES // (8 * 5 * 3 * n_cols)))
+    vals = {name: np.empty((n_t, len(xo))) for name in names_u + names_s}
+    for a in range(0, max(len(xo), 1), chunk):
+        sl = slice(a, a + chunk)
+        U, S, _ = get_kernels(xo[sl], yo[sl], mesh, geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)
+        if gshift is not None:
+            U = U - gshift[None]
+        for K, names in ((U, names_u), (S, names_s)):
+            for k, name in enumerate(names):
+                Kk = kernel_matrix(K[:, :, k : k + 1])
+                vals[name][:, sl] = (Kk @ X[0])[None] if n_t == 1 else (Kk @ X.T).T
     out = {}
-    for k, name in enumerate(names_u):
-        v = kernel_matrix(U[:, :, k : k + 1]) @ x
-        out[name] = (v + (bg[name] if bg is not None else 0.0)).reshape(shape)
-    for k, name in enumerate(names_s):
-        v = kernel_matrix(S[:, :, k : k + 1]) @ x + (bg[name] if bg is not None else 0.0)
-        out[name] = (scale * v).reshape(shape)
+    for name in names_u:
+        out[name] = np.array([vals[name][t] + (bg_vals[t][name] if bg_vals[t] is not None else 0.0)
+                              for t in range(n_t)])
+    for name in names_s:
+        out[name] = np.array([scale * (vals[name][t] + (bg_vals[t][name] if bg_vals[t] is not None else 0.0))
+                              for t in range(n_t)])
     if gravity is not None:  # physical stress: tau = sigma' + chi I, chi = rho (g u_e + phi_1)
         gg, ex, ey = _gravity_field(gravity, xo, yo)
-        ue = gg * (ex * out["ux"].ravel() + ey * out["uy"].ravel())
+        ue = gg * (ex * out["ux"] + ey * out["uy"])  # (n_t, n_obs)
         if sg is not None:
-            sigma = sigma_rows @ x
-            if background is not None:
-                fm, fp = background(sg["xm"], sg["ym"]), background(sg["xp"], sg["yp"])
-                sigma = sigma - (sg["rho_p"] * (sg["nx"] * fp["ux"] + sg["ny"] * fp["uy"])
-                                 - sg["rho_m"] * (sg["nx"] * fm["ux"] + sg["ny"] * fm["uy"]))
-            ue = ue + sg["phi"](xo, yo) @ sigma
-        chi = mesh.density_at(xo, yo).reshape(shape) * ue.reshape(shape)
+            phi = sg["phi"](xo, yo)
+            for t in range(n_t):
+                sigma = sigma_rows @ X[t]
+                if bgs[t] is not None:
+                    fm, fp = bgs[t](sg["xm"], sg["ym"]), bgs[t](sg["xp"], sg["yp"])
+                    sigma = sigma - (sg["rho_p"] * (sg["nx"] * fp["ux"] + sg["ny"] * fp["uy"])
+                                     - sg["rho_m"] * (sg["nx"] * fm["ux"] + sg["ny"] * fm["uy"]))
+                ue[t] = ue[t] + phi @ sigma
+        chi = mesh.density_at(xo, yo)[None] * ue
         out["sxx"], out["syy"] = out["sxx"] + chi, out["syy"] + chi
-    return out
+    lead = (n_t,) if _stack else ()
+    return {name: v.reshape(lead + shape) for name, v in out.items()}
 
 
 def plot_mesh(mesh, ax=None, *, show_normals=True, show_moduli=True, offset=0.2, cmap="viridis"):

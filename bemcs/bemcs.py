@@ -135,63 +135,48 @@ def initialize_els():
 
 
 def standardize_els_geometry(els, reorder=True):
-    for i in range(len(els.x1)):
+    """Fill the derived geometry of the elements (angles, lengths, centres, rotation matrices, unit vectors,
+    nodes) from their end points x1, y1, x2, y2. With reorder=True the end points are swapped where needed so
+    that x1 <= x2. Vectorized over the elements."""
+    n = len(els.x1)
+    if n == 0:
+        return
+    if reorder == True:  # noqa: E712  (as before: numpy booleans count)
         # If neccesary change order of end points so that
         # x1 is closest to negative infinity
-        if (els.x2[i] < els.x1[i]) & (reorder == True):
+        swap = np.flatnonzero(np.asarray(els.x2) < np.asarray(els.x1))
+        for i in swap:
             els.x2[i], els.x1[i] = els.x1[i], els.x2[i]
             els.y2[i], els.y1[i] = els.y1[i], els.y2[i]
+    x1, y1, x2, y2 = (np.asarray(v, dtype=float).reshape(n) for v in (els.x1, els.y1, els.x2, els.y2))
+    dx = x2 - x1
+    dy = y2 - y1
+    magnitude = np.sqrt(dx**2.0 + dy**2.0)
+    angles = np.arctan2(dy, dx)
+    c, s_ = np.cos(angles), np.sin(angles)
+    ci, si = np.cos(-angles), np.sin(-angles)
+    x_centers, y_centers = 0.5 * (x2 + x1), 0.5 * (y2 + y1)
 
-        dx = els.x2[i] - els.x1[i]
-        dy = els.y2[i] - els.y1[i]
-        magnitude = np.sqrt(dx**2.0 + dy**2.0)
-        els.angles = np.append(els.angles, np.arctan2(dy, dx))
-        els.lengths = np.append(els.lengths, magnitude)
-        els.half_lengths = np.append(els.half_lengths, 0.5 * els.lengths[i])
-        els.x_centers = np.append(els.x_centers, 0.5 * (els.x2[i] + els.x1[i]))
-        els.y_centers = np.append(els.y_centers, 0.5 * (els.y2[i] + els.y1[i]))
-        els.rot_mats = np.append(
-            els.rot_mats,
-            np.array(
-                [
-                    [np.cos(els.angles[i]), -np.sin(els.angles[i])],
-                    [np.sin(els.angles[i]), np.cos(els.angles[i])],
-                ]
-            ),
-        ).reshape(-1, 2, 2)
-        els.rot_mats_inv = np.append(
-            els.rot_mats_inv,
-            np.array(
-                [
-                    [np.cos(-els.angles[i]), -np.sin(-els.angles[i])],
-                    [np.sin(-els.angles[i]), np.cos(-els.angles[i])],
-                ]
-            ),
-        ).reshape(-1, 2, 2)
-        els.x_normals = np.append(els.x_normals, -dy / magnitude)
-        els.y_normals = np.append(els.y_normals, dx / magnitude)
-        els.x_shears = np.append(els.x_shears, dx / magnitude)
-        els.y_shears = np.append(els.y_shears, dy / magnitude)
-        els.x_nodes = np.append(
-            els.x_nodes,
-            np.array(
-                [
-                    els.x_centers[i] - (2 / 3 * dx / 2),
-                    els.x_centers[i],
-                    els.x_centers[i] + (2 / 3 * dx / 2),
-                ]
-            ),
-        ).reshape(-1, 3)
-        els.y_nodes = np.append(
-            els.y_nodes,
-            np.array(
-                [
-                    els.y_centers[i] - (2 / 3 * dy / 2),
-                    els.y_centers[i],
-                    els.y_centers[i] + (2 / 3 * dy / 2),
-                ]
-            ),
-        ).reshape(-1, 3)
+    def add(old, new):  # appended to what is there, as the element loop did (empty for new elements)
+        old = np.asarray(old)
+        return new if old.size == 0 else np.append(old, new).reshape((-1,) + new.shape[1:])
+
+    els.angles = add(els.angles, angles)
+    els.lengths = add(els.lengths, magnitude)
+    els.half_lengths = add(els.half_lengths, 0.5 * magnitude)
+    els.x_centers = add(els.x_centers, x_centers)
+    els.y_centers = add(els.y_centers, y_centers)
+    els.rot_mats = add(els.rot_mats, np.stack([np.stack([c, -s_], axis=1), np.stack([s_, c], axis=1)], axis=1))
+    els.rot_mats_inv = add(els.rot_mats_inv,
+                           np.stack([np.stack([ci, -si], axis=1), np.stack([si, ci], axis=1)], axis=1))
+    els.x_normals = add(els.x_normals, -dy / magnitude)
+    els.y_normals = add(els.y_normals, dx / magnitude)
+    els.x_shears = add(els.x_shears, dx / magnitude)
+    els.y_shears = add(els.y_shears, dy / magnitude)
+    els.x_nodes = add(els.x_nodes, np.stack(
+        [x_centers - (2 / 3 * dx / 2), x_centers, x_centers + (2 / 3 * dx / 2)], axis=1))
+    els.y_nodes = add(els.y_nodes, np.stack(
+        [y_centers - (2 / 3 * dy / 2), y_centers, y_centers + (2 / 3 * dy / 2)], axis=1))
 
 
 def get_strainenergy_from_stress(sxx, syy, sxy, mu, nu, conversion="plane_strain"):

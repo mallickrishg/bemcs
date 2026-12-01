@@ -234,10 +234,12 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba, h_rows=h_rows,
                   t_rows=t_rows)
         self._kw = dict(kw, gravity=self.gravity)
-        M, _, rows = _ba.assemble(mesh, _stacklevel=3, gravity=self.gravity, **kw)
+        kc = {}  # the two assemblies sample the same points: their kernels are built once
+        M, _, rows = _ba.assemble(mesh, _stacklevel=3, gravity=self.gravity, _kernels=kc, **kw)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            CT, _, _ = _ba.assemble(mesh, _row_type="t", gravity=self.gravity, _robin=False, **kw)
+            CT, _, _ = _ba.assemble(mesh, _row_type="t", gravity=self.gravity, _robin=False, _kernels=kc, **kw)
+        del kc
         self.rows = rows
         typ, rel, rcomp, rpt = rows["type"], rows["element"], rows["component"], rows["_point"]
         n_rows = len(typ)
@@ -406,14 +408,14 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             return out
         Ur = None
         if self.gravity is not None:
-            Ur = self._layer_kernels(smp["robin_x"], smp["robin_y"])[0]
+            Ur = self._layer_kernels(smp["robin_x"], smp["robin_y"], stress=False)[0]
         Ue_, Se_ = Ue.transpose(0, 2, 1), _mean_stress(self._layer_kernels, Se.transpose(0, 2, 1))
         sg = smp.get("selfgrav")
         Uc_pl = None
         if sg is not None:  # the layer's displacement on the density surfaces (self-gravity)
             Uc_pl = []
             for qx, qy in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"])):
-                Uc_pl.append(self._layer_kernels(qx, qy)[0].transpose(0, 2, 1))
+                Uc_pl.append(self._layer_kernels(qx, qy, stress=False)[0].transpose(0, 2, 1))
         A_pl = _rows_from_kernels(mesh, rows, Ue_, Se_, None if Ur is None else Ur.transpose(0, 2, 1),
                                   Uc=Uc_pl)  # per P_k
         CT_pl = _rows_from_kernels(mesh, rows, Ue_, Se_, row_type="t", robin=False)
@@ -424,10 +426,11 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         A_fl = np.zeros((n_rows, 2 * n_r))
         if self._fl is not None:
             Uf, Sf = self._fault_layer_kernels(px, py)
-            Urf = self._fault_layer_kernels(smp["robin_x"], smp["robin_y"])[0] if self.gravity is not None else None
+            Urf = (self._fault_layer_kernels(smp["robin_x"], smp["robin_y"], stress=False)[0]
+                   if self.gravity is not None else None)
             Uc_fl = None
             if sg is not None:
-                Uc_fl = [self._fault_layer_kernels(qx, qy)[0].transpose(0, 2, 1)
+                Uc_fl = [self._fault_layer_kernels(qx, qy, stress=False)[0].transpose(0, 2, 1)
                          for qx, qy in ((sg["xm"], sg["ym"]), (sg["xp"], sg["yp"]))]
             Sf_ = _mean_stress(self._fault_layer_kernels, Sf.transpose(0, 2, 1))
             A_fl = _rows_from_kernels(mesh, rows, Uf.transpose(0, 2, 1), Sf_,
@@ -573,12 +576,12 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                                               np.asarray(fs(qx, qy)["uy"], float) * np.ones(len(qx))], axis=1)[:, None, :]
                 sig_ = _ba._surface_mass(sgs, ua(sgs["xm"], sgs["ym"]), ua(sgs["xp"], sgs["yp"])) if sgs is not None else None
                 chi_x[:, smp["chi_h"].shape[1] + c_] = _ba._chi_rows(fld, ua(gx, gy), phi_g, sig_)[:, 0]
-            Ug, _ = self._layer_kernels(gx, gy)
+            Ug, _ = self._layer_kernels(gx, gy, stress=False)
             sig_pl = _ba._surface_mass(sgs, *Uc_pl) if sgs is not None else None
             chi_pl = _ba._chi_rows(fld, Ug.transpose(0, 2, 1), phi_g, sig_pl) / mu_k[None, :]  # per pi
             chi_fl = None
             if self._fl is not None:
-                Ugf, _ = self._fault_layer_kernels(gx, gy)
+                Ugf, _ = self._fault_layer_kernels(gx, gy, stress=False)
                 sig_fl = _ba._surface_mass(sgs, *Uc_fl) if sgs is not None else None
                 chi_fl = _ba._chi_rows(fld, Ugf.transpose(0, 2, 1), phi_g, sig_fl)  # per rho
             drho_e = _ba._gravity_roles(mesh)[3]
@@ -633,7 +636,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         self.interface = np.flatnonzero(np.repeat([pts[p][2] == "h" for p in sl_p], 2))
         self.fault = np.flatnonzero(np.repeat([pts[p][2] == "f" for p in sl_p], 2))
         self._pts, self._entries, self._slots = pts, entries, slots
-        self._modes = None
+        self._modes = self._eig_cache = None
         if check_stability is True and n_y <= 3000 or check_stability == "always":
             self.check_stability(stacklevel=3)
 
@@ -643,7 +646,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         except over an inverted density step (`GravityInstabilityWarning`, a physical Rayleigh-Taylor growth).
         Collocation has no discrete energy identity, so this is checked, not guaranteed. The warning names where
         the growing mode lives and the likely cause. Returns the largest real part."""
-        w, V = np.linalg.eig(self.A)
+        w, V = self._eig()
         scale = max(np.abs(w).max(), 1e-300)
         k = int(np.argmax(w.real))
         if w[k].real <= tol * scale or self._inverted:  # inverted density: physical growth, already warned
@@ -736,33 +739,40 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         sub = _ba.Mesh(_ba._subset_els(els, fe), labels="force", basis={"force": "linear"})
         return {"elements": fe, "Fd": Fd, "mesh": sub}
 
-    def _fault_layer_kernels(self, x, y):
-        """Displacement (n, 2, 2 n_r) and stress (n, 3, 2 n_r) of the fault line force per rho component."""
+    def _fault_layer_kernels(self, x, y, stress=True):
+        """Displacement (n, 2, 2 n_r) and stress (n, 3, 2 n_r) of the fault line force per rho component
+        (stress=False: displacement only, the stress is None)."""
         fl = self._fl
         U, S, _ = _ba.get_kernels(x, y, fl["mesh"], geometry="planestrain", mu=self.mu0, nu=self.nu,
                                   use_numba=self._kw["use_numba"])
-        U, S = np.einsum("ofcd,fdr->ocr", U, fl["Fd"]), np.einsum("ofcd,fdr->ocr", S, fl["Fd"])
+        U, S = _ofcd_fdk(U, fl["Fd"]), _ofcd_fdk(S, fl["Fd"]) if stress else None
         if self.gravity is not None:
             U = U - self._gauge("_fl_gauge", self._fault_u_scaled)[None]
         return U, S
 
-    def _layer_kernels(self, x, y, jump_only=False):
+    def _layer_kernels(self, x, y, jump_only=False, stress=True):
         """Displacement (n, 2, n_r) and reference stress (n, 3, n_r) of the pressure layer per unit P_k: the H
         layers of [P] and [dP/dn] minus the jump line force mu0 [P] n on mesh-boundary elements (dropped, see
-        the constructor). jump_only: that dropped line force alone."""
+        the constructor). jump_only: that dropped line force alone. stress=False: displacement only (the stress
+        is None), for the outputs and the rows that read displacements."""
         Ddbl, Dsgl, sub, corr = self._pl
         x, y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
+        S = None
         if jump_only:
-            U, S = np.zeros((len(x), 2, Ddbl.shape[1])), np.zeros((len(x), 3, Ddbl.shape[1]))
+            U = np.zeros((len(x), 2, Ddbl.shape[1]))
+            if stress:
+                S = np.zeros((len(x), 3, Ddbl.shape[1]))
         else:
             Upl, Spl = _pl.element_kernels_pressure_q(x, y, sub, mu=self.mu0, nu=self.nu)
             U = _osc_sk(Upl[..., 0], Ddbl) + _osc_sk(Upl[..., 1], Dsgl)
-            S = _osc_sk(Spl[..., 0], Ddbl) + _osc_sk(Spl[..., 1], Dsgl)
+            if stress:
+                S = _osc_sk(Spl[..., 0], Ddbl) + _osc_sk(Spl[..., 1], Dsgl)
         if corr is not None:
             Uf, Sf = _pl.element_kernels_line_force_q(x, y, corr[0], mu=self.mu0, nu=self.nu)
             sgn = 1.0 if jump_only else -1.0
             U = U + sgn * _ofcd_fdk(Uf, corr[1])
-            S = S + sgn * _ofcd_fdk(Sf, corr[1])
+            if stress:
+                S = S + sgn * _ofcd_fdk(Sf, corr[1])
         if self.gravity is not None and not jump_only:
             U = U - self._gauge("_pl_gauge", self._layer_u_scaled)[None]
         return U, S
@@ -784,7 +794,7 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
                                                  basis={"force": "linear"})
         U, _, _ = _ba.get_kernels(x, y, m, geometry="planestrain", mu=self.mu0, nu=self.nu,
                                   use_numba=self._kw["use_numba"])
-        return np.einsum("ofcd,fdr->ocr", U, fl["Fd"])
+        return _ofcd_fdk(U, fl["Fd"])
 
     def _gauge(self, name, kernel_u):
         """The log gauge of a source set's displacements under gravity (`bemAssembly._log_gauge`, p = 1: force
@@ -1033,8 +1043,9 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         m.bc_value = np.zeros_like(self.mesh.bc_value) if self.mesh.bc_value is not None else None
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            _, b, _ = _ba.assemble(m, background=background, **self._kw)
-            _, bt, _ = _ba.assemble(m, background=background, _row_type="t", _robin=False, **self._kw)
+            kc = {}
+            _, b, _ = _ba.assemble(m, background=background, _kernels=kc, **self._kw)
+            _, bt, _ = _ba.assemble(m, background=background, _row_type="t", _robin=False, _kernels=kc, **self._kw)
         self._bg_tail = None if self.driven is None else self.driven.W @ bt
         sp = self._slot_points()
         f = background(sp[:, 0], sp[:, 1])
@@ -1070,17 +1081,18 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     def _layer_displacement(self, x_obs, y_obs, pi, rho=None):
         """Displacement of the pressure layer for the relaxation pressures pi (n_r,) or (n_t, n_r), and of the fault
         line force for the relaxation tractions rho (2 n_r,) or (n_t, 2 n_r)."""
-        U, _ = self._layer_kernels(x_obs, y_obs)
+        U, _ = self._layer_kernels(x_obs, y_obs, stress=False)
         P = np.atleast_2d(pi) / self._mu_k[None, :]
-        u = np.einsum("ock,tk->toc", U, P)
+        u = np.tensordot(P, U, axes=([1], [2]))  # "ock,tk->toc" through BLAS
         if rho is not None and self._fl is not None:
-            Uf, _ = self._fault_layer_kernels(x_obs, y_obs)
-            u = u + np.einsum("ocr,tr->toc", Uf, np.atleast_2d(rho))
+            Uf, _ = self._fault_layer_kernels(x_obs, y_obs, stress=False)
+            u = u + np.tensordot(np.atleast_2d(rho), Uf, axes=([1], [2]))
         return u
 
     def _fields(self, xd, x_obs, y_obs, use_numba=None):
         return _ba.evaluate_fields(self.mesh, xd, x_obs, y_obs, geometry=self.geometry, mu=self.mu0, nu=self.nu,
-                                   use_numba=use_numba, completion=False, gravity=self.gravity, mu_field="reference")
+                                   use_numba=use_numba, completion=False, gravity=self.gravity, mu_field="reference",
+                                   _stack=np.ndim(xd) == 2)
 
     def velocity(self, x_obs, y_obs, y, v=None, use_numba=None):
         """Displacement rate (ux, uy) at the observation points, (n_obs, 2)."""
@@ -1097,11 +1109,9 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         xd = (self._MinvR @ (self._Lam @ Y.T)).T
         if v is not None:
             xd = xd + np.outer(t, self._MinvB @ v)
-        out = []
-        for x in xd:
-            g = self._fields(x, x_obs, y_obs, use_numba)
-            out.append(np.column_stack([np.ravel(g["ux"]), np.ravel(g["uy"])]))
-        return np.array(out) + self._layer_displacement(x_obs, y_obs, (self._Lpi @ Y.T).T, (self._Lrho @ Y.T).T)
+        g = self._fields(xd, x_obs, y_obs, use_numba)
+        out = np.stack([g["ux"].reshape(len(t), -1), g["uy"].reshape(len(t), -1)], axis=2)
+        return out + self._layer_displacement(x_obs, y_obs, (self._Lpi @ Y.T).T, (self._Lrho @ Y.T).T)
 
     def elastic_displacement(self, x_obs, y_obs, values=None, background=None, use_numba=None):
         """(ux, uy) of the elastic solution for the prescribed data (the state at t = 0+), (n_obs, 2)."""

@@ -44,6 +44,45 @@ class StateSpace:
 _MODES_COND = 1e8  # eigenvector condition number above which relax / integral use matrix exponentials
 
 
+def _norm2_lower(M, iters=200):
+    """A lower bound of the 2-norm of M, within about 2 % of it: power iteration on M^H M from a fixed random
+    start (the bound's relative error is at most about ln(n) / iters whatever the spectrum)."""
+    v = np.random.default_rng(0).standard_normal(M.shape[1])
+    Mh, est = M.conj().T, 0.0
+    for _ in range(iters):
+        nv = np.linalg.norm(v)
+        if not (np.isfinite(nv) and nv > 0):
+            return np.nan
+        u = M @ (v / nv)
+        new = float(np.linalg.norm(u))
+        v = Mh @ u
+        if new <= est * (1 + 1e-12):
+            break
+        est = new
+    return max(est, new)
+
+
+def _cond_below(T, Ti, limit):
+    """cond_2(T) < limit, as `np.linalg.cond(T) < limit` but without the singular value decomposition when
+    cheap bounds settle it: the 1-norms of T and its inverse (cond_1 / n <= cond_2 <= n cond_1), then lower
+    bounds of their 2-norms by power iteration (accurate to about 2 %). Only a condition number within 10 %
+    below the limit is computed exactly."""
+    n = max(len(T), 1)
+    k1 = np.linalg.norm(T, 1) * np.linalg.norm(Ti, 1)
+    if np.isfinite(k1):
+        if k1 * n < limit:
+            return True
+        if k1 / n >= limit:
+            return False
+        k2 = _norm2_lower(T) * _norm2_lower(Ti)  # <= cond_2
+        if np.isfinite(k2):
+            if k2 >= limit:
+                return False
+            if k2 < 0.9 * limit:
+                return True
+    return bool(np.linalg.cond(T) < limit)
+
+
 def _factor(M, E=None, R=None, n_keep=0):
     """A solver b -> M^-1 b. With border blocks E, R (`_border_system`: reaction sources, gauge loads and
     driven rigid motions as columns; gauge and resultant rows): LU of the bordered system, returning x with
@@ -205,10 +244,12 @@ class ViscoelasticOperator:
         self.mu0 = _ba._reference_mu(mu, None)
         kw = dict(geometry=geometry, mu=self.mu0, nu=nu, side=side, dr=dr, use_numba=use_numba, h_rows=h_rows,
                   t_rows=t_rows)
-        M, _, rows = _ba.assemble(mesh, _stacklevel=3, **kw)
+        kc = {}  # the two assemblies sample the same points: their kernels are built once
+        M, _, rows = _ba.assemble(mesh, _stacklevel=3, _kernels=kc, **kw)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            CT, _, rows_t = _ba.assemble(mesh, _row_type="t", **kw)
+            CT, _, rows_t = _ba.assemble(mesh, _row_type="t", _kernels=kc, **kw)
+        del kc
         self._kw = kw
         typ, el = rows["type"], rows["element"]
         n = M.shape[0]
@@ -327,7 +368,7 @@ class ViscoelasticOperator:
             "kelvin_point": np.array([r_pt[k] for k in range(n_r) if k_of_r[k] >= 0], int),
             "kelvin_side": np.array([r_side[k] for k in range(n_r) if k_of_r[k] >= 0], int),
         }
-        self._modes = None
+        self._modes = self._eig_cache = None
 
     # ------------------------------------------------------------------ inputs and initial state
     def input_vector(self, values, resultants=None):
@@ -394,8 +435,9 @@ class ViscoelasticOperator:
         m.bc_value = np.zeros_like(self.mesh.bc_value) if self.mesh.bc_value is not None else None
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            _, b, _ = _ba.assemble(m, background=background, **self._kw)
-            _, bt, _ = _ba.assemble(m, background=background, _row_type="t", **self._kw)
+            kc = {}
+            _, b, _ = _ba.assemble(m, background=background, _kernels=kc, **self._kw)
+            _, bt, _ = _ba.assemble(m, background=background, _row_type="t", _kernels=kc, **self._kw)
         self._bg_tail = None if self.driven is None else self.driven.W @ bt
         return b, bt[self._pts]
 
@@ -442,14 +484,21 @@ class ViscoelasticOperator:
             xd = xd + self._MinvB @ v
         return xd
 
+    def _eig(self):
+        """Eigenvalues and eigenvectors of A, computed once (shared by `modes` and the stability check)."""
+        if getattr(self, "_eig_cache", None) is None:
+            self._eig_cache = np.linalg.eig(self.A)
+        return self._eig_cache
+
     def modes(self):
         """Eigenvalues w, eigenvectors T and T^-1 of A (cached). A has many repeated eigenvalues (zero for
         elastic points and held tractions, one Kelvin rate per Burgers side), so T can be ill-conditioned;
         `relax` and `integral` then use matrix exponentials instead (`modes_reliable`)."""
         if self._modes is None:
-            w, T = np.linalg.eig(self.A)
-            self._modes = (w, T, np.linalg.inv(T))
-            self._modes_ok = np.linalg.cond(T) < _MODES_COND
+            w, T = self._eig()
+            Ti = np.linalg.inv(T)
+            self._modes = (w, T, Ti)
+            self._modes_ok = _cond_below(T, Ti, _MODES_COND)
         return self._modes
 
     @property
@@ -459,14 +508,20 @@ class ViscoelasticOperator:
         return self._modes_ok
 
     def _expm_integral(self, y0, t, forcing):
-        """State and its time integral at times t for dy/dt = A y + f, y(0) = y0 (block matrix exponential)."""
+        """State and its time integral at times t for dy/dt = A y + f, y(0) = y0, from one matrix exponential of
+        size n + 2 per time: with B = [[A, f, y0], [0, 0, 1], [0, 0, 0]], exp(B t) = [[E, c1, c2], ...] has
+        E = exp(A t), c1 = int_0^t exp(A s) f ds and c2 = int_0^t y(s) ds, so y(t) = E y0 + c1."""
         n = self.n_y
-        f = np.zeros(n) if forcing is None else np.asarray(forcing, float)
-        B = np.zeros((3 * n, 3 * n))
-        B[:n, :n], B[:n, 2 * n:], B[n:2 * n, :n] = self.A, np.eye(n), np.eye(n)
-        z0 = np.r_[np.asarray(y0, float), np.zeros(n), f]
-        Z = np.array([sla.expm(B * ti) @ z0 for ti in t])
-        return Z[:, :n], Z[:, n:2 * n]
+        y0 = np.asarray(y0, float)
+        B = np.zeros((n + 2, n + 2))
+        B[:n, :n], B[:n, n + 1], B[n, n + 1] = self.A, y0, 1.0
+        if forcing is not None:
+            B[:n, n] = np.asarray(forcing, float)
+        Y, I = np.empty((len(t), n)), np.empty((len(t), n))
+        for k, ti in enumerate(t):
+            E = sla.expm(B * ti)
+            Y[k], I[k] = E[:n, :n] @ y0 + E[:n, n], E[:n, n + 1]
+        return Y, I
 
     def relax(self, y0, t, v=None, g_r=None):
         """State at times t after y0 (closed form): T exp(Lambda t) T^-1 y0. With constant rates v (and
@@ -590,8 +645,10 @@ class ViscoelasticOperator:
 
     # ------------------------------------------------------------------ outputs
     def _fields(self, xd, x_obs, y_obs, use_numba=None):
+        """Fields of the unknowns xd; a 2-D xd (one solution per row, e.g. per time) gives a leading axis and
+        builds the kernels once."""
         return _ba.evaluate_fields(self.mesh, xd, x_obs, y_obs, geometry=self.geometry, mu=self.mu0,
-                                   use_numba=use_numba, completion=False)
+                                   use_numba=use_numba, completion=False, _stack=np.ndim(xd) == 2)
 
     def velocity(self, x_obs, y_obs, y, v=None, use_numba=None):
         """Displacement rate uz at observation points for state y and rates v."""
@@ -606,7 +663,7 @@ class ViscoelasticOperator:
         xd = (self._MinvR @ (self._Lam @ Y.T)).T
         if v is not None:
             xd = xd + np.outer(t, self._MinvB @ v)
-        return np.array([self._fields(x, x_obs, y_obs, use_numba)["uz"] for x in xd])
+        return self._fields(xd, x_obs, y_obs, use_numba)["uz"]
 
     def elastic_displacement(self, x_obs, y_obs, values=None, background=None, use_numba=None):
         """uz of the elastic solution for the prescribed data (the state at t = 0+)."""
