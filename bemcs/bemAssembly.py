@@ -1084,6 +1084,72 @@ _BASES = {
     "force": ("hat", "quadratic", "linear", "constant", "trapezoid"),
 }
 _PATCH_BASES = ("hat", "trapezoid")
+# frame of the slip-gradient continuity rows at ordinary (two-element) nodes (notes/curved_faults_theory.md):
+# "local" (each element's own t, n components; admits every rigid motion of a polygon), "global" (x, y; the rows
+# before 2026-12, which exclude the rigid rotations of a curved polygon: first-order shear on curved faults) or
+# "auto" (local on resolved curves, global at isolated corners, `slip_gradient_corners`)
+_SLIP_GRADIENT_FRAMES = ("auto", "local", "global")
+DEFAULT_SLIP_GRADIENT_FRAME = "auto"
+# "auto": a two-element node is a corner if its kink angle exceeds CORNER_MIN_ANGLE and CORNER_RATIO times the
+# kink angle of each neighbouring two-element node along the chain (an isolated bend, not a resolved curve)
+CORNER_RATIO = 2.0
+CORNER_MIN_ANGLE = np.deg2rad(5.0)
+
+
+def _check_gradient_frame(frame):
+    frame = DEFAULT_SLIP_GRADIENT_FRAME if frame is None else frame
+    if frame not in _SLIP_GRADIENT_FRAMES:
+        raise ValueError(f"slip_gradient_frame must be one of {_SLIP_GRADIENT_FRAMES}, got {frame!r}")
+    return frame
+
+
+def slip_gradient_corners(els, ratio=None, min_angle=None):
+    """Two-element nodes of a mesh that are corners: (k, 2) points.
+
+    The kink angle at a node shared by exactly two elements is the angle between their tangents (0 on a straight
+    run). A node is a corner if its angle exceeds `min_angle` (CORNER_MIN_ANGLE, 5 degrees) and `ratio`
+    (CORNER_RATIO, 2) times the angle at each neighbouring two-element node (the other ends of its two elements;
+    tips and junctions count as 0): an isolated bend, which refinement does not smooth. Nodes on a resolved
+    curve (neighbouring angles alike, e.g. every node of a regular polygon) are not corners. Under
+    slip_gradient_frame="auto" corners keep the global-frame gradient rows and all other two-element nodes get
+    the local-frame rows (notes/curved_faults_theory.md)."""
+    ratio = CORNER_RATIO if ratio is None else ratio
+    min_angle = CORNER_MIN_ANGLE if min_angle is None else min_angle
+    at = _nodes_to_elements(els)
+    x1, y1 = np.asarray(els.x1, float), np.asarray(els.y1, float)
+    x2, y2 = np.asarray(els.x2, float), np.asarray(els.y2, float)
+    t = np.column_stack([x2 - x1, y2 - y1])
+    t /= np.hypot(t[:, 0], t[:, 1])[:, None]
+    angle = {}
+    for q, es in at.items():
+        if len(es) == 2:
+            a, b = sorted(es)
+            angle[q] = float(np.arccos(np.clip(t[a] @ t[b], -1.0, 1.0)))
+    corners = []
+    for q, th in angle.items():
+        if th <= min_angle:
+            continue
+        nb = [angle.get(r, 0.0) for e in at[q]
+              for r in ((float(x1[e]), float(y1[e])), (float(x2[e]), float(y2[e]))) if r != q]
+        if th > ratio * max(nb + [0.0]):
+            corners.append(q)
+    return np.array(corners, float).reshape(-1, 2)
+
+
+def _local_gradient_nodes(els, nodes3, gradient_frame, corners=None):
+    """Per label_nodes index (3 e + k) in `nodes3`: True where the slip-gradient row is in the local frame."""
+    frame = _check_gradient_frame(gradient_frame)
+    nodes3 = np.asarray(nodes3, int).ravel()
+    if frame != "auto":
+        return np.full(len(nodes3), frame == "local")
+    corners = slip_gradient_corners(els) if corners is None else np.asarray(corners, float).reshape(-1, 2)
+    if not len(corners):
+        return np.ones(len(nodes3), bool)
+    cs = {(float(x), float(y)) for x, y in corners}
+    e, k = nodes3 // 3, nodes3 % 3
+    px = np.where(k == 0, np.asarray(els.x1, float)[e], np.asarray(els.x2, float)[e])
+    py = np.where(k == 0, np.asarray(els.y1, float)[e], np.asarray(els.y2, float)[e])
+    return np.array([(float(a), float(b)) not in cs for a, b in zip(px, py)], bool)
 # force bases built on the quadratic-force element DOFs (node values at x1, midpoint, x2; `force_quadratic`); the
 # others ("linear", "constant", "trapezoid") on the linear ramps
 _QUADRATIC_FORCE = ("quadratic", "hat")
@@ -1436,14 +1502,15 @@ def one_ring_support(els, e, at_point=None):
     return [start[0], e, end[0]] + start[1:] + end[1:]
 
 
-def _ring_hat(els, support, e, geometry):
+def _ring_hat(els, support, e, geometry, gradient_frame=None, corners=None):
     """Hat of element e on `support` (element indices): unit slip at e's centre, the
     `continuity_rows` of the sub-mesh (overlaps, triple junctions; slip and gradient zero
     at open nodes). (len(support), 3, pe, pe) element coefficients."""
     pe = 1 if geometry == "antiplane" else 2
     sub = _subset_els(els, support)
     le = list(support).index(e)
-    A_sub, _ = continuity_rows(sub, kind="slip", geometry=geometry)
+    A_sub, _ = continuity_rows(sub, kind="slip", geometry=geometry, gradient_frame=gradient_frame,
+                               corners=corners)
     m_local, _ = slip_node_matrices(sub, geometry=geometry, reference="local")
     M = np.vstack((m_local[pe * (3 * le + 1) : pe * (3 * le + 1) + pe], A_sub))
     n_unknowns = 3 * pe * len(support)
@@ -1457,7 +1524,7 @@ def _ring_hat(els, support, e, geometry):
     return np.linalg.solve(M, rhs).reshape(len(support), 3, pe, pe)
 
 
-def one_ring_hat_coefficients(els, *, geometry):
+def one_ring_hat_coefficients(els, *, geometry, gradient_frame=None):
     """One-ring hats (notes/tasks.md 7.4): one hat per non-tip element of the mesh.
 
     Support: the element plus every element sharing one of its end nodes (two
@@ -1475,10 +1542,11 @@ def one_ring_hat_coefficients(els, *, geometry):
     pe = 1 if geometry == "antiplane" else 2
     centres = hat_elements(els)
     at_point = _nodes_to_elements(els)
+    corners = slip_gradient_corners(els) if _check_gradient_frame(gradient_frame) == "auto" else None
     T = np.zeros((n_els * 3, pe, len(centres), pe))
     for p, e in enumerate(centres):
         support = sorted(one_ring_support(els, e, at_point))
-        coefs = _ring_hat(els, support, e, geometry)
+        coefs = _ring_hat(els, support, e, geometry, gradient_frame, corners)
         for k, g in enumerate(support):
             T[3 * g : 3 * g + 3, :, p, :] = coefs[k]
     return T[:, 0, :, 0] if geometry == "antiplane" else T
@@ -1494,16 +1562,16 @@ def one_ring_connectivity(els):
     return np.array([r + [-1] * (width - len(r)) for r in rows], dtype=int).reshape(-1, width)
 
 
-def hat_coefficients(els, connectivity=None, *, geometry):
+def hat_coefficients(els, connectivity=None, *, geometry, gradient_frame=None):
     """Transform from quadratic-slip element DOFs to hat patches.
 
     connectivity=None: one-ring hats, one per non-tip element, from the mesh
     topology (see `one_ring_hat_coefficients`; covers triple junctions).
     connectivity (n_patches, 3): one hat per row on that chain of 3 elements, with
     unit slip (t or n, local frame) at the centre of the middle element, zero slip
-    and slip gradient at the open ends, and continuous slip and slip gradient
-    (global frame) at the two internal nodes; on a straight run this equals the
-    one-ring hat of the middle element.
+    and slip gradient at the open ends, and continuous slip (global frame) and slip
+    gradient (in `gradient_frame`, as in `continuity_rows`) at the two internal nodes;
+    this equals the one-ring hat of the middle element.
     connectivity (n_patches, k > 3): rows with elements in columns 4 and up (-1 where
     unused) are triple-junction hats: the centre e2 with all its neighbours, e.g.
     [e1, e2, e3, e4] when three elements meet at one end of e2. Their hat is the
@@ -1512,7 +1580,7 @@ def hat_coefficients(els, connectivity=None, *, geometry):
     and (3 n_els, 2, n_patches, 2) [dof, direction_in, patch, direction_out] in plane strain.
     """
     if connectivity is None:
-        return one_ring_hat_coefficients(els, geometry=geometry)
+        return one_ring_hat_coefficients(els, geometry=geometry, gradient_frame=gradient_frame)
     if geometry not in _GEOMETRIES:
         raise ValueError(f"geometry must be one of {_GEOMETRIES}, got {geometry!r}")
     conn = _check_connectivity(connectivity, len(els.x_centers))
@@ -1520,17 +1588,18 @@ def hat_coefficients(els, connectivity=None, *, geometry):
     pe = 1 if geometry == "antiplane" else 2
     n_unknowns = 9 * pe
     T = np.zeros((n_els * 3, pe, n_p, pe))
+    corners = slip_gradient_corners(els) if _check_gradient_frame(gradient_frame) == "auto" else None
     for p in range(n_p):
         if conn.shape[1] > 3 and (conn[p, 3:] >= 0).any():  # triple-junction hat
             support = [int(g) for g in conn[p] if g >= 0]
-            coefs = _ring_hat(els, support, int(conn[p, 1]), geometry)
+            coefs = _ring_hat(els, support, int(conn[p, 1]), geometry, gradient_frame, corners)
             for local, e in enumerate(support):
                 T[3 * e : 3 * e + 3, :, p, :] = coefs[local]
             continue
         sub = _subset_els(els, conn[p, :3])
         index_open, index_overlap, _ = _core.label_nodes(sub, verbose=False)
         m_slip, m_grad = slip_node_matrices(sub, geometry=geometry, reference="global")
-        m_local, _ = slip_node_matrices(sub, geometry=geometry, reference="local")
+        m_local, m_grad_local = slip_node_matrices(sub, geometry=geometry, reference="local")
         rows = [m_local[pe * 4 + c] for c in range(pe)]  # centre of the middle element
         for node in index_open:
             n = int(np.abs(node).item())
@@ -1542,9 +1611,10 @@ def hat_coefficients(els, connectivity=None, *, geometry):
                 sa, sb = 1, -1
             else:
                 sa, sb = -1, 1
+            loc = geometry != "antiplane" and _local_gradient_nodes(sub, [abs(a)], gradient_frame, corners)[0]
             rows += [
                 sa * M[pe * abs(a) + c] + sb * M[pe * abs(b) + c]
-                for M in (m_slip, m_grad)
+                for M in (m_slip, m_grad_local if loc else m_grad)
                 for c in range(pe)
             ]
         A = np.array(rows)
@@ -2017,7 +2087,8 @@ def trapezoid_coefficients(els, connectivity=None, *, geometry, breaks=None, tol
     return T[:, 0, :, 0] if geometry == "antiplane" else T
 
 
-def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=None, taper_tips=False):
+def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=None, taper_tips=False,
+                    gradient_frame=None):
     """Transform T from element-basis DOFs to the requested basis (see notes/tasks.md 7.2). Force hats act on the
     quadratic-force element DOFs (`force_hats.force_hat_coefficients`, breaks: where a chain is cut, e.g. fault
     crossings); the other force bases on the linear ramps."""
@@ -2041,7 +2112,7 @@ def basis_transform(els, *, kind, basis, geometry, connectivity=None, breaks=Non
             tapered = None
         return force_hat_coefficients(els, geometry=geometry, breaks=breaks, tapered=tapered)
     if basis == "hat":
-        return hat_coefficients(els, connectivity, geometry=geometry)
+        return hat_coefficients(els, connectivity, geometry=geometry, gradient_frame=gradient_frame)
     return trapezoid_coefficients(els, connectivity, geometry=geometry, breaks=breaks)
 
 
@@ -2154,7 +2225,7 @@ def force_node_matrix(els, *, geometry, reference="global"):
     return _node_matrix(els, lambda e: _FORCE_AT_NODES, geometry, reference)
 
 
-def continuity_rows(els, *, kind, geometry):
+def continuity_rows(els, *, kind, geometry, gradient_frame=None, corners=None):
     """Continuity rows A (A c = 0) for element-basis coefficients of one source type.
 
     kind="slip" (quadratic): open nodes (fault tips) are clamped: slip = 0 and
@@ -2164,13 +2235,25 @@ def continuity_rows(els, *, kind, geometry):
     boundary-condition row (see `tip_elements`). kind="force" (linear): open nodes:
     force = 0; overlapping nodes: force continuity; triple junctions are an
     error. Force is solved with trapezoids only; the force rows serve to check
-    that trapezoids are continuous (A T = 0). Rows act on global-frame quantities. Returns (A, info) where info
+    that trapezoids are continuous (A T = 0). Returns (A, info) where info
     holds per-row arrays: node_type, quantity, node (label_nodes index), x, y.
+
+    Frames (plane strain): slip values, open-node rows and triple-junction rows act on global (x, y)
+    quantities. gradient_frame (None: DEFAULT_SLIP_GRADIENT_FRAME, "auto") sets the frame of the slip-gradient
+    rows at overlapping (two-element) nodes: "local", continuity of d/ds of each element's own (t, n)
+    components, which every rigid motion of a polygon satisfies (on a circle, uniform tangential slip is then an
+    exact rigid rotation); "global", continuity of d/ds of the (x, y) components, which excludes rigid
+    rotations of a curved polygon and leaves a first-order shear error on curved faults; "auto", local except at
+    corners (`slip_gradient_corners`; `corners` overrides the points, e.g. those of a whole mesh for a sub-mesh),
+    which keep the global rows (notes/curved_faults_theory.md). The frames agree on straight runs.
     """
     index_open, index_overlap, index_triple = _core.label_nodes(els, verbose=False)
     pe = 1 if geometry == "antiplane" else 2  # components per node
     if kind == "slip":
         M_val, M_grad = slip_node_matrices(els, geometry=geometry)
+        _check_gradient_frame(gradient_frame)
+        M_grad_local = (slip_node_matrices(els, geometry=geometry, reference="local")[1]
+                        if geometry != "antiplane" else M_grad)
 
         def row(M, node3, c):  # node3 = 3 e + k in label_nodes numbering
             return M[pe * node3 + c]
@@ -2203,7 +2286,9 @@ def continuity_rows(els, *, kind, geometry):
             for c in range(pe):
                 add(row(M, n, c), "open", q, n)
 
-    for a, b in index_overlap:
+    local = (_local_gradient_nodes(els, [abs(a) for a, _ in index_overlap], gradient_frame, corners)
+             if kind == "slip" and len(index_overlap) else np.zeros(len(index_overlap), bool))
+    for i, (a, b) in enumerate(index_overlap):
         if a != 0 and b != 0:
             sa, sb = np.sign(a), np.sign(b)
         elif a == 0:
@@ -2211,6 +2296,8 @@ def continuity_rows(els, *, kind, geometry):
         else:
             sa, sb = -1, 1
         for q, M in quantities:
+            if q == "gradient" and local[i]:
+                M = M_grad_local
             for c in range(pe):
                 add(sa * row(M, abs(a), c) + sb * row(M, abs(b), c), "overlap", q, abs(a))
 
@@ -2889,6 +2976,14 @@ class Mesh:
         eta_plus from eta_M; mu_K_minus, ...; eta_K_minus, ...), infinite where off.
         `rheology_table` writes the table back. (A dict keyed by RHEOLOGY_KEYS, scalars or
         (n_els,) arrays with inf for off, is also accepted.)
+    slip_gradient_frame : "auto" (default), "local" or "global", optional
+        Frame of the slip-gradient continuity at nodes shared by two slip elements (slip hats and the
+        general quadratic form). "local" makes each element's own (shear, normal) slip gradient continuous,
+        so every rigid motion of the polygon is represented exactly (second-order shear traction on curved
+        faults); "global" is the (x, y) form used before 2026-12, first order in shear on curved faults;
+        "auto" is local on resolved curves and global at isolated corners (a kink much sharper than its
+        neighbours, `slip_gradient_corners`), where neither frame is consistent and the former rows are kept
+        (notes/curved_faults_theory.md). All three are identical on straight runs.
     density : path, DataFrame or dict, optional
         Density per element side, the same long format with columns element, side, rho.
         Sides not listed are void (density 0). Stored as `mesh.density` (DENSITY_KEYS:
@@ -2898,7 +2993,8 @@ class Mesh:
     """
 
     def __init__(self, els, labels=None, basis=None, connectivity=None, bc_type=None,
-                 bc_value=None, mu_minus=None, mu_plus=None, rheology=None, density=None):
+                 bc_value=None, mu_minus=None, mu_plus=None, rheology=None, density=None,
+                 slip_gradient_frame=None):
         n_els = len(els.x_centers)
         if bc_type is not None:
             bc_type = np.asarray(bc_type).astype(str)
@@ -3048,11 +3144,12 @@ class Mesh:
         self.mu_minus, self.mu_plus = mus
         self.rheology = _check_rheology(rheology, n_els)
         self.density = _check_density(density, n_els)
+        self.slip_gradient_frame = _check_gradient_frame(slip_gradient_frame)
         self._cache = {}  # per-type subsets and basis transforms (build a new Mesh after editing els)
 
     @classmethod
     def from_csv(cls, path, *, basis=None, connectivity=None, rheology=None, density=None, reorder=False,
-                 length_scale=1.0):
+                 length_scale=1.0, slip_gradient_frame=None):
         """Mesh from a CSV file, one row per element.
 
         Columns: x1, z1, x2, z2, mu_minus, mu_plus, and the boundary conditions as
@@ -3168,6 +3265,7 @@ class Mesh:
         labels = d["label"].astype(str).str.strip().to_numpy() if "label" in d.columns else None
         return cls(
             els, labels=labels, basis=basis, connectivity=connectivity, bc_type=bc_type,
+            slip_gradient_frame=slip_gradient_frame,
             bc_value=value, mu_minus=mu_minus, mu_plus=mu_plus, rheology=rheology, density=density,
         )
 
@@ -3308,7 +3406,8 @@ class Mesh:
             breaks = (self.trapezoid_restart_points()
                       if kind == "force" and self.basis[kind] in ("trapezoid", "hat") else None)
             self._cache[key] = basis_transform(sub, kind=kind, basis=self.basis[kind], geometry=geometry,
-                                               connectivity=conn, breaks=breaks)
+                                               connectivity=conn, breaks=breaks,
+                                               gradient_frame=self.slip_gradient_frame)
         return self._cache[key]
 
     def _transform_sparse(self, kind, *, geometry):
@@ -3462,7 +3561,7 @@ class Mesh:
             if self.basis[k] != _ELEMENT_BASIS[k]:
                 continue
             sub, idx, _ = self.subset(k)
-            A_k, inf = continuity_rows(sub, kind=k, geometry=geometry)
+            A_k, inf = continuity_rows(sub, kind=k, geometry=geometry, gradient_frame=self.slip_gradient_frame)
             A = np.zeros((len(A_k), n_cols))
             A[:, self.columns(k, geometry=geometry)] = A_k
             blocks.append(A)
@@ -4320,7 +4419,8 @@ def _gauged_kernels(mesh, gravity, geometry, mu, nu, use_numba):
         def kernel_u(x, y, s):
             if s not in scaled:
                 scaled[s] = mesh if s == 1.0 else Mesh(_scaled_els(mesh.els, s), labels=lab, basis=dict(mesh.basis),
-                                                     connectivity=conn, bc_type=mesh.bc_type)
+                                                     connectivity=conn, bc_type=mesh.bc_type,
+                                                     slip_gradient_frame=mesh.slip_gradient_frame)
             return get_kernels(x, y, scaled[s], geometry=geometry, mu=mu, nu=nu, use_numba=use_numba)[0]
         pe = 1 if geometry == "antiplane" else 2
         p = np.concatenate([np.full(mesh.n_src(k), 0.0 if k == "slip" else 1.0) for k in kinds])

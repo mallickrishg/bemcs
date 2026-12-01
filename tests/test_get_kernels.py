@@ -151,10 +151,14 @@ def test_antiplane_hat_is_smooth_unit_bump(els_curved):
             np.testing.assert_array_equal(T[3 * e : 3 * e + 3, p], 0)
 
 
-def test_planestrain_hat_is_smooth_unit_bump(els_curved):
-    T = GF.hat_coefficients(els_curved, CONN, geometry="planestrain")
+@pytest.mark.parametrize("frame", ["global", "local"])
+def test_planestrain_hat_is_smooth_unit_bump(els_curved, frame):
+    """Unit slip at the centre, slip continuous (global), slip gradient continuous in the rows' frame (zero at the
+    open ends in either frame)."""
+    T = GF.hat_coefficients(els_curved, CONN, geometry="planestrain", gradient_frame=frame)
     assert T.shape == (12, 2, 2, 2)
-    m_slip, m_grad = GF.slip_node_matrices(els_curved, geometry="planestrain", reference="global")
+    m_slip, _ = GF.slip_node_matrices(els_curved, geometry="planestrain", reference="global")
+    _, m_grad = GF.slip_node_matrices(els_curved, geometry="planestrain", reference=frame)
     for p, (a, b, c) in enumerate(CONN):
         for m in (0, 1):  # unit shear patch, unit normal patch
             coefs = T[:, :, p, m].reshape(-1)  # interleaved [t0, n0, t1, n1, ...]

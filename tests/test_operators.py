@@ -112,9 +112,11 @@ def _old_with_clamped_tips(els, geometry):
 @pytest.mark.parametrize("which", ["curved", "triple"])
 @pytest.mark.parametrize("geometry", ["antiplane", "planestrain"])
 def test_slip_continuity_matches_construct_smoothoperator(els_curved, els_triple, which, geometry):
+    """The global-frame rows are the pre-revamp operator's (the local-frame overlap gradient rows, the default on
+    curves since 2026-12, are checked against the reference node matrices in the next test)."""
     els = els_curved if which == "curved" else els_triple
     n = len(els.x1)
-    A, info = GF.continuity_rows(els, kind="slip", geometry=geometry)
+    A, info = GF.continuity_rows(els, kind="slip", geometry=geometry, gradient_frame="global")
     old = _old_with_clamped_tips(els, geometry)
     if geometry == "planestrain":
         old = old[:, _old_to_new_columns(n)]
@@ -127,6 +129,29 @@ def test_slip_continuity_matches_construct_smoothoperator(els_curved, els_triple
     pe = 1 if geometry == "antiplane" else 2
     n_tip = len(GF.tip_elements(els))
     assert pe * (n - n_tip) + len(A) == 3 * pe * n
+
+
+@pytest.mark.parametrize("which", ["curved", "triple"])
+def test_local_frame_rows_are_jumps_of_the_local_slip_gradient(els_curved, els_triple, which):
+    """gradient_frame="local": the same rows as "global" except at two-element nodes, where the gradient rows are
+    the jump of each element's own (t, n) slip gradient, from the reference node matrices (reference="local")."""
+    els = els_curved if which == "curved" else els_triple
+    n = len(els.x1)
+    A_g, info = GF.continuity_rows(els, kind="slip", geometry="planestrain", gradient_frame="global")
+    A_l, info_l = GF.continuity_rows(els, kind="slip", geometry="planestrain", gradient_frame="local")
+    for key in ("node_type", "quantity", "node"):
+        np.testing.assert_array_equal(info[key], info_l[key])
+    swapped = (info["node_type"] == "overlap") & (info["quantity"] == "gradient")
+    np.testing.assert_array_equal(A_l[~swapped], A_g[~swapped])
+    _, grad_loc = refops.get_matrices_slip_slip_gradient(els, reference="local")
+    grad_loc = grad_loc[:, _old_to_new_columns(n)]
+    c = np.random.default_rng(1).standard_normal(6 * n)
+    g = (grad_loc @ c).reshape(-1, 2)  # local slip gradient at node 3 e + k
+    _, overlap, _ = core.label_nodes(els, verbose=False)
+    jumps = np.concatenate([g[abs(a)] - g[abs(b)] for a, b in overlap])
+    got = A_l[swapped] @ c
+    np.testing.assert_allclose(np.abs(got), np.abs(jumps), atol=1e-12)
+    assert np.abs(A_l[swapped] - A_g[swapped]).max() > 1e-3  # a curved chain: the frames differ
 
 
 def test_tip_elements(els_curved, els_triple):
@@ -145,15 +170,17 @@ def test_force_continuity_rejects_triple_junction(els_triple):
         GF.continuity_rows(els_triple, kind="force", geometry="planestrain")
 
 
+@pytest.mark.parametrize("frame", ["auto", "local", "global"])
 @pytest.mark.parametrize("geometry", ["antiplane", "planestrain"])
-def test_hats_and_trapezoids_satisfy_continuity(els_curved, geometry):
-    """The patch bases lie in the null space of the continuity rows: A T = 0."""
+def test_hats_and_trapezoids_satisfy_continuity(els_curved, geometry, frame):
+    """The patch bases lie in the null space of the continuity rows: A T = 0 (slip hats in each gradient frame)."""
     for kind, fn, conn in (
         ("slip", GF.hat_coefficients, CONN),  # hats: neighbours share two elements
         ("force", GF.trapezoid_coefficients, np.array([[0, 1, 2]])),  # trapezoids: at most one
     ):
-        A, _ = GF.continuity_rows(els_curved, kind=kind, geometry=geometry)
-        T = fn(els_curved, conn, geometry=geometry)
+        kw = {"gradient_frame": frame} if kind == "slip" else {}
+        A, _ = GF.continuity_rows(els_curved, kind=kind, geometry=geometry, **kw)
+        T = fn(els_curved, conn, geometry=geometry, **kw)
         T = T if geometry == "antiplane" else T.reshape(T.shape[0] * 2, -1)
         np.testing.assert_allclose(A @ T, 0, atol=1e-12)
 
