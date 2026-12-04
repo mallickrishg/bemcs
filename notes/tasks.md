@@ -77,6 +77,14 @@ value; successive pairs d = 0.4, 0.2 / 0.2, 0.1 / 0.1, 0.05 (/ 0.05, 0.025), fro
 | Burgers (mu_K 1, eta_K 0.1) / Maxwell eta 5 | as the first | 0.25, 0.085, 0.025; 0.16, 0.062, 0.019 |
 
 | Maxwell / elastic, **curved** interface (Gaussian bump 0.2 high, 0.7 wide; offsets along the normal) | 0.16, 0.026, 0.0059; 0.065, 0.019, 0.0051 | 0.36, 0.13, 0.041; 0.13, 0.044, 0.013 |
+| Same curved interface, **shear and opening slip, no symmetry**, opening with zero net volume (4 pairs, to d = 0.025) | 0.21, 0.033, 0.0075, 0.0018; 0.058, 0.022, 0.0061, 0.0016 | 0.27, 0.10, 0.031, 0.0085; 0.21, 0.063, 0.018, 0.0047 |
+| ... opening with a net volume (0.54) | 0.058, 0.015, 0.0035, 0.00085; 0.040, 0.011, 0.0031, 0.00079 | 0.15, 0.061, 0.019, 0.0055; 0.16, 0.034, 0.0094, 0.0027 |
+
+Mixed slip on the curved interface (2026-12-04, `notebooks/curved_mixed_offset/`, mesh refined around the fault
+only, at most 1140 states, 0.8 GB): fault tractions from the viscous side, extrapolated limit against the
+interface states, as a fraction of the initial shear, worst of t = 0.5, 2, 10, last three pairs: shear 0.099,
+0.045, 0.016 (net volume 0.099, 0.042, 0.014); normal 0.012, 0.0048, 0.0039 (0.013, 0.0070, 0.0041). A net
+opening volume does not spoil the limit from the elastic side: the trapped pressure is continuous in the offset.
 
 Curved interface: the tangential slip of the polygon has a normal component +-V theta / 2 at element ends (the
 turning tangent in the chords' frames; 0.039, 0.020, 0.010 at h = 0.2, 0.1, 0.05), zero at centres, net volume

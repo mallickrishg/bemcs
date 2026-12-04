@@ -48,10 +48,11 @@ def _seg(p, q, n):
     return P[:-1, 0], P[:-1, 1], P[1:, 0], P[1:, 1]
 
 
-def _mesh(case, yf, h, hc=0.1, amp=0.0, wid=0.7, opening=False):
+def _mesh(case, yf, h, hc=0.1, amp=0.0, wid=0.7, opening=False, mixed=False):
     """The rectangles' interfaces (element length h on y = 0, hc elsewhere) and the fault at y = yf, whose nodes
     are the interface's nodes bit for bit (topology uses exact coordinates). `amp`: the common side is the curve
-    y = amp exp(-x^2 / 2 wid^2) instead (fault on it only: yf = 0)."""
+    y = amp exp(-x^2 / 2 wid^2) instead, and an offset fault is moved yf along its normal. `mixed`: shear and opening
+    slip without symmetry, the opening with a net volume."""
     c = CASES[case]
     curve = lambda x: amp * np.exp(-x**2 / (2 * wid**2))  # noqa: E731
 
@@ -71,7 +72,6 @@ def _mesh(case, yf, h, hc=0.1, amp=0.0, wid=0.7, opening=False):
     n_i = len(x1)
     tx1, tx2 = parts[0][0], parts[0][2]
     if amp:  # bend the common side; the walls meet it at its end nodes exactly
-        assert yf == 0
         y_w = float(curve(np.array([W]))[0])
         for arr in (y1, y2):
             arr[arr == 0.0] = y_w
@@ -79,20 +79,27 @@ def _mesh(case, yf, h, hc=0.1, amp=0.0, wid=0.7, opening=False):
     on = np.abs(0.5 * (tx1 + tx2)) < A_F
     fx1, fx2 = tx1[on], tx2[on]
     n_f = len(fx1)
-    s = np.cos(0.5 * np.pi * 0.5 * (fx1 + fx2) / A_F) ** 2
-    els = _els(np.r_[x1, fx1], np.r_[y1, curve(fx1) + yf], np.r_[x2, fx2], np.r_[y2, curve(fx2) + yf])
+    xp = 0.5 * (fx1 + fx2) / A_F
+    s = np.cos(0.5 * np.pi * xp) ** 2
+    slip = np.column_stack([0 * s, s] if opening else [s, 0 * s])
+    if mixed:
+        slip = np.column_stack([(1 - xp**2) ** 2 * (1 + 0.5 * xp), 0.5 * (1 - xp**2) ** 2 * (1 - 0.4 * xp)])
+    xn = np.r_[fx1, fx2[-1]]  # fault nodes: the interface's, moved yf along the curve's normal
+    sl = -xn / wid**2 * curve(xn)
+    fx, fy = xn - yf * sl / np.hypot(sl, 1.0), curve(xn) + yf / np.hypot(sl, 1.0)
+    els = _els(np.r_[x1, fx[:-1]], np.r_[y1, fy[:-1]], np.r_[x2, fx[1:]], np.r_[y2, fy[1:]])
     eps = 1e-7
     P = mat(els.x_centers + eps * els.x_normals, els.y_centers + eps * els.y_normals)
     M = mat(els.x_centers - eps * els.x_normals, els.y_centers - eps * els.y_normals)
     if amp:  # chord centres lie off the smooth curve: the sides of the common edge and the fault by construction
         above, below = c["A"] if c["A"] is not None else c["O"], c["B"]
-        on_curve = np.r_[np.arange(nT), np.arange(n_i, n_i + n_f)]
-        M[on_curve], P[on_curve] = below, above
+        M[:nT], P[:nT] = below, above
+        M[n_i:], P[n_i:] = (below, above) if yf == 0 else ((above, above) if yf > 0 else (below, below))
     rh = {"eta_minus": M[:, 1], "eta_plus": P[:, 1], "mu_K_minus": M[:, 2], "mu_K_plus": P[:, 2],
           "eta_K_minus": M[:, 3], "eta_K_plus": P[:, 3]}
     mesh = bemcs.Mesh(els, labels=np.r_[["f"] * n_i, ["s"] * n_f],
                       bc_type=np.r_[np.array([["h", "h"]] * n_i), np.array([["s", "s"]] * n_f)].astype(str),
-                      bc_value=np.r_[np.zeros((n_i, 2)), np.column_stack([0 * s, s] if opening else [s, 0 * s])],
+                      bc_value=np.r_[np.zeros((n_i, 2)), slip],
                       mu_minus=M[:, 0], mu_plus=P[:, 0], basis={"slip": "hat", "force": "hat"}, rheology=rh)
     return mesh, n_f
 
@@ -107,8 +114,8 @@ def _operator(case, yf, h, **kw):
         return bemcs.ViscoelasticOperator(mesh, geometry="planestrain", nu=NU, mu=1.0), mesh, n_f
 
 
-def _response(case, yf, h):
-    ve, mesh, _ = _operator(case, yf, h)
+def _response(case, yf, h, **kw):
+    ve, mesh, _ = _operator(case, yf, h, **kw)
     y0 = ve.initial_state(mesh.bc_value)
     return ve.elastic_displacement(XO, YO, mesh.bc_value), ve.displacement_change(y0, TS, XO, YO)
 
@@ -185,3 +192,22 @@ def test_opening_slip_on_an_interface():
         p = ve.relax(y0, np.array([100.0]))[0][ve.pressure]
         assert abs(p.mean()) > 100 * p.std()  # relaxed: a uniform trapped pressure
     assert np.abs(res[0] - res[1]).max() < 0.02 * np.abs(res[1]).max()
+
+
+@pytest.mark.slow
+def test_offset_faults_converge_on_a_curved_interface_with_shear_and_opening():
+    """Elastic over Maxwell, the interface a Gaussian bump, slip with shear and opening components and no symmetry
+    (opening with a net volume). Faults offset along the normal by +-d, element length d / 2. Extrapolated limit
+    against the fault on the interface, pairs d = 0.4, 0.2 / 0.2, 0.1 / 0.1, 0.05 / 0.05, 0.025, from the elastic
+    side; from the viscous side (study mesh refined around the fault only):
+    u(0): 0.058, 0.015, 0.0035, 0.00085; 0.040, 0.011, 0.0031, 0.00079.
+    u(t) - u(0), t = 0.5, 2, 10: 0.15, 0.061, 0.019, 0.0055; 0.16, 0.034, 0.0094, 0.0027.
+    Opening with zero net volume: 0.27, 0.10, 0.031, 0.0085; 0.21, 0.063, 0.018, 0.0047.
+    Fault tractions (viscous side, worst time, as a fraction of the initial shear), last two pairs: shear 0.042,
+    0.014 (zero net volume 0.045, 0.016); normal 0.0070, 0.0041."""
+    kw = dict(amp=0.2, mixed=True)
+    u_on, du_on = _response("elastic_over_maxwell", 0.0, 0.05, **kw)
+    for sgn in (1, -1):
+        (u1, du1), (u2, du2) = (_response("elastic_over_maxwell", sgn * d, d / 2, **kw) for d in (0.2, 0.1))
+        assert np.abs(2 * u2 - u1 - u_on).max() < 0.03 * np.abs(u_on).max()
+        assert np.abs(2 * du2 - du1 - du_on).max() < 0.09 * np.abs(du_on).max()

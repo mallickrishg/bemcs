@@ -837,8 +837,9 @@ covered by coincident force (`'h'`) elements. Nothing new is needed, and the fau
   $\mp V\theta/2 = +0.00204$, $-0.00257$ ($h = 0.05$); largest value 0.039, 0.020, 0.010 at $h = 0.2, 0.1, 0.05$;
   $\sum\int S_n\,ds = 10^{-15}$. Nothing is added for it: the sealed region keeps its zero mode, the change of
   displacement converges at second order in $h$ (6.7e-3, 1.5e-3, 3.6e-4 against $h = 0.025$), and the limit of
-  faults offset along the normal agrees as on a flat interface (table in `tasks.md` section 0). Slip that is
-  truly opening (a normal component at the centres) is a different input and is not tested.
+  faults offset along the normal agrees as on a flat interface (table in `tasks.md` section 0). Slip with
+  shear and true opening components and no symmetry (with and without a net volume) passes the same offset
+  test from both sides, to 0.3 to 0.9 % at $d = 0.05, 0.025$ (`tasks.md` section 0).
 - **Material sides on a curved interface.** Assign each element's sides from the element's own orientation,
   not by testing points against the smooth curve: chord centres lie off the curve by the sagitta, and a point
   test then gives some elements the same material on both sides (`MeshPropertyWarning`).
