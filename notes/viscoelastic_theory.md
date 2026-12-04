@@ -798,6 +798,39 @@ part, which the pressure layer carries. It is zero when the traction is continuo
 a fault in uniform density (section 4.2, revised in stage 8). The former fault term $-\rho g[u_y]\mathbf n$ did
 add one, and then this line force was essential: without it the correspondence error was 90 to 110 %.
 
+**(f) A fault lying on an interface** (elastic over viscous, or two viscous materials; built 2026-12-04,
+`tests/test_ve_fault_on_interface.py`). The mesh is the elastic bimaterial one: prescribed-slip elements
+covered by coincident force (`'h'`) elements. Nothing new is needed, and the fault terms of (a) to (e) must
+**not** be added.
+
+- **The interface condition does not see the slip.** Split the reference strain into the slip's delta
+  function, $\tfrac12(\mathbf s\otimes\mathbf n + \mathbf n\otimes\mathbf s)\delta_\Gamma$, and a regular part,
+  $\mathbf C_0:\varepsilon_{\mathrm{reg}} = (\mu_0/\mu)\sigma + \mu_0\mathcal V$ on each side. The slip elements
+  carry the delta function. The line force is the jump of the regular part,
+  $F = -[(\mu_0/\mu)\sigma\cdot\mathbf n + \mu_0\mathcal V\cdot\mathbf n]$. A slipping fault is welded in traction:
+  $\mathbf t = \sigma\cdot\mathbf n$ is continuous whatever the slip. So $F$ is the expression of an interface
+  without slip, and the rows of section 3.4 hold unchanged, with $\dot S$ now including the slip rate.
+- **States.** One traction vector per interface point (continuous, so it serves both faces and is what a
+  fault law reads), a pressure and Kelvin states per viscous side. No jump state $J$: the traction does not
+  jump.
+- **What the fault terms become.** The fault line forces of (a) and (e), $\mu_0[\mathcal P]\mathbf n$ and
+  $\mu_0(\boldsymbol\rho_-/\mu_- - \boldsymbol\rho_+/\mu_+)$, are the right-hand side of the `'h'` rows
+  (section 3.4): the force unknown $\dot F'$ carries them. The pressure jump of (a), $2\mu g_\nu\partial_\ell s$
+  per side, enters through $\hat p_\sigma$ of the slip kernels, sampled inside each side. Each side of the
+  interface is a boundary piece of its own zone; the fault adds no faces.
+- **The defect this removes.** The operator counted a covered fault element as an embedded fault as well:
+  its own face states and jump state, both faces as zone boundaries, and the fault line force on top of the
+  `'h'` rows. For an elastic lid over a Maxwell rectangle that gave a growing mode of rate 0.28 to 0.31
+  (h = 0.2, 0.1) and displacement changes about 50 times too large, with no warning. Covered fault elements
+  are now slip inputs only (`_on_interface`); `fault_on_interface` indexes the interface traction states
+  under them.
+- **Mesh rule.** The fault's nodes must be the interface's nodes bit for bit (`MeshGapWarning` otherwise):
+  region detection uses exact coordinates, and nodes that differ by rounding split the interface into
+  slivers, which changes the zones of the pressure layer (the sealed region then loses its zero mode).
+- **Not covered.** A fault on a density interface with gravity stays refused. Solved slip on the interface
+  (a traction crack) stays refused: close the loop through `state_space`. Opening slip was not tested here
+  (in a sealed region without gravity it does not converge, with or without an interface).
+
 **Built (stage 7)** (`bemcs/viscoelastic_ps.py`, `tests/test_viscoelastic_faults.py`).
 
 - **States.** Prescribed-slip elements with a viscous side are fault points. Each carries a traction

@@ -94,6 +94,7 @@ Building the operator is the expensive step. Everything after it is dense matrix
 | `ve.n_y` | number of states |
 | `ve.state_info` | what each state is: `"kind"`, `"element"`, `"x"`, `"y"`, and more (below) |
 | `ve.fault`, `ve.interface`, `ve.traction` | indices of the traction states at fault points, interface points, and (antiplane) viscous traction boundaries or (plane strain) all traction states |
+| `ve.fault_on_interface` | plane strain: indices of the traction states under a fault that lies on an interface (a subset of `ve.interface`) |
 | `ve.pressure` | plane strain: indices of the pressure states |
 | `ve.inputs` | the prescribed rows that are inputs: `"row"`, `"element"`, `"component"`, `"type"` |
 | `ve.input_vector(values)` | an input vector from an array shaped like `mesh.bc_value` |
@@ -133,8 +134,8 @@ inputs. Driven bodies add one input per driven mode, after the prescribed rows.
 | `xdot(y, v=None)` | the rates of the unknowns of `solve` |
 | `evolve(y0, t_eval, v=None, g_r=None, method="BDF")` | the states from `scipy.integrate.solve_ivp`; `v` may be a function of time |
 | `modes()`, `modes_reliable` | eigenvalues and eigenvectors of $\mathbf A$, and whether the eigenvectors are well conditioned (if not, `relax` and `integral` use matrix exponentials) |
-| `state_space(x_obs, y_obs, remote_mu=None)` | **antiplane only:** the matrices `A`, `B`, `C`, `D` of the model with velocity outputs (below) |
-| `background_rate(background)` | **antiplane only:** the forcing `g_r` of a background stress rate |
+| `state_space(x_obs, y_obs, remote_mu=None)` | the matrices `A`, `B`, `C`, `D` of the model with velocity outputs (below) |
+| `background_rate(background)` | the forcing `g_r` of a background stress rate |
 | `rigid_rate(y, v=None)` | the rigid-motion rates of driven bodies |
 | `check_stability()` | **plane strain only:** the largest real part of the eigenvalues; warns (`SpuriousGrowthWarning`) when it is positive |
 
@@ -217,7 +218,7 @@ The surface load is held, so there are no input rates: the tank relaxes from `y0
 The operator gives the linear part of the mechanics. A friction or creep law is yours:
 
 ```python
-ss = ve.state_space(x_obs, y_obs)          # antiplane: dy/dt = A y + B u, velocity = C y + D u
+ss = ve.state_space(x_obs, y_obs)          # dy/dt = A y + B u, velocity = C y + D u
 
 def rhs(t, state):
     y, theta = split(state)                # bemcs states, and the states of your fault law
@@ -229,14 +230,58 @@ def rhs(t, state):
 ```
 
 - `ss.input_labels` lists the inputs as `(type, element, component)`, in the order of the columns of `ss.B`. With
-  `remote_mu` two more inputs follow: the remote stress rates `sxz` and `syz` in a medium of that modulus.
+  `remote_mu` the remote stress rates in a medium of that modulus follow: `sxz`, `syz` (antiplane) or `sxx`,
+  `syy`, `sxy` (plane strain).
 - `ss.fault`, `ss.interface`, `ss.traction` index the states; `ss.state_info` gives their positions.
 - The fault tractions are states, so at any instant they do not depend on the slip rate at that instant. A law
   with radiation damping is a scalar root-find per fault point.
 - An elastic mesh is the special case with no relaxing states.
 
-In plane strain `state_space` is not implemented yet. Use `ve.A`, `ve.G`, `ve.rhs` and `ve.velocity` directly; the
-fault tractions are `y[ve.fault]` (two components per point).
+### Plane strain
+
+The model has the same form. What differs:
+
+- **States.** Each traction state is a vector in global components: `ss.fault[0::2]` are the $x$ components and
+  `ss.fault[1::2]` the $y$ components at the fault points, on the face the operator samples (`side`, the $-n$ face
+  by default). `ss.state_info["element"][ss.fault[0::2] // 2]` gives their elements. Rotate to the element's frame
+  for the shear and normal traction. After the tractions come the pressures, the Kelvin states and the traction
+  jumps (`state_info["kind"]`).
+- **Inputs.** A fault element has two slip-rate inputs, `("s", element, 0)` along the element and
+  `("s", element, 1)` normal to it.
+- **Outputs.** `ss.output(y, u)` interleaves the components: row `2 i` is $\dot u_x$ and row `2 i + 1` is
+  $\dot u_y$ at point `i`, so `ss.output(y, u).reshape(-1, 2)` equals `ve.velocity(x_obs, y_obs, y, v)`.
+- **Sign.** A positive tangential slip rate lowers the shear traction read this way on its own element, so a
+  resisting law is $v = +f(\tau)$.
+
+```python
+ss = ve.state_space()
+tx, ty = ss.fault[0::2], ss.fault[1::2]
+el = ss.state_info["element"][tx // 2]                      # the element of each fault point
+e = mesh.els
+col = {label: k for k, label in enumerate(ss.input_labels)}
+shear_inputs = np.array([col[("s", int(q), 0)] for q in el])
+
+def fault_rates(y, c_f):                                    # a linear viscous fault, v = tau / c_f
+    tau = y[tx] * e.x_shears[el] + y[ty] * e.y_shears[el]
+    sigma = y[tx] * e.x_normals[el] + y[ty] * e.y_normals[el]   # for laws that use the normal traction
+    u = u_prescribed.copy()                                 # the rates that stay prescribed (loading)
+    u[shear_inputs] = tau / c_f
+    return u
+```
+
+Only fault elements with viscous material on a side carry states. On a fault in elastic rock, prescribe the slip
+rate, as the loading does in this check: a planar fault with $v = \tau / c_f$ inside a Maxwell channel of
+half-thickness $H$ and viscosity $\eta$, between elastic walls moving at $V_{pl}$ relative to each other, reaches
+the Couette partition $v = V_{pl} / (1 + 2 H c_f / \eta)$ to a few parts in a thousand
+(`tests/test_viscoelastic_ps_state_space.py`).
+
+A steady state solves $(\mathbf A + \mathbf B_f \mathbf K)\,\mathbf y = -\mathbf B\,\mathbf u$ with the
+zero modes set aside: the `"fault_jump"` states, which have no dynamics of their own, and the trapped mean
+pressure of a sealed viscous region.
+
+The remote stress-rate columns (and `background_rate`) are verified without gravity. With gravity, the
+`"density_jump"` states get the BEM response only, not the buoyancy of the background's own displacement, as in
+`initial_state(background=...)`.
 
 ## Faults in viscous material
 
@@ -246,6 +291,13 @@ fault tractions are `y[ve.fault]` (two components per point).
 - **Plane strain.** A fault with prescribed slip inside a viscous region is supported. The pressure jumps across
   it, so both faces carry states, and the fault-normal traction relaxes toward the pressure rather than to zero. A
   fault law that uses normal stress must read it from the states.
+- **A fault lying on an interface** (plane strain): an elastic material over a viscous one, or two viscous
+  materials with different moduli or viscosities. Mesh it as in the elastic bimaterial case: prescribed-slip
+  elements with coincident force (`"h"`) elements, each side carrying its material's `mu` and rheology. The
+  fault's nodes must be identical to the interface's nodes (take them from the same array; `MeshGapWarning`
+  fires otherwise). The traction is continuous across the fault, so the interface points under it carry one
+  traction vector for both faces: read it at `ve.fault_on_interface` (`ve.fault` is empty for such a fault).
+  The result is the limit of a fault moved toward the interface from either side.
 - **Not supported:** cracks with a traction condition inside viscous material (plane strain, refused), and a
   fault on a density interface with gravity (refused). Prescribe slip instead, and close the loop with your own
   law.

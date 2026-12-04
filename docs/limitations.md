@@ -60,9 +60,8 @@ is in {doc}`theory/viscoelastic` and {doc}`theory/gravity`.
 - **Traction cracks inside viscous material** (a traction element with viscous material and density on both
   sides). The physics is that of a fault. The obstacle is the state-space form: an unknown crack slip makes the
   pressure-layer input depend on the state rates. Instead, prescribe slip on the fault mesh and close the loop
-  with your own friction or creep law through `ViscoelasticOperator.state_space` (antiplane).
-- **Plane-strain `state_space` and `background_rate`** are not implemented yet, so coupling plane-strain faults to
-  a fault law means working with the operator's matrices directly.
+  with your own friction or creep law through `ViscoelasticOperator.state_space` (antiplane and plane strain;
+  see {doc}`user_guide/viscoelastic`).
 - **A driven body whose elements sample a viscous side.** Drive the body through an elastic part, such as an
   elastic shell around the viscous region.
 - **Plane-strain viscoelasticity needs $\nu < 1/2$.** The elastic part stays compressible, and only the viscous

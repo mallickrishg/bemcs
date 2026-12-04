@@ -26,7 +26,7 @@ import numpy as np
 
 from . import bemAssembly as _ba
 from . import pressure_layer as _pl
-from .viscoelastic import TruncatedPlateWarning, ViscoelasticOperator, _factor, _rates
+from .viscoelastic import StateSpace, TruncatedPlateWarning, ViscoelasticOperator, _factor, _rates
 
 
 
@@ -158,6 +158,14 @@ def _rows_from_kernels(mesh, rows, U, S, Ur=None, row_type=None, robin=True, Uc=
     return out
 
 
+def _point_on_element(els, e, x, y, tol=1e-9):
+    """Whether (x, y) lies on element e (between its ends)."""
+    dx, dy = els.x2[e] - els.x1[e], els.y2[e] - els.y1[e]
+    L2 = dx * dx + dy * dy
+    t = ((x - els.x1[e]) * dx + (y - els.y1[e]) * dy) / L2
+    return bool(abs((x - els.x1[e]) * dy - (y - els.y1[e]) * dx) < tol * L2 and -tol < t < 1 + tol)
+
+
 def _material_side(mesh, e, side):
     """The material side of a traction element: the denser side when densities are given and differ,
     otherwise the side the operator samples (a traction boundary carries its material's properties on both)."""
@@ -170,10 +178,12 @@ def _material_side(mesh, e, side):
 
 class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     """`ViscoelasticOperator` in plane strain (built by `ViscoelasticOperator(mesh, geometry="planestrain",
-    nu=...)`). Same interface: A, G, initial_state, relax, integral, displacement_change, velocity, asymptote
-    (`state_space` and `background_rate` are antiplane only so far). States (`state_info["kind"]`): "traction" vectors (x, y components), "pressure" per viscous
-    side, "kelvin_traction", "kelvin_pressure". `gravity` (flat {"g": g}, or radial / self-gravity as in `solve`) uses the
-    densities of the mesh: the elastic-gravitational matrix of `solve(gravity=...)`. `pressure_offset`: the pressure states are
+    nu=...)`). Same interface: A, G, initial_state, relax, integral, displacement_change, velocity, asymptote,
+    state_space, background_rate. States (`state_info["kind"]`): "traction" vectors (x, y components), "pressure"
+    per viscous side, "kelvin_traction", "kelvin_pressure", then the jumps of the traction "fault_jump" (fault
+    points) and "density_jump" (interface points on a density step, with gravity). `gravity` (flat {"g": g}, or
+    radial / self-gravity as in `solve`) uses the densities of the mesh: the elastic-gravitational matrix of
+    `solve(gravity=...)`. `pressure_offset`: the pressure states are
     sampled that many element lengths into each side (on the element the tangential stress next to a
     line-force layer is under-resolved for every h). `h_rows`, `t_rows`: the row rules of `solve`, used by the
     elastic matrix, the traction states and the pressure-layer columns alike. `fault_states`: how the traction
@@ -182,7 +192,10 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
     (every element of a curved fault), centres elsewhere; "point" (the former default) just off the face at the
     element centre; "all" as the element mean everywhere. The default is to be revisited after the
     fault-in-VE-channel example. On a curved fault whose slip varies along strike the centre value of the normal
-    traction carries an O(h) term from the polygon's kinks that the mean removes (notes/curved_faults_theory.md)."""
+    traction carries an O(h) term from the polygon's kinks that the mean removes (notes/curved_faults_theory.md).
+    A fault lying on an interface (prescribed-slip elements covered by coincident force elements, with the
+    interface's nodes) is a slip input only: the interface points carry the states (`fault_on_interface` indexes
+    the traction states under it), the relaxation and the pressure layer (notes/viscoelastic_theory.md 3.6 (f))."""
 
     def __init__(self, mesh, *, geometry="planestrain", mu=None, nu=None, side=-1, dr=1e-9, use_numba=None,
                  driven=None, gravity=None, pressure_offset=0.5, check_stability=True, h_rows=None, t_rows="mean",
@@ -220,6 +233,13 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         # faults on viscous material: prescribed-slip elements with a viscous side (note 3.6); their slip rows are
         # unchanged, their faces carry states and the pressure layer
         self._is_fault = (labels == "s") & ~is_t & (visc[-1] | visc[1])
+        # a fault lying on an interface (coincident force elements, note 3.6 (f)): the 'h' points of the interface
+        # carry the states, the relaxation and the zone boundaries; the fault enters through its slip rate only
+        from .domain import _covered_by_force
+        f_idx = np.flatnonzero(labels == "f")
+        self._on_interface = np.array([bool(self._is_fault[e]) and _covered_by_force(mesh.els, e, f_idx)
+                                       for e in range(mesh.n_els)])
+        self._is_fault &= ~self._on_interface
         # a traction element with viscous material on both sides is a free boundary (its properties on both sides
         # by convention) unless the densities say both sides are material: then it is a crack, not supported
         if mesh.density is not None:
@@ -642,6 +662,12 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         self.pressure = np.arange(2 * n_sl, 2 * n_sl + n_r)
         self.interface = np.flatnonzero(np.repeat([pts[p][2] == "h" for p in sl_p], 2))
         self.fault = np.flatnonzero(np.repeat([pts[p][2] == "f" for p in sl_p], 2))
+        # traction states under a fault that lies on an interface: the interface points on its elements (the
+        # traction is continuous there, so one vector serves both faces)
+        on_e = np.flatnonzero(self._on_interface)
+        self.fault_on_interface = np.flatnonzero(np.repeat(
+            [pts[p][2] == "h" and any(_point_on_element(mesh.els, e, self.state_info["x"][q], self.state_info["y"][q])
+                                      for e in on_e) for q, p in enumerate(sl_p)], 2)) if len(on_e) else np.zeros(0, int)
         self._pts, self._entries, self._slots = pts, entries, slots
         self._modes = self._eig_cache = None
         if check_stability is True and n_y <= 3000 or check_stability == "always":
@@ -1131,8 +1157,31 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
             y[self.n_y - self._CJ.shape[0]:] = self._CJ @ x
         return y
 
+    def _background_response(self, background):
+        """The elastic response to a background field with zero prescribed data: the states (as
+        `initial_state(zero values, background)`, which is linear in the background) and the unknowns x."""
+        b, bt = self._background_b(background)
+        x = self._M_solve(b, self._tail(False, self._bg_tail))
+        xs = np.array([self.rows["x"][self._pts[p][3][0]] for p, s, e in self._entries])
+        ys = np.array([self.rows["y"][self._pts[p][3][0]] for p, s, e in self._entries])
+        f = background(xs, ys)
+        g = np.zeros(self.n_y)
+        g[:2 * self.n_slots] = self._Ct @ x - bt  # the BEM response plus the background traction itself
+        g[2 * self.n_slots:self.n_p] = self._Cp @ x + self._mu_k / self.mu0 * (1 + self.nu) / 3 * (
+            np.asarray(f["sxx"], float) + np.asarray(f["syy"], float))
+        if self._CJ is not None:  # the jump states follow the BEM response (a uniform background has no jump)
+            g[self.n_y - self._CJ.shape[0]:] = self._CJ @ x
+        return g, x
+
     def background_rate(self, background):
-        raise NotImplementedError("background rates in plane strain: not implemented yet")
+        """g_r: the rate of change of the states from a background stress *rate* (the field passed as a
+        `background` with the stress rate, e.g. `uniform_background(rate, geometry="planestrain", ...)`), for
+        `rhs`, `relax`, `evolve`. It is the elastic response: the traction states get the background traction and
+        the BEM response, the pressure states the background mean stress and the response, the jump states the
+        response. The Kelvin states get nothing. With gravity the rows include the buoyancy of the background's
+        displacement, but the "density_jump" states get the BEM response only (as in `initial_state`): a remote
+        stress with gravity and density steps inside viscous material is not verified."""
+        return self._background_response(background)[0]
 
     def _layer_displacement(self, x_obs, y_obs, pi, rho=None):
         """Displacement of the pressure layer for the relaxation pressures pi (n_r,) or (n_t, n_r), and of the fault
@@ -1184,5 +1233,62 @@ class PlaneStrainViscoelasticOperator(ViscoelasticOperator):
         u = np.column_stack([np.ravel(g["ux"]), np.ravel(g["uy"])])
         return u + self._layer_displacement(x_obs, y_obs, self._Lpi @ Iy, self._Lrho @ Iy)[0]
 
-    def state_space(self, *a, **k):
-        raise NotImplementedError("state_space in plane strain: not implemented yet")
+    def state_space(self, x_obs=None, y_obs=None, *, remote_mu=None, use_numba=None):
+        """The linear time-invariant model for any integrator or coupling the user chooses:
+
+            dy/dt = A y + B u,        velocity at the observation points = C y + D u.
+
+        Inputs u (in this order, `input_labels`): the rates of every prescribed row (`inputs`: slip rates,
+        displacement rates, traction rates, each in the frame of its row; then the driven resultants), so that
+        block of B is `G`; then, if `remote_mu` is given, the remote (far-field) stress rate components (sxx,
+        syy, sxy) in a medium of shear modulus `remote_mu` (labels ("remote", "sxx", -1), ...). Those columns
+        are `background_rate` of the unit uniform stresses.
+        Outputs: the displacement rates at (x_obs, y_obs), if given (kernels evaluated once), interleaved:
+        row 2 i is ux and row 2 i + 1 is uy at point i, so `output(y, u).reshape(-1, 2)` is `velocity(x_obs,
+        y_obs, y, v)`, plus, for remote columns, the rate of the background displacement and of its BEM response.
+        C holds the fields of the unknowns' rates and of the pressure and fault line-force layers.
+        States y: the true traction vectors (x, y components) at the state points (`fault`, `interface`,
+        `traction` indices; `state_info` gives element, position, component and kind), the pressures per viscous
+        side, the Kelvin-filtered tractions and pressures, then the traction jumps. Fault tractions are states,
+        so a fault law reads them from y: rotate (tx, ty) to the element's frame for shear and normal traction.
+        A fault that lies on an interface (coincident force elements) has its tractions among the interface
+        states, at `fault_on_interface` (one vector for both faces: the traction is continuous).
+        """
+        n_in = len(self.inputs["row"])
+        B = [self.G]
+        xdot_in = [self._MinvB]
+        labels = [(str(t), int(e), int(c)) for t, e, c in
+                  zip(self.inputs["type"], self.inputs["element"], self.inputs["component"])]
+        bgs = []
+        if remote_mu is not None:
+            for k, name in enumerate(("sxx", "syy", "sxy")):
+                bg = _ba.uniform_background(np.eye(3)[k], geometry=self.geometry, mu=self.mu0, nu=self.nu,
+                                            mu_medium=remote_mu)
+                g, xb = self._background_response(bg)
+                B.append(g[:, None])
+                xdot_in.append(xb[:, None])
+                labels.append(("remote", name, -1))
+                bgs.append(bg)
+        B = np.hstack(B)
+        Cm = Dm = None
+        if x_obs is not None:
+            xo, yo = _ba._obs(x_obs, y_obs)
+            n_o = len(xo)
+            # displacement of unit unknowns (the fields of `velocity`: gauge under gravity, reaction sources)
+            f = self._fields(np.eye(self._MinvR.shape[0]), xo, yo, use_numba)
+            Uk = np.empty((2 * n_o, self._MinvR.shape[0]))
+            Uk[0::2], Uk[1::2] = f["ux"].T, f["uy"].T
+            Cm = Uk @ (self._MinvR @ self._Lam)
+            Ul, _ = self._layer_kernels(xo, yo, stress=False)  # (n_obs, 2, n_r), per P_k = pi_k / mu_k
+            Cm += ((Ul / self._mu_k[None, None, :]) @ self._Lpi).reshape(2 * n_o, -1)
+            if self._fl is not None:
+                Uf, _ = self._fault_layer_kernels(xo, yo, stress=False)  # (n_obs, 2, 2 n_r), per rho
+                Cm += (Uf @ self._Lrho).reshape(2 * n_o, -1)
+            Dm = Uk @ np.hstack(xdot_in)
+            for k, bg in enumerate(bgs):
+                fb = bg(xo, yo)
+                Dm[0::2, n_in + k] += np.asarray(fb["ux"], float)
+                Dm[1::2, n_in + k] += np.asarray(fb["uy"], float)
+        return StateSpace(A=self.A, B=B, C=Cm, D=Dm, input_labels=labels, state_info=self.state_info,
+                          fault=self.fault, interface=self.interface, traction=self.traction,
+                          fault_on_interface=self.fault_on_interface)

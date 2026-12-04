@@ -1,0 +1,137 @@
+r"""A fault lying on a viscoelastic interface in plane strain (notes/viscoelastic_theory.md section 3.6 (f)).
+
+The fault is prescribed-slip elements covered by coincident force ('h') elements that share its nodes. The true
+traction is continuous across a slipping fault, so the interface condition is the one of an interface without slip:
+the fault is a slip input only, and the interface points under it carry the states, the relaxation and the zone
+boundaries of the pressure layer. (Counted as an embedded fault as well, the operator had a growing mode of rate
+0.3 and displacements 50 times too large, without a warning.)
+
+Geometry: a closed rectangle B = [-W, W] x [-D, 0] below the interface y = 0, optionally a second one A above it,
+in an elastic full space. The fault is |x| <= 1 with a cos^2 taper of tangential slip, on the interface or offset by
++-d from it.
+
+- structure: no fault or fault-jump states, the interface states under the fault are indexed, the trapped pressure
+  of the sealed viscous material stays a zero mode and nothing grows;
+- the limit of faults offset by +-d into either side, d -> 0 (element length d / 2), is the fault on the interface:
+  displacements at t = 0 and their change by t = 0.5, 2, 10.
+"""
+
+import warnings
+
+import numpy as np
+import pytest
+
+import bemcs
+from meshes import _els
+
+W, D, A_F, NU = 3.0, 2.0, 1.0, 0.25
+INF = np.inf
+XO = np.array([0.5, -1.2, 0.3, 2.0, 0.0, -0.6, 4.0, 0.0])
+YO = np.array([1.0, 0.8, -1.0, -0.5, 1.5, -1.5, 0.5, 3.0])
+TS = np.array([0.5, 2.0, 10.0])
+# material below (B), above (A; None: the outside fills the upper side), outside: (mu, eta, mu_K, eta_K)
+CASES = {
+    "elastic_over_maxwell": dict(B=(1, 1, INF, INF), A=None, O=(1, INF, INF, INF)),
+    "stiff_elastic_over_maxwell": dict(B=(1, 1, INF, INF), A=None, O=(3, INF, INF, INF)),
+    "viscosity_contrast": dict(B=(1, 1, INF, INF), A=(1, 10, INF, INF), O=(1, INF, INF, INF)),
+    "modulus_and_viscosity_contrast": dict(B=(1, 1, INF, INF), A=(2, 0.3, INF, INF), O=(1, INF, INF, INF)),
+    "burgers_under_maxwell": dict(B=(1, 1, 1, 0.1), A=(1, 5, INF, INF), O=(1, INF, INF, INF)),
+}
+
+
+def _seg(p, q, n):
+    t = np.linspace(0, 1, n + 1)
+    P = np.asarray(p, float)[None] + t[:, None] * (np.asarray(q, float) - np.asarray(p, float))[None]
+    return P[:-1, 0], P[:-1, 1], P[1:, 0], P[1:, 1]
+
+
+def _mesh(case, yf, h, hc=0.1):
+    """The rectangles' interfaces (element length h on y = 0, hc elsewhere) and the fault at y = yf, whose nodes
+    are the interface's nodes bit for bit (topology uses exact coordinates)."""
+    c = CASES[case]
+
+    def mat(x, y):
+        out = np.empty((len(x), 4))
+        out[:] = c["O"]
+        out[(np.abs(x) < W) & (y < 0) & (y > -D)] = c["B"]
+        if c["A"] is not None:
+            out[(np.abs(x) < W) & (y > 0) & (y < D)] = c["A"]
+        return out
+    nT, nS, nB = int(round(2 * W / h)), int(round(D / hc)), int(round(2 * W / hc))
+    parts = [_seg((-W, 0), (W, 0), nT), _seg((W, -D), (W, 0), nS), _seg((W, -D), (-W, -D), nB),
+             _seg((-W, 0), (-W, -D), nS)]
+    if c["A"] is not None:
+        parts += [_seg((W, 0), (W, D), nS), _seg((W, D), (-W, D), nB), _seg((-W, D), (-W, 0), nS)]
+    x1, y1, x2, y2 = (np.concatenate(v) for v in zip(*parts))
+    n_i = len(x1)
+    tx1, tx2 = parts[0][0], parts[0][2]
+    on = np.abs(0.5 * (tx1 + tx2)) < A_F
+    fx1, fx2 = tx1[on], tx2[on]
+    n_f = len(fx1)
+    s = np.cos(0.5 * np.pi * 0.5 * (fx1 + fx2) / A_F) ** 2
+    els = _els(np.r_[x1, fx1], np.r_[y1, np.full(n_f, yf)], np.r_[x2, fx2], np.r_[y2, np.full(n_f, yf)])
+    eps = 1e-7
+    P = mat(els.x_centers + eps * els.x_normals, els.y_centers + eps * els.y_normals)
+    M = mat(els.x_centers - eps * els.x_normals, els.y_centers - eps * els.y_normals)
+    rh = {"eta_minus": M[:, 1], "eta_plus": P[:, 1], "mu_K_minus": M[:, 2], "mu_K_plus": P[:, 2],
+          "eta_K_minus": M[:, 3], "eta_K_plus": P[:, 3]}
+    mesh = bemcs.Mesh(els, labels=np.r_[["f"] * n_i, ["s"] * n_f],
+                      bc_type=np.r_[np.array([["h", "h"]] * n_i), np.array([["s", "s"]] * n_f)].astype(str),
+                      bc_value=np.r_[np.zeros((n_i, 2)), np.column_stack([s, 0 * s])],
+                      mu_minus=M[:, 0], mu_plus=P[:, 0], basis={"slip": "hat", "force": "hat"}, rheology=rh)
+    return mesh, n_f
+
+
+def _operator(case, yf, h):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", bemcs.SpuriousGrowthWarning)
+        warnings.simplefilter("error", bemcs.MeshGapWarning)
+        warnings.simplefilter("ignore", bemcs.ThinLayerResolutionWarning)  # an offset fault one d from the interface
+        mesh, n_f = _mesh(case, yf, h)
+        return bemcs.ViscoelasticOperator(mesh, geometry="planestrain", nu=NU, mu=1.0), mesh, n_f
+
+
+def _response(case, yf, h):
+    ve, mesh, _ = _operator(case, yf, h)
+    y0 = ve.initial_state(mesh.bc_value)
+    return ve.elastic_displacement(XO, YO, mesh.bc_value), ve.displacement_change(y0, TS, XO, YO)
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_fault_on_an_interface_is_a_slip_input_only(case):
+    """h = 0.2. The interface points carry the states; the sealed viscous material keeps its trapped-pressure zero
+    mode and nothing grows."""
+    ve, mesh, n_f = _operator(case, 0.0, 0.2)
+    kinds = set(ve.state_info["kind"].tolist())
+    assert "fault_jump" not in kinds and len(ve.fault) == 0
+    assert len(ve.fault_on_interface) == 2 * n_f and set(ve.fault_on_interface) <= set(ve.interface)
+    xs = ve.state_info["x"][ve.fault_on_interface[0::2] // 2]
+    np.testing.assert_allclose(np.sort(xs), np.sort(mesh.els.x_centers[mesh.labels == "s"]), atol=1e-12)
+    w = np.linalg.eigvals(ve.A)
+    assert w.real.max() < 1e-8 * np.abs(w).max()
+    # one zero mode: a uniform pressure in the sealed viscous material (two regions in contact share it, since the
+    # normal traction is continuous across their common side)
+    assert (np.abs(w) < 1e-8 * np.abs(w).max()).sum() == 1
+    ss = ve.state_space()
+    np.testing.assert_array_equal(ss.fault_on_interface, ve.fault_on_interface)
+    # a slip rate on the fault reaches the traction states under it
+    col = [k for k, lab in enumerate(ss.input_labels) if lab[0] == "s" and lab[2] == 0]
+    assert len(col) and np.abs(ss.B[np.ix_(ve.fault_on_interface, col)]).max() > 0.1
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("case, tol", [("elastic_over_maxwell", 0.13), ("modulus_and_viscosity_contrast", 0.10)])
+def test_offset_faults_converge_to_the_fault_on_the_interface(case, tol):
+    """Faults at +-d, element length d / 2, d = 0.2 and 0.1: the linear extrapolation to d = 0 against the fault
+    on the interface (h = 0.05), as a fraction of the largest value. Measured for u(t) - u(0), from above / below
+    (pairs d = 0.4, 0.2 / 0.2, 0.1 / 0.1, 0.05 / 0.05, 0.025):
+    elastic over Maxwell 0.30, 0.104, 0.031, 0.0085 / 0.23, 0.086, 0.027, 0.0074;
+    modulus and viscosity contrast 0.20, 0.077, 0.023 / 0.18, 0.061, 0.018;
+    stiff elastic lid, viscosity contrast, Burgers under Maxwell: 0.012 to 0.029 at the pair 0.1, 0.05.
+    Elastic displacements: 0.020 to 0.037 at the pair 0.2, 0.1. The on-interface result itself changes by 1e-3
+    from h = 0.1 to 0.025. (Before the fix it was about 50 times too large.)"""
+    u_on, du_on = _response(case, 0.0, 0.05)
+    for sgn in (1, -1):
+        (u1, du1), (u2, du2) = _response(case, sgn * 0.2, 0.1), _response(case, sgn * 0.1, 0.05)
+        assert np.abs(2 * u2 - u1 - u_on).max() < 0.05 * np.abs(u_on).max()
+        assert np.abs(2 * du2 - du1 - du_on).max() < tol * np.abs(du_on).max()

@@ -51,11 +51,12 @@ faults, free surfaces, material interfaces. This page lists what is supported, w
 | Interfaces with a rheology contrast | yes | yes | equal moduli allowed |
 | Traction boundaries of a viscous region | yes | yes | |
 | Fault with prescribed slip inside a viscous region | yes | yes | plane strain: the pressure jumps across the fault |
+| Fault with prescribed slip on an interface with a rheology contrast | yes | yes | coincident slip and interface elements sharing nodes; plane strain: tractions at `fault_on_interface` |
 | Traction crack inside a viscous region | not treated as a crack | refused | prescribe slip instead |
 | Closed-form relaxation (`relax`, `displacement_change`) | yes | yes | |
 | Relaxed end state (`asymptote`) | yes | yes; raises when there is no finite relaxed state | |
-| `state_space` (matrices with velocity outputs) | yes | refused (not implemented) | use `A`, `G`, `rhs`, `velocity` |
-| `background_rate` (remote stress rate) | yes | refused (not implemented) | |
+| `state_space` (matrices with velocity outputs) | yes | yes | plane strain: outputs interleaved (ux, uy per point) |
+| `background_rate` (remote stress rate) | yes | yes | plane strain: (sxx, syy, sxy); not verified with gravity |
 | Background stress in the initial state | yes | yes | `initial_state(background=...)` |
 | Driven bodies | yes | yes | refused when the driven elements sample a viscous side |
 | Gravity | n/a | yes: flat, radial, self-gravity | |

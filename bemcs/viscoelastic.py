@@ -25,10 +25,12 @@ _PRESCRIBED = ("s", "u", "u_local", "t", "t_local")
 class StateSpace:
     """dy/dt = A y + B u and outputs C y + D u (see `ViscoelasticOperator.state_space`)."""
 
-    def __init__(self, *, A, B, C, D, input_labels, state_info, fault, interface, traction):
+    def __init__(self, *, A, B, C, D, input_labels, state_info, fault, interface, traction, fault_on_interface=None):
         self.A, self.B, self.C, self.D = A, B, C, D
         self.input_labels, self.state_info = input_labels, state_info
         self.fault, self.interface, self.traction = fault, interface, traction
+        # plane strain: the traction states under faults that lie on an interface (a subset of `interface`)
+        self.fault_on_interface = np.zeros(0, int) if fault_on_interface is None else fault_on_interface
 
     def rhs(self, y, u):
         return self.A @ y + self.B @ u

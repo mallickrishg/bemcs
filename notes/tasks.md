@@ -5,11 +5,16 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 
 ---
 
-## 0. OPEN PROBLEMS AND TO-DO (updated 2026-12-01): read this first
+## 0. OPEN PROBLEMS AND TO-DO (updated 2026-12-04): read this first
 
 **Still open (index; details below or in the section named).** Completed work is struck through (~~like this~~).
 
-- **Next:** `state_space` and `background_rate` for the plane-strain VE operator (below, "TODO").
+- ~~**Next:** `state_space` and `background_rate` for the plane-strain VE operator~~ done 2026-12-04 (below,
+  "Plane-strain state space and faults on interfaces").
+- **Open from that work:** remote stress with gravity and density steps in viscous material (the `density_jump`
+  states take the BEM response only); reaction-source and driven-body paths of plane-strain `state_space`
+  untested; opening slip on an interface untested; fault tractions next to an interface converge slowly in the
+  offset (below).
 - **Refused by design until derived:** a fault on a density interface; traction cracks inside viscous material
   (`docs/limitations.md`).
 - **Junction family (deferred by the user):** an interface ending on the open tip of a clamped wall
@@ -24,6 +29,61 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
 - **Later / low priority:** far-field quadrature for r/a > 100 (T2); Green's functions with non-zero boundary
   values; spatially varying nu; triangle force sources (tests, numba); GitHub wiki tutorials (superseded by the docs
   site).
+
+**Plane-strain state space and faults on interfaces (2026-12-04, branch `example-fault-in-VE`, uncommitted
+at the time of writing).**
+
+*`state_space` / `background_rate`* (`tests/test_viscoelastic_ps_state_space.py`). dy/dt = A y + B u, velocity
+= C y + D u. B = [G | remote columns]; C = U_obs MinvR Lam + (U_layer / mu_k) Lpi + U_faultlayer Lrho; D = U_obs
+MinvB, plus the background displacement and its BEM response for the remote columns (sxx, syy, sxy in a medium
+`remote_mu`). Outputs interleaved (ux, uy per point). Remote columns equal `initial_state(0, background)`.
+
+| Check | Result |
+|---|---|
+| `ss.rhs` vs `ve.rhs`; `ss.output` vs `ve.velocity` (tank fault, with and without gravity) | 0; 1e-15 |
+| Matrix exponential of the state space vs `relax`, `displacement_change`, constant slip rate | 1e-9 |
+| Remote columns vs the exact elastic inclusion (mu 3 in 1), n = 48 / 96 | traction 1.9e-3 / 4.6e-4; pressure 1.0e-2 / 3.7e-3 |
+| Closed loop, planar fault with v = tau / c_f in the Maxwell stadium channel (L_c = 8), steady slip rate vs V_pl / (1 + 2 H c_f / eta), mean over abs(x) < 4, c_f = 0.1 / 1 / 10; H = 1, h = 0.5 | 1.3e-3 / 2.9e-3 / 5.9e-3 |
+| ... h = 0.25; h = 0.125 | 1.1e-3 / 1.5e-3 / 2.2e-3; 1.1e-3 / 1.0e-3 / 4.2e-4 |
+| ... H = 0.5, h = 0.25; h = 0.125 | 1.1e-4 / 7.7e-4 / 3.2e-3; 4.4e-5 / 2.6e-4 / 1.3e-3 |
+| Closed-loop matrix, largest real part (rates up to 160) | 9e-10, the open-loop value (fault-jump states); one zero mode (trapped pressure), not excited |
+
+The c_f = 10 error is resolution; the c_f = 0.1 floor is the channel caps (5.6e-5 at the centre with L_c = 16).
+Sign: a positive tangential slip rate lowers the shear traction state on its own element, so a resisting law is
+v = +tau / c_f (both `side` values). From rest the loop reaches the steady state (slowest rate 3.8e-3).
+
+*Fault lying on an interface* (`viscoelastic_theory.md` 3.6 (f), `tests/test_ve_fault_on_interface.py`). No new
+condition: the traction is continuous across a slipping fault, so the `'h'` rows are those of an interface and
+the fault is a slip input. The operator had also counted it as an embedded fault. Geometry: Maxwell rectangle
+[-3, 3] x [-2, 0] (optionally a second one above) in an elastic full space, fault abs(x) <= 1 on y = 0, cos^2
+slip; faults offset by +-d with element length d / 2.
+
+| Case | Before | After |
+|---|---|---|
+| Elastic over Maxwell, fault on the interface, h = 0.2 / 0.1: largest eigenvalue; u(10) - u(0) | +0.28 / +0.31; about 50 x too large, no warning | 1e-14; changes by 1e-3 from h = 0.1 to 0.025 |
+| Same with fault nodes differing from the interface's by rounding (4e-16) | | regions split into slivers, zero mode lost, erratic; `MeshGapWarning` (exact nodes are the rule) |
+
+Extrapolated limit d -> 0 of the offset faults against the fault on the interface, as a fraction of the largest
+value; successive pairs d = 0.4, 0.2 / 0.2, 0.1 / 0.1, 0.05 (/ 0.05, 0.025), from above; from below:
+
+| Case (below / above) | elastic u | u(t) - u(0), t = 0.5, 2, 10 |
+|---|---|---|
+| Maxwell / elastic | 0.12, 0.020, 0.0045, 0.0012; 0.14, 0.026, 0.0056, 0.0013 | 0.30, 0.10, 0.031, 0.0085; 0.23, 0.086, 0.027, 0.0074 |
+| Maxwell / elastic mu = 3 | 0.14, 0.037, 0.011; 0.10, 0.031, 0.0089 | 0.12, 0.042, 0.012; 0.13, 0.044, 0.013 |
+| Maxwell eta 1 / Maxwell eta 10 | as the first | 0.28, 0.096, 0.029; 0.19, 0.074, 0.023 |
+| Maxwell mu 1, eta 1 / Maxwell mu 2, eta 0.3 | 0.13, 0.025, 0.0068; 0.11, 0.026, 0.0073 | 0.20, 0.077, 0.023; 0.18, 0.061, 0.018 |
+| Burgers (mu_K 1, eta_K 0.1) / Maxwell eta 5 | as the first | 0.25, 0.085, 0.025; 0.16, 0.062, 0.019 |
+
+The raw offset values are first order in d (18 % at d = 0.05 for the first case); their extrapolation closes by
+about 3.4 per halving. No growing mode in any run (on the interface 1e-13 or less, offset 2e-10 or less).
+
+Fault shear traction on abs(x) < 0.8 (offset fault's own states against the interface states under the fault),
+extrapolated limit, error as a fraction of the initial shear, last pair (0.1, 0.05), worst of t = 0.5, 2, 10:
+Maxwell / elastic 0.04 (0.02 at the pair 0.05, 0.025); stiff lid 0.04; eta 1 / eta 10: 0.04 from below, 0.09
+from above; mu and eta contrast 0.03 / 0.04; Burgers 0.03 / 0.07. Converging by 2 to 2.5 per halving, slower
+than the displacements: the traction on a fault a distance d inside one material relaxes at that material's
+rate until the sliver between fault and interface is thin against everything else. At t = 0 the same-modulus
+cases are second order (2e-4 at d = 0.05).
 
 **Curved faults: before / after (branch `curved-fault-shear`; "before" = 4bf030f, global-frame slip-gradient rows;
 "after" = `slip_gradient_frame="auto"`, the new default).** Theory: `curved_faults_theory.md`. Prescribed uniform
@@ -253,7 +313,7 @@ At 100:1 the lid comes out 24 % / 12 % too stiff (h = 0.1 / 0.05).
 - The lid tank's zero eigenvalue is 2e-9 (was 1e-13).
 - Faults A/C with gravity at late times are truncation-limited at L = 60; L = 120 halves the error. This is user
   guidance, not a defect.
-- **TODO (after the speed-up branch is merged; user, 2026-12-01): `state_space` for the plane-strain VE operator.**
+- ~~**TODO (after the speed-up branch is merged; user, 2026-12-01): `state_space` for the plane-strain VE operator.**~~ Done 2026-12-04 (above). The record:
   `PlaneStrainViscoelasticOperator.state_space` raises NotImplementedError. Users who want fault laws (friction,
   creep, the stand-in for traction cracks inside viscous material, which the operator refuses) need the LTI system
   dy/dt = A y + B u with fault slip rates as inputs, fault face tractions as states, and surface velocity outputs
