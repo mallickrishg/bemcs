@@ -88,9 +88,10 @@ is in {doc}`theory/viscoelastic` and {doc}`theory/gravity`.
 
 ### Silent: check by refinement
 
-- **Opening slip in a closed viscous region without gravity does not converge.** Its net volume makes the
-  confined pressure large at the region's corners, where the pressure-gradient term has a first-order error. With
-  gravity, or in a smooth region such as a clamped disk, it converges.
+- **Opening slip in a closed viscous region** leaves a trapped pressure that never relaxes (the elastic part is
+  compressible, and without gravity or a free surface nothing lets the volume out). It converges, but at late
+  times the corners of the region make it first order: 0.8 % and 0.4 % at element lengths 0.1 and 0.05 for a
+  fault on the side of a sealed rectangle, against 0.1 % or less before the pressure dominates.
 - **Corners and dip changes of viscous regions** are first order. Grade the mesh toward them.
 - **Modes whose exact relaxation rate is zero** can carry a small first-order error of either sign, which shows as
   a slow spurious growth in long runs under a constant load. Example: the uniform interface traction of a shell

@@ -13,13 +13,15 @@ Branch: `main` (viscoelasticity merged 2026-11-30). Status is based on reading t
   "Plane-strain state space and faults on interfaces").
 - **Open from that work:** remote stress with gravity and density steps in viscous material (the `density_jump`
   states take the BEM response only); reaction-source and driven-body paths of plane-strain `state_space`
-  untested; opening slip on an interface untested; fault tractions next to an interface converge slowly in the
+  untested; fault tractions next to an interface converge slowly in the
   offset (below).
 - **Refused by design until derived:** a fault on a density interface; traction cracks inside viscous material
   (`docs/limitations.md`).
 - **Junction family (deferred by the user):** an interface ending on the open tip of a clamped wall
   (`ClampedTipWarning`, below).
-- **VE limits found by testing:** opening slip in a closed viscous region without gravity does not converge;
+- **VE limits found by testing:** ~~opening slip in a closed viscous region without gravity does not converge~~
+  (stale: it converges since the force hats and mean rows; first order at late times from the region's corners,
+  `viscoelastic_theory.md` 3.6 Limits, 2026-12-04);
   growing modes on flagged coarse half-space meshes; the lid tank's zero eigenvalue (2e-9, watch); residual R1
   (nu = 0, 1000:1).
 - **Curved faults (branch `curved-fault-shear`, 2026-12-01, not merged):** open from it: corners and junctions with solved

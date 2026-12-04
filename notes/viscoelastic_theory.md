@@ -843,8 +843,8 @@ covered by coincident force (`'h'`) elements. Nothing new is needed, and the fau
   not by testing points against the smooth curve: chord centres lie off the curve by the sagitta, and a point
   test then gives some elements the same material on both sides (`MeshPropertyWarning`).
 - **Not covered.** A fault on a density interface with gravity stays refused. Solved slip on the interface
-  (a traction crack) stays refused: close the loop through `state_space`. Opening slip was not tested here
-  (in a sealed region without gravity it does not converge, with or without an interface).
+  (a traction crack) stays refused: close the loop through `state_space`. Opening slip on the
+  interface converges (Limits below; `test_opening_slip_on_an_interface`).
 
 **Built (stage 7)** (`bemcs/viscoelastic_ps.py`, `tests/test_viscoelastic_faults.py`).
 
@@ -865,9 +865,16 @@ covered by coincident force (`'h'`) elements. Nothing new is needed, and the fau
     as the 2 by 2 Kelvin system (Burgers), to round-off.
   - Side independence.
 - **Limits.**
-  - Opening slip in the closed tank without gravity does not converge. Its net volume makes the confined
-    pressure large at the tank's corners, where $\partial_nP$ has the known corner error (section 3.5a); in
-    the clamped disk it converges.
+  - ~~Opening slip in the closed tank without gravity does not converge~~ (stale since the quadratic force hats,
+    the element-mean rows and the two-point DtN; remeasured 2026-12-04). The tank correspondence check for
+    opening slip, $h$ = 0.2, 0.1, 0.05: without gravity 3.5e-2, 1.1e-3, 1.4e-4 (was 6.7e-2, 8.9e-2, 5.9e-2); with
+    gravity 2.5e-2, 1.8e-3, 2.4e-4 (was 0.22, 0.20, 0.12). What remains: a net volume in a sealed region leaves a
+    trapped uniform pressure (the zero mode), and at late times the corners make the result first order (fault
+    with opening slip on the top side of a sealed Maxwell rectangle in an elastic full space, change of
+    displacement between $h$ = 0.2, 0.1 and 0.1, 0.05: 2.6e-3, 7e-4 at $t = 0.5$; 9e-4, 4e-4 at $t = 10$; 8.2e-3,
+    4.2e-3 at $t = 100$; with quarter-circle corners of radius 0.5: 7e-4, 5e-4, 1e-4, 3e-4 at $h$ = 0.1, 0.05).
+    Not a kernel or formulation limit: the reduction to boundary terms is exact (3.5b); $\partial_nP$ comes from
+    a numerical DtN map of each zone, first order at corners.
   - In an open (truncated) viscous region, the pressure layer drops the far boundary. That is harmless only
     if $P$ decays faster than $1/r$, so opening slip under a truncated free surface drifts; it warns
     (`TruncatedPlateWarning`).

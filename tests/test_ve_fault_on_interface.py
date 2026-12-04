@@ -48,7 +48,7 @@ def _seg(p, q, n):
     return P[:-1, 0], P[:-1, 1], P[1:, 0], P[1:, 1]
 
 
-def _mesh(case, yf, h, hc=0.1, amp=0.0, wid=0.7):
+def _mesh(case, yf, h, hc=0.1, amp=0.0, wid=0.7, opening=False):
     """The rectangles' interfaces (element length h on y = 0, hc elsewhere) and the fault at y = yf, whose nodes
     are the interface's nodes bit for bit (topology uses exact coordinates). `amp`: the common side is the curve
     y = amp exp(-x^2 / 2 wid^2) instead (fault on it only: yf = 0)."""
@@ -92,7 +92,7 @@ def _mesh(case, yf, h, hc=0.1, amp=0.0, wid=0.7):
           "eta_K_minus": M[:, 3], "eta_K_plus": P[:, 3]}
     mesh = bemcs.Mesh(els, labels=np.r_[["f"] * n_i, ["s"] * n_f],
                       bc_type=np.r_[np.array([["h", "h"]] * n_i), np.array([["s", "s"]] * n_f)].astype(str),
-                      bc_value=np.r_[np.zeros((n_i, 2)), np.column_stack([s, 0 * s])],
+                      bc_value=np.r_[np.zeros((n_i, 2)), np.column_stack([0 * s, s] if opening else [s, 0 * s])],
                       mu_minus=M[:, 0], mu_plus=P[:, 0], basis={"slip": "hat", "force": "hat"}, rheology=rh)
     return mesh, n_f
 
@@ -168,3 +168,20 @@ def test_fault_on_a_curved_interface():
         assert w.real.max() < 1e-8 * np.abs(w).max() and (np.abs(w) < 1e-8 * np.abs(w).max()).sum() == 1
         res.append(ve.displacement_change(ve.initial_state(mesh.bc_value), TS, XO, YO))
     assert np.abs(res[0] - res[1]).max() < 0.01 * np.abs(res[1]).max()
+
+
+def test_opening_slip_on_an_interface():
+    """Elastic over Maxwell, opening slip on the fault: a net volume in the sealed region, so a trapped uniform
+    pressure (the zero mode) that does not relax. Measured with every side at h (change of displacement between
+    h = 0.2, 0.1 and 0.1, 0.05): 2.6e-3, 7e-4 at t = 0.5; 9e-4, 4e-4 at t = 10; 8.2e-3, 4.2e-3 at t = 100, where
+    the trapped pressure loads the rectangle's corners (first order). Here the other sides stay at 0.1."""
+    res = []
+    for h in (0.2, 0.1):
+        ve, mesh, n_f = _operator("elastic_over_maxwell", 0.0, h, opening=True)
+        w = np.linalg.eigvals(ve.A)
+        assert w.real.max() < 1e-8 * np.abs(w).max()
+        y0 = ve.initial_state(mesh.bc_value)
+        res.append(ve.displacement_change(y0, np.array([0.5, 10.0, 100.0]), XO, YO))
+        p = ve.relax(y0, np.array([100.0]))[0][ve.pressure]
+        assert abs(p.mean()) > 100 * p.std()  # relaxed: a uniform trapped pressure
+    assert np.abs(res[0] - res[1]).max() < 0.02 * np.abs(res[1]).max()

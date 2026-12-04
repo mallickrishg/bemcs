@@ -124,6 +124,7 @@ def test_gravity_does_not_act_on_a_fault_in_uniform_density(kind):
 
 @pytest.mark.parametrize("kind, gravity, tol", [
     ("planar", False, 6e-2), ("curved", False, 4e-2), ("planar", True, 8e-2), ("curved", True, 5e-2),
+    ("opening", False, 0), ("opening", True, 0),
 ])
 @pytest.mark.slow
 def test_fault_in_a_closed_viscous_tank(kind, gravity, tol):
@@ -131,10 +132,10 @@ def test_fault_in_a_closed_viscous_tank(kind, gravity, tol):
     2.9e-3, curved 5.6e-3 then 3.2e-3, with gravity planar 3.6e-3 then 2.4e-3, curved 7.2e-3 then 4.0e-3 (max over
     the observation points). Trapezoids: planar 9.3e-2, 1.1e-1 then 4.7e-2, 5.6e-2;
     curved 6.3e-2, 8.4e-2 then 2.4e-2, 3.2e-2; with gravity (at the free surface only) planar 9.8e-2, 1.5e-1 then
-    4.9e-2, 7.4e-2 (2.5e-2, 3.8e-2 at h = 0.05), curved 7.8e-2, 1.1e-1 then 3.1e-2, 4.4e-2. Opening slip does not
-    converge here at these h (without gravity 6.7e-2, 8.9e-2, 5.9e-2 at s = 0.3; with gravity 2.2e-1, 2.0e-1,
-    1.2e-1 at s = 0.05): a net volume makes the confined pressure large at the tank's corners, where dP/dn has the
-    known O(1) corner error (note 3.5a); in the clamped disk (no corners) it converges."""
+    4.9e-2, 7.4e-2 (2.5e-2, 3.8e-2 at h = 0.05), curved 7.8e-2, 1.1e-1 then 3.1e-2, 4.4e-2. Opening slip (a net
+    volume in a sealed region: a trapped pressure) converges too since the force hats and mean rows: 3.5e-2, 1.1e-3,
+    1.4e-4 without gravity and 2.5e-2, 1.8e-3, 2.4e-4 with it at h = 0.2, 0.1, 0.05 (before: 6.7e-2, 8.9e-2, 5.9e-2
+    and 2.2e-1, 2.0e-1, 1.2e-1, taken for a corner limit of dP/dn)."""
     (e1, _), (e2, _) = (_laplace_errors(_tank_fault(h, kind, gravity), *V.PS_OBS, gravity) for h in (0.2, 0.1))
     assert e2.max() < 5e-3 and e2.max() < 0.75 * e1.max()
 
