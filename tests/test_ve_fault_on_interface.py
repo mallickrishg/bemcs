@@ -12,6 +12,9 @@ in an elastic full space. The fault is |x| <= 1 with a cos^2 taper of tangential
 
 - structure: no fault or fault-jump states, the interface states under the fault are indexed, the trapped pressure
   of the sealed viscous material stays a zero mode and nothing grows;
+- a curved interface: the tangential slip of the polygon has a normal component of +-V theta / 2 at the element
+  ends (theta the kink angle; the turning tangent in each chord's frame), no net opening, and the response
+  converges in h with the zero mode kept;
 - the limit of faults offset by +-d into either side, d -> 0 (element length d / 2), is the fault on the interface:
   displacements at t = 0 and their change by t = 0.5, 2, 10.
 """
@@ -45,10 +48,12 @@ def _seg(p, q, n):
     return P[:-1, 0], P[:-1, 1], P[1:, 0], P[1:, 1]
 
 
-def _mesh(case, yf, h, hc=0.1):
+def _mesh(case, yf, h, hc=0.1, amp=0.0, wid=0.7):
     """The rectangles' interfaces (element length h on y = 0, hc elsewhere) and the fault at y = yf, whose nodes
-    are the interface's nodes bit for bit (topology uses exact coordinates)."""
+    are the interface's nodes bit for bit (topology uses exact coordinates). `amp`: the common side is the curve
+    y = amp exp(-x^2 / 2 wid^2) instead (fault on it only: yf = 0)."""
     c = CASES[case]
+    curve = lambda x: amp * np.exp(-x**2 / (2 * wid**2))  # noqa: E731
 
     def mat(x, y):
         out = np.empty((len(x), 4))
@@ -65,14 +70,24 @@ def _mesh(case, yf, h, hc=0.1):
     x1, y1, x2, y2 = (np.concatenate(v) for v in zip(*parts))
     n_i = len(x1)
     tx1, tx2 = parts[0][0], parts[0][2]
+    if amp:  # bend the common side; the walls meet it at its end nodes exactly
+        assert yf == 0
+        y_w = float(curve(np.array([W]))[0])
+        for arr in (y1, y2):
+            arr[arr == 0.0] = y_w
+        y1[:nT], y2[:nT] = curve(tx1), curve(tx2)
     on = np.abs(0.5 * (tx1 + tx2)) < A_F
     fx1, fx2 = tx1[on], tx2[on]
     n_f = len(fx1)
     s = np.cos(0.5 * np.pi * 0.5 * (fx1 + fx2) / A_F) ** 2
-    els = _els(np.r_[x1, fx1], np.r_[y1, np.full(n_f, yf)], np.r_[x2, fx2], np.r_[y2, np.full(n_f, yf)])
+    els = _els(np.r_[x1, fx1], np.r_[y1, curve(fx1) + yf], np.r_[x2, fx2], np.r_[y2, curve(fx2) + yf])
     eps = 1e-7
     P = mat(els.x_centers + eps * els.x_normals, els.y_centers + eps * els.y_normals)
     M = mat(els.x_centers - eps * els.x_normals, els.y_centers - eps * els.y_normals)
+    if amp:  # chord centres lie off the smooth curve: the sides of the common edge and the fault by construction
+        above, below = c["A"] if c["A"] is not None else c["O"], c["B"]
+        on_curve = np.r_[np.arange(nT), np.arange(n_i, n_i + n_f)]
+        M[on_curve], P[on_curve] = below, above
     rh = {"eta_minus": M[:, 1], "eta_plus": P[:, 1], "mu_K_minus": M[:, 2], "mu_K_plus": P[:, 2],
           "eta_K_minus": M[:, 3], "eta_K_plus": P[:, 3]}
     mesh = bemcs.Mesh(els, labels=np.r_[["f"] * n_i, ["s"] * n_f],
@@ -82,12 +97,13 @@ def _mesh(case, yf, h, hc=0.1):
     return mesh, n_f
 
 
-def _operator(case, yf, h):
+def _operator(case, yf, h, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("error", bemcs.SpuriousGrowthWarning)
         warnings.simplefilter("error", bemcs.MeshGapWarning)
+        warnings.simplefilter("error", bemcs.MeshPropertyWarning)
         warnings.simplefilter("ignore", bemcs.ThinLayerResolutionWarning)  # an offset fault one d from the interface
-        mesh, n_f = _mesh(case, yf, h)
+        mesh, n_f = _mesh(case, yf, h, **kw)
         return bemcs.ViscoelasticOperator(mesh, geometry="planestrain", nu=NU, mu=1.0), mesh, n_f
 
 
@@ -135,3 +151,20 @@ def test_offset_faults_converge_to_the_fault_on_the_interface(case, tol):
         (u1, du1), (u2, du2) = _response(case, sgn * 0.2, 0.1), _response(case, sgn * 0.1, 0.05)
         assert np.abs(2 * u2 - u1 - u_on).max() < 0.05 * np.abs(u_on).max()
         assert np.abs(2 * du2 - du1 - du_on).max() < tol * np.abs(du_on).max()
+
+
+def test_fault_on_a_curved_interface():
+    """Elastic over Maxwell, the interface a Gaussian bump (0.2 high, 0.7 wide), tangential slip. Measured: the
+    change of displacement at h = 0.2, 0.1, 0.05 differs from h = 0.025 by 6.7e-3, 1.5e-3, 3.6e-4 (second order);
+    the limit of faults offset along the normal by +-d agrees to 0.041 from above and 0.013 from below at the pair
+    d = 0.1, 0.05 (0.36, 0.13 / 0.13, 0.044 at the pairs before), as on a flat interface. The slip in the chords'
+    frames has an opening component +-V theta / 2 at the element ends (theta: the kink angle) and none at the
+    centres: the turning tangent, with zero net volume (1e-15), so the sealed region keeps its zero mode."""
+    res = []
+    for h in (0.2, 0.1):
+        ve, mesh, n_f = _operator("elastic_over_maxwell", 0.0, h, amp=0.2)
+        assert len(ve.fault) == 0 and len(ve.fault_on_interface) == 2 * n_f
+        w = np.linalg.eigvals(ve.A)
+        assert w.real.max() < 1e-8 * np.abs(w).max() and (np.abs(w) < 1e-8 * np.abs(w).max()).sum() == 1
+        res.append(ve.displacement_change(ve.initial_state(mesh.bc_value), TS, XO, YO))
+    assert np.abs(res[0] - res[1]).max() < 0.01 * np.abs(res[1]).max()

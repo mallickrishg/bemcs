@@ -74,6 +74,13 @@ value; successive pairs d = 0.4, 0.2 / 0.2, 0.1 / 0.1, 0.05 (/ 0.05, 0.025), fro
 | Maxwell mu 1, eta 1 / Maxwell mu 2, eta 0.3 | 0.13, 0.025, 0.0068; 0.11, 0.026, 0.0073 | 0.20, 0.077, 0.023; 0.18, 0.061, 0.018 |
 | Burgers (mu_K 1, eta_K 0.1) / Maxwell eta 5 | as the first | 0.25, 0.085, 0.025; 0.16, 0.062, 0.019 |
 
+| Maxwell / elastic, **curved** interface (Gaussian bump 0.2 high, 0.7 wide; offsets along the normal) | 0.16, 0.026, 0.0059; 0.065, 0.019, 0.0051 | 0.36, 0.13, 0.041; 0.13, 0.044, 0.013 |
+
+Curved interface: the tangential slip of the polygon has a normal component +-V theta / 2 at element ends (the
+turning tangent in the chords' frames; 0.039, 0.020, 0.010 at h = 0.2, 0.1, 0.05), zero at centres, net volume
+1e-15. On-interface u(t) - u(0) against h = 0.025: 6.7e-3, 1.5e-3, 3.6e-4 at h = 0.2, 0.1, 0.05. Fault shear
+traction, extrapolated limit from below, last pair: 0.16 of the shear at t = 10 (0.55, 0.38 at the pairs before).
+
 The raw offset values are first order in d (18 % at d = 0.05 for the first case); their extrapolation closes by
 about 3.4 per halving. No growing mode in any run (on the interface 1e-13 or less, offset 2e-10 or less).
 

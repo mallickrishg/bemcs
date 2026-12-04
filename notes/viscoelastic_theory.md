@@ -827,6 +827,21 @@ covered by coincident force (`'h'`) elements. Nothing new is needed, and the fau
 - **Mesh rule.** The fault's nodes must be the interface's nodes bit for bit (`MeshGapWarning` otherwise):
   region detection uses exact coordinates, and nodes that differ by rounding split the interface into
   slivers, which changes the zones of the pressure layer (the sealed region then loses its zero mode).
+- **Curved interfaces: the opening component is the turning tangent, not opening.** Tangential slip $V$ is
+  prescribed in each chord's frame, the slip vector is continuous at the nodes in global components, and its
+  gradient is continuous in each element's own frame (`curved_faults_theory.md` C.2). On a polygon the tangent
+  turns by the kink angle $\theta$ at a node, so in the chords' frames the slip has a normal component
+  $\pm V\theta/2$ at the element ends and none at the centres. That is the smooth curve's tangential slip seen
+  from a straight chord, of size $O(V\kappa h)$, with no net volume. Measured on a Gaussian bump (0.2 high, 0.7
+  wide) between an elastic lid and a Maxwell rectangle: end values $+0.00205$, $-0.00247$ against
+  $\mp V\theta/2 = +0.00204$, $-0.00257$ ($h = 0.05$); largest value 0.039, 0.020, 0.010 at $h = 0.2, 0.1, 0.05$;
+  $\sum\int S_n\,ds = 10^{-15}$. Nothing is added for it: the sealed region keeps its zero mode, the change of
+  displacement converges at second order in $h$ (6.7e-3, 1.5e-3, 3.6e-4 against $h = 0.025$), and the limit of
+  faults offset along the normal agrees as on a flat interface (table in `tasks.md` section 0). Slip that is
+  truly opening (a normal component at the centres) is a different input and is not tested.
+- **Material sides on a curved interface.** Assign each element's sides from the element's own orientation,
+  not by testing points against the smooth curve: chord centres lie off the curve by the sagitta, and a point
+  test then gives some elements the same material on both sides (`MeshPropertyWarning`).
 - **Not covered.** A fault on a density interface with gravity stays refused. Solved slip on the interface
   (a traction crack) stays refused: close the loop through `state_space`. Opening slip was not tested here
   (in a sealed region without gravity it does not converge, with or without an interface).
