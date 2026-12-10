@@ -344,8 +344,8 @@ def test_reorder_gives_the_same_viscoelastic_operator(tmp_path):
     np.testing.assert_array_equal(b.mu_minus, mesh.mu_minus)
     va = _quiet(bemcs.ViscoelasticOperator, mesh, geometry="antiplane")
     vb = _quiet(bemcs.ViscoelasticOperator, b, geometry="antiplane")
-    np.testing.assert_allclose(vb.A, va.A, rtol=0, atol=1e-12 * np.abs(va.A).max())
-    np.testing.assert_allclose(vb.G, va.G, rtol=0, atol=1e-12 * np.abs(va.G).max())
+    np.testing.assert_array_equal(vb.A, va.A)
+    np.testing.assert_array_equal(vb.G, va.G)
 
 
 # ----------------------------------------------------------------------------

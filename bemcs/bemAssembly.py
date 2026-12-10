@@ -2932,7 +2932,7 @@ def _read_side_table(table, what, n_els, columns):
     `where`, a function naming table rows in error messages)."""
     if isinstance(table, (str, os.PathLike)):
         name = os.fspath(table)
-        d = pd.read_csv(table, skipinitialspace=True)
+        d = pd.read_csv(table, skipinitialspace=True, float_precision="round_trip")
 
         def where(rows):  # file lines (the header is line 1)
             rows = np.asarray(rows)
@@ -3385,7 +3385,9 @@ class Mesh:
 
         Coordinates are divided by length_scale (e.g. 1e3 for metres -> km).
         """
-        d = pd.read_csv(path)
+        # round_trip: the default parser can be 1 ulp off, so a mesh written with to_csv would not
+        # read back bit for bit (and the operators built from it would differ at round-off)
+        d = pd.read_csv(path, float_precision="round_trip")
         missing = {"x1", "z1", "x2", "z2", "mu_minus", "mu_plus"} - set(d.columns)
         per_component = {"BC_type_1", "BC_type_2", "value_1", "value_2"}
         has_bc = bool((per_component | {"BC_type", "value"}) & set(d.columns))
