@@ -1,9 +1,32 @@
 import addict
 import matplotlib
-import quadpy
 import scipy
 import numpy as np
 import matplotlib.pyplot as plt
+
+
+class _TriangleScheme:
+    """Gauss quadrature on a triangle, exact for polynomials up to `degree` (replaces quadpy's t2 schemes).
+
+    Collapsed (Duffy) Gauss-Legendre product rule. `points` are barycentric coordinates, shape (3, n), and
+    `weights` sum to one, as in quadpy; `integrate(f, triangle)` returns area * sum(weights * f(points)), with
+    f called on the Cartesian points, shape (2, n), and summed over its last axis.
+    """
+
+    def __init__(self, degree):
+        m = degree // 2 + 2  # Gauss-Legendre with m points per direction; the collapse costs one degree
+        xi, wi = np.polynomial.legendre.leggauss(m)
+        g, w = (xi + 1) / 2, wi / 2  # on [0, 1], weights summing to one
+        s = np.repeat(g, m)
+        t = np.tile(g, m) * (1 - s)
+        self.weights = 2 * np.repeat(w, m) * np.tile(w, m) * (1 - s)
+        self.points = np.vstack([1 - s - t, s, t])
+
+    def integrate(self, f, triangle):
+        triangle = np.asarray(triangle, dtype=float)
+        (x1, y1), (x2, y2), (x3, y3) = triangle
+        area = 0.5 * abs((x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1))
+        return area * np.asarray(f(triangle.T @ self.points)) @ self.weights
 
 
 def plot_els_geometry(els):
@@ -977,8 +1000,8 @@ def displacements_stresses_triangle_force_planestrain_farfield(
 
     Notes:
     ------
-    The function uses the `quadpy` library to perform numerical integration over the triangular element
-    using a quadrature scheme with N_INTEGRATION_POINTS integration points. The Kelvin point source solution is used
+    The function integrates over the triangular element with a Gauss rule exact to polynomial degree
+    N_INTEGRATION_POINTS (`_TriangleScheme`). The Kelvin point source solution is used
     to compute the displacements and stresses due to the applied forces.
     """
     x_obs = (x_obs.flatten(),)
@@ -989,9 +1012,9 @@ def displacements_stresses_triangle_force_planestrain_farfield(
     syy = np.zeros_like(x_obs)
     sxy = np.zeros_like(x_obs)
 
-    # quadpy integration scheme
+    # triangle quadrature, exact to degree N_INTEGRATION_POINTS
     N_INTEGRATION_POINTS = 20
-    scheme = quadpy.t2.get_good_scheme(N_INTEGRATION_POINTS)
+    scheme = _TriangleScheme(N_INTEGRATION_POINTS)
     points_new = np.dot(triangle.T, scheme.points)
     n_integration_pts = len(scheme.weights)
 
@@ -1282,8 +1305,8 @@ def displacements_stresses_triangle_force_antiplane_farfield(
 
     Notes:
     ------
-    The function uses the `quadpy` library to perform numerical integration over the triangular element
-    using a quadrature scheme with N_INTEGRATION_POINTS integration points. The Kelvin point source solution is used
+    The function integrates over the triangular element with a Gauss rule exact to polynomial degree
+    N_INTEGRATION_POINTS (`_TriangleScheme`). The Kelvin point source solution is used
     to compute the displacements and stresses due to the applied forces.
     """
     # x_obs = x_obs.flatten()
@@ -1292,9 +1315,9 @@ def displacements_stresses_triangle_force_antiplane_farfield(
     # sx = np.zeros_like(x_obs)
     # sy = np.zeros_like(x_obs)
 
-    # quadpy integration scheme
+    # triangle quadrature, exact to degree N_INTEGRATION_POINTS
     N_INTEGRATION_POINTS = 50
-    scheme = quadpy.t2.get_good_scheme(N_INTEGRATION_POINTS)
+    scheme = _TriangleScheme(N_INTEGRATION_POINTS)
     points_new = np.dot(triangle.T, scheme.points)
     n_integration_pts = len(scheme.weights)
 

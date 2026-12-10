@@ -57,6 +57,12 @@ conda env create
 conda activate bemcs
 ```
 
+`bemcs` no longer needs `quadpy`. To bring an existing environment in line with `environment.yml` (this removes
+`quadpy` and anything else the file no longer lists):
+```
+conda env update --file environment.yml --prune
+```
+
 A crack under uniform shear traction, solved and plotted:
 ```python
 import numpy as np

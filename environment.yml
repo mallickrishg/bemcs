@@ -17,7 +17,6 @@ dependencies:
   - cmcrameri
   - rich
   - pandas
-  - quadpy  # 0.16.10: the last open-source release
   - shapely
   - geopandas
   - numba>=0.68

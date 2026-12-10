@@ -20,14 +20,6 @@ ROOT = DOCS.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(DOCS / "_ext"))
 
-# quadpy is only used inside the triangle-source functions; the docs build (CI) does not install it
-try:
-    import quadpy  # noqa: F401
-except ImportError:
-    import types
-
-    sys.modules["quadpy"] = types.ModuleType("quadpy")
-
 import bemcs  # noqa: E402
 
 # -- Project -------------------------------------------------------------------

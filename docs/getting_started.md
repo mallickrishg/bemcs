@@ -17,6 +17,13 @@ The environment installs `bemcs` itself in editable mode (`pip install -e .`), s
 without reinstalling. [numba](https://numba.pydata.org) is included and used by default for the kernels; pass
 `use_numba=False` (or set `BEMCS_NUMBA=0`) to use plain numpy.
 
+`bemcs` no longer needs `quadpy`. To bring an existing environment in line with `environment.yml` (this removes
+`quadpy` and anything else the file no longer lists):
+
+```bash
+conda env update --file environment.yml --prune
+```
+
 ## A first solve
 
 A straight crack of length 2 in an infinite plane-strain medium, loaded by a uniform shear traction:

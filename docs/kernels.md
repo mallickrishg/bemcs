@@ -19,7 +19,7 @@ Most users never call a kernel directly: `solve`, `evaluate_fields`, `get_greens
 | Quadratic Kelvin line force (pressure-layer module) | the plane-strain quadratic line force, from the same moments | plane strain | `bemcs.pressure_layer.element_kernels_line_force_q` | the line force $\mu_0[\mathcal P]\,\mathbf n$ that the operator takes out of the pressure layer on mesh boundaries |
 | Scalar Laplace layers | single and double layer of $G = -\ln r/(2\pi)$ | scalar | `bemcs.pressure_layer.laplace_q` (quadratic), `laplace_element_integrals` (linear ramps) | the Dirichlet-to-Neumann map of the pressure; the self-gravity potential |
 | Point sources | a point (line) force; in plane strain also a point rotation | antiplane, plane strain | `bemcs.kelvin_point_source_disp`, `kelvin_point_source_stress`, `laplacian_pointforce_disp`, `laplacian_pointforce_sx`, `laplacian_pointforce_sy` | completion sources of cavities with a net load; reaction sources of held bodies |
-| Triangle force | uniform body force on a triangle | antiplane, plane strain | `bemcs.displacements_stresses_triangle_force_antiplane`, `..._planestrain` | stand-alone; not used by `solve` (needs `quadpy`) |
+| Triangle force | uniform body force on a triangle | antiplane, plane strain | `bemcs.displacements_stresses_triangle_force_antiplane`, `..._planestrain` | stand-alone; not used by `solve` |
 | Uniform background | a uniform remote stress with its displacement | antiplane, plane strain | `bemcs.uniform_background` | `solve(background=...)`, `initial_state(background=...)` |
 
 The theory behind each family: slip and force in {doc}`theory/continuous_sources` and {doc}`theory/force_hats`;
