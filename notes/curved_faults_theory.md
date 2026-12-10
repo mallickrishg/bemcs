@@ -514,5 +514,5 @@ numeric array the scripts leave behind compared.
   slip jump at the tips, 0.002 of the peak, and the interpolated comparison). The user accepted the trade-off.
 - **Backward compatibility:** `slip_gradient_frame="global"` on 89039ae reproduces old main bit-for-bit on the
   subduction refinement study.
-- **Fault-in-channel example:** shear first order with the old rows, second order now; see
+- **Fault-in-channel experiments:** shear first order with the old rows, second order now; see
   `fault_channel_experiments.md` section 7.

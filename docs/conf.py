@@ -61,7 +61,6 @@ EXAMPLES = [
     ("antiplane", "example_Rybicki_bimaterial.py", None, []),
     ("planestrain", "example_subduction_bimaterial.py", None, ["ConstructMesh_subduction.py"]),
     ("planestrain", "example_viscoelastic_surface_load.py", None, ["layered_reference.py"]),
-    ("planestrain", "example_viscoelastic_fault_channel.py", None, []),
     ("", "example_greens_functions.py", None, []),  # examples/ itself; built under docs/examples/general/
 ]
 GITHUB = "https://github.com/mallickrishg/bemcs/blob/main/examples"

@@ -1,9 +1,11 @@
 # Steady creep on a non-planar fault in a Maxwell channel: experiments (branch `example-fault-in-VE`, 2026-12-01/02)
 
-The experiments behind `examples/planestrain/example_viscoelastic_fault_channel.py`. The example holds the setup
-and the method; this note keeps the findings that are not in it. The raw data were in scratch and are lost (a
+The experiments behind a fault-in-channel example, `examples/planestrain/example_viscoelastic_fault_channel.py`,
+which has since been removed from the repository: the topic became a research project and is kept outside the
+package. Its last version, with the setup and the method, is in commit be09fb5; "the example" below refers to it.
+This note keeps the findings. The raw data were in scratch and are lost (a
 machine restart), so the numbers below are the record. The scripts are not kept; the example's `make_mesh` and
-`steady_state` are the starting point for any rerun.
+`steady_state` (commit be09fb5) are the starting point for any rerun.
 
 **Which rows.** Results marked *(old rows)* were computed before 89039ae, with the global-frame slip-gradient
 rows. Those carry a first-order shear-traction error on curved faults (`curved_faults_theory.md` C.1); their

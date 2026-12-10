@@ -179,11 +179,10 @@ V_PL, ETA, L_C = 1.0, 1.0, 8.0
 
 def _channel(H, h):
     """A planar fault along y = 0 through a closed Maxwell channel (a stadium of half-thickness H, straight for
-    |x| <= L_C, as examples/planestrain/example_viscoelastic_fault_channel.py with a flat fault), in elastic rock
-    of the same moduli. The fault runs one H past each cap and is closed by a back-slip loop through the rock
-    (down to y = -2 H), which carries the uniform slip vector V_PL x: the loop moves the block it encloses, and
-    with it the lower wall of the channel, rigidly at V_PL relative to the rest. Returns the mesh (bc_value: V_PL
-    everywhere on the loop) and the fault elements inside the channel."""
+    |x| <= L_C), in elastic rock of the same moduli. The fault runs one H past each cap and is closed by a
+    back-slip loop through the rock (down to y = -2 H), which carries the uniform slip vector V_PL x: the loop
+    moves the block it encloses, and with it the lower wall of the channel, rigidly at V_PL relative to the rest.
+    Returns the mesh (bc_value: V_PL everywhere on the loop) and the fault elements inside the channel."""
     h_ch = min(H / 2, h)
     x_cap, a = L_C + H, L_C + 2 * H
     n_out = max(2, int(round(H / h_ch)))
